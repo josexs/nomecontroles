@@ -1,0 +1,156 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Optional
+
+from pymongo import ASCENDING, DESCENDING, MongoClient, GEOSPHERE
+from pymongo.collection import Collection
+
+from nomecontroles_api.domain.models import Incident, SourceStatus
+
+
+def _dt(value: Any) -> Optional[datetime]:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    return None
+
+
+def _incident_doc(incident: Incident) -> dict[str, Any]:
+    doc = incident.model_dump(mode="python")
+    # Mongo doesn't like pydantic model objects for geometry; already dict
+    return doc
+
+
+def _incident_from_doc(doc: dict[str, Any]) -> Incident:
+    doc = dict(doc)
+    doc.pop("_id", None)
+    # normalize datetimes
+    for key in ["reportedAt", "updatedAt", "startAt", "endAt", "observedAt"]:
+        doc[key] = _dt(doc.get(key))
+    return Incident.model_validate(doc)
+
+
+class MongoIncidentRepository:
+    def __init__(self, db):
+        self.col: Collection = db["incidents"]
+
+    def ensure_indexes(self) -> None:
+        self.col.create_index([("source.name", ASCENDING), ("sourceId", ASCENDING)], unique=True)
+        self.col.create_index([("status", ASCENDING), ("updatedAt", DESCENDING)])
+        self.col.create_index([("road", ASCENDING), ("status", ASCENDING), ("updatedAt", DESCENDING)])
+        self.col.create_index([("province", ASCENDING), ("updatedAt", DESCENDING)])
+        # Sparse geo index (only docs with geometry)
+        self.col.create_index([("geometry", GEOSPHERE)], sparse=True)
+
+    def upsert_incidents(self, source_key: str, incidents: list[Incident]) -> dict[str, int]:
+        inserted = 0
+        updated = 0
+        for inc in incidents:
+            doc = _incident_doc(inc)
+            res = self.col.update_one(
+                {"source.name": inc.source.name, "sourceId": inc.sourceId},
+                {"$set": doc},
+                upsert=True,
+            )
+            if res.upserted_id is not None:
+                inserted += 1
+            elif res.matched_count:
+                updated += 1
+        return {"inserted": inserted, "updated": updated, "total": len(incidents)}
+
+    def list_incidents(
+        self,
+        *,
+        road: Optional[str] = None,
+        province: Optional[str] = None,
+        category: Optional[str] = None,
+        severity: Optional[str] = None,
+        status: Optional[str] = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[list[Incident], int]:
+        query: dict[str, Any] = {}
+        if road:
+            query["road"] = {"$regex": f"^{_escape_regex(road)}$", "$options": "i"}
+        if province:
+            query["province"] = {"$regex": f"^{_escape_regex(province)}$", "$options": "i"}
+        if category:
+            query["category"] = category
+        if severity:
+            query["severity"] = severity
+        if status:
+            query["status"] = status
+        total = self.col.count_documents(query)
+        cursor = (
+            self.col.find(query)
+            .sort([("updatedAt", DESCENDING), ("reportedAt", DESCENDING)])
+            .skip(offset)
+            .limit(limit)
+        )
+        return [_incident_from_doc(doc) for doc in cursor], total
+
+    def get_incident(self, incident_id: str) -> Optional[Incident]:
+        doc = self.col.find_one({"id": incident_id})
+        return _incident_from_doc(doc) if doc else None
+
+    def mark_missing_as_cleared(self, source_key: str, seen_source_ids: set[str], observed_at: datetime) -> int:
+        res = self.col.update_many(
+            {
+                "raw.sourceKey": source_key,
+                "status": "active",
+                "sourceId": {"$nin": list(seen_source_ids)},
+            },
+            {
+                "$set": {
+                    "status": "cleared",
+                    "freshness": "stale",
+                    "updatedAt": observed_at,
+                    "raw.clearedBy": "missing_from_feed",
+                }
+            },
+        )
+        return res.modified_count
+
+
+class MongoSourceStatusRepository:
+    def __init__(self, db):
+        self.col: Collection = db["source_status"]
+
+    def ensure_indexes(self) -> None:
+        self.col.create_index([("sourceKey", ASCENDING)], unique=True)
+
+    def get(self, source_key: str) -> Optional[SourceStatus]:
+        doc = self.col.find_one({"sourceKey": source_key})
+        if not doc:
+            return None
+        doc = dict(doc)
+        doc.pop("_id", None)
+        for k in ["lastAttemptAt", "lastSuccessAt", "lastErrorAt"]:
+            doc[k] = _dt(doc.get(k))
+        return SourceStatus.model_validate(doc)
+
+    def upsert(self, status: SourceStatus) -> None:
+        doc = status.model_dump(mode="python")
+        self.col.update_one({"sourceKey": status.sourceKey}, {"$set": doc}, upsert=True)
+
+    def list(self) -> list[SourceStatus]:
+        items = []
+        for doc in self.col.find({}).sort("sourceKey", ASCENDING):
+            doc = dict(doc)
+            doc.pop("_id", None)
+            for k in ["lastAttemptAt", "lastSuccessAt", "lastErrorAt"]:
+                doc[k] = _dt(doc.get(k))
+            items.append(SourceStatus.model_validate(doc))
+        return items
+
+
+def _escape_regex(value: str) -> str:
+    import re
+    return re.escape(value)
+
+
+def create_mongo_client(uri: str) -> MongoClient:
+    # Short server selection timeout so misconfig fails fast.
+    return MongoClient(uri, serverSelectionTimeoutMS=5000, connectTimeoutMS=5000)

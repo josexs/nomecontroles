@@ -60,3 +60,10 @@ playwright-report/
 # Containers and local overrides
 docker-compose.override.yml
 compose.override.yaml
+
+# Next.js
+.next/
+out/
+next-env.d.ts
+*.tsbuildinfo
+.vercel/

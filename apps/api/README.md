@@ -1,0 +1,98 @@
+# Nomecontroles API (Fase 3)
+
+Backend FastAPI para ingesta y consulta de incidencias de tráfico (DGT DATEX2 v3.7).
+
+## Requisitos
+
+- Python 3.11+ (probado con Python 3.14)
+- `uv` (recomendado) o `pip`
+
+## Instalación
+
+```bash
+cd apps/api
+uv venv --python python3 .venv
+source .venv/bin/activate
+uv pip install -e ".[dev]"
+```
+
+## Configuración
+
+```bash
+cp .env.example .env
+```
+
+Por defecto, si `MONGODB_URI` está vacío, la API usa un repositorio en memoria (útil para desarrollo local y tests).
+
+## Ejecutar API (desarrollo)
+
+```bash
+cd apps/api
+source .venv/bin/activate
+uvicorn nomecontroles_api.api.app:app --reload --port 8000
+```
+
+API: `http://localhost:8000`  
+Health: `http://localhost:8000/health`  
+Status: `http://localhost:8000/api/v1/status`  
+Incidencias: `http://localhost:8000/api/v1/incidents`
+
+## Ingesta DGT (independiente)
+
+> La API **no inicia ingesta automática por defecto** (`DGT_INCIDENTS_POLL_INTERVAL_SECONDS=0`). No se ejecuta ninguna petición al feed DGT salvo que la lances explícitamente.
+
+Ejecución única (manual):
+
+```bash
+cd apps/api
+source .venv/bin/activate
+python -m nomecontroles_api.ingest --once
+```
+
+Bucle periódico (solo si lo habilitas explícitamente, ejemplo 90s; mínimo 10s por seguridad):
+
+```bash
+python -m nomecontroles_api.ingest --loop --interval 90
+```
+
+La API también puede ejecutar un bucle periódico en proceso **solo si** configuras `DGT_INCIDENTS_POLL_INTERVAL_SECONDS` con un valor positivo (ej. `90`). Con `0` (valor por defecto) no se inicia ningún bucle.
+
+### Política de integridad (conservadora)
+
+- El feed DATEX2 es un snapshot XML sin contador/checksum de completitud verificable.
+- **No se marcan incidencias como resueltas por ausencia** en una ingesta, porque una publicación parcial bien formada no se puede distinguir de una publicación completa solo con el payload.
+- Solo se hace upsert de incidencias observadas en la ingesta.
+- La frescura de cada incidencia se calcula por `observedAt` (última vez vista en feed): si deja de verse, pasa a `stale`/obsoleta, pero no se cierra automáticamente.
+- Una ingesta fallida/parcial/sospechosa no borra ni cierra datos existentes.
+
+## Tests
+
+```bash
+cd apps/api
+source .venv/bin/activate
+pytest -v
+```
+
+Los tests usan fixtures XML locales y repositorio en memoria: no dependen de DGT ni de MongoDB Atlas.
+
+## Conectar MongoDB Atlas M0 (futuro)
+
+1. Crear un clúster **M0 (Free)** en MongoDB Atlas (manual, fuera de este repo; sin incluir credenciales).
+2. Crear usuario de BD con permisos mínimos (lectura/escritura sobre la BD del proyecto).
+3. Restringir acceso de red (IP allowlist) según entorno.
+4. Copiar la cadena de conexión en `.env` local:
+
+```env
+MONGODB_URI=mongodb+srv://<user>:<password>@<cluster>.mongodb.net/?retryWrites=true&w=majority
+MONGODB_DB=nomecontroles
+```
+
+5. Arrancar la API o la ingesta. El backend crea índices al iniciar cuando usa Mongo.
+
+**Notas M0:** sin blobs/imágenes, sin históricos ilimitados, índices mínimos, paginación obligatoria.
+
+## Notas legales / datos
+
+- Fuente técnica: DGT DATEX2 v3.7 (NAP). Cobertura: red estatal (excluye Cataluña y País Vasco).
+- NAP declara licencia CC-BY / "Licence and Free of charge", pero la condición de uso enlaza al aviso legal de DGT. **No se declara autorización comercial confirmada**.
+- Esta implementación es técnica/de desarrollo. No publicar ni desplegar datos reales como producto hasta validar reutilización/atribución.
