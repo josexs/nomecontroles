@@ -40,33 +40,38 @@ _SAFE_ENDPOINT_CHARS = set("/-_.~{}")
 def _safe_endpoint_identifier(request: Request) -> str:
     """Return a log-safe endpoint identifier (no query, credentials or user data).
 
-    Prefers the matched route template (e.g. ``/api/v1/incidents/{id}``), then the
-    matched endpoint function name, and only then the request path (path only:
-    it never includes the query string or userinfo). The result is normalised to
-    a conservative ASCII charset and bounded in length so it can never carry
-    URLs, tokens or arbitrary exception content into the logs.
+    Uses only framework-controlled values: the matched route template
+    (e.g. ``/api/v1/incidents/{id}``) or, failing that, the matched endpoint
+    function name. If neither exists, returns the fixed identifier
+    ``unmatched_endpoint``. The real request path is never logged as a fallback
+    because it may contain user-controlled identifiers or tokens. The result is
+    normalised to a conservative ASCII charset and bounded in length so it can
+    never carry URLs, tokens or arbitrary exception content into the logs.
     """
     route = request.scope.get("route")
     route_path = getattr(route, "path", None)
-    endpoint = request.scope.get("endpoint")
-
-    candidate: Optional[str] = None
     if isinstance(route_path, str) and route_path:
-        candidate = route_path
-    elif endpoint is not None:
-        candidate = getattr(endpoint, "__name__", None) or getattr(endpoint, "__qualname__", None)
-    if not candidate:
-        candidate = request.url.path
+        return _normalise_endpoint_token(route_path)
 
-    text = str(candidate)
+    endpoint = request.scope.get("endpoint")
+    if endpoint is not None:
+        name = getattr(endpoint, "__name__", None) or getattr(endpoint, "__qualname__", None)
+        if isinstance(name, str) and name:
+            return _normalise_endpoint_token(name)
+
+    return "unmatched_endpoint"
+
+
+def _normalise_endpoint_token(value: object) -> str:
+    text = str(value)
     if "@" in text:
-        # Defensive: never log userinfo even if it somehow reaches the path.
+        # Defensive: never log userinfo even if it somehow reaches the value.
         text = text.rsplit("@", 1)[-1]
     normalised = "".join(
         ch if ch.isascii() and (ch.isalnum() or ch in _SAFE_ENDPOINT_CHARS) else "?"
         for ch in text
     )
-    return normalised[:200] or "<unknown>"
+    return normalised[:200] or "unmatched_endpoint"
 
 
 def build_services(app_settings: Settings):
