@@ -28,7 +28,7 @@ The product vision combines a fast mobile dashboard with a richer desktop traffi
 Dark Command Center: graphite surfaces, restrained orange accents, red reserved for critical alerts, and clear information hierarchy. See [DESIGN-SYSTEM.md](docs/DESIGN-SYSTEM.md).
 
 ## Technology direction
-The current direction is a responsive Angular PWA, MapLibre for mapping and a Python/FastAPI backend when the data contract is ready. These are design choices under evaluation, not a claim that the production stack already exists.
+The current implementation direction is Next.js (App Router) with React and TypeScript for the web application, Tailwind CSS for styling, MapLibre GL JS for mapping, and Python/FastAPI for the backend and ingestion APIs. MongoDB is the initial persistence candidate, subject to validating geospatial query needs and operating cost. These are architectural decisions for the initial build, not a claim that a production system already exists.
 
 ## Data and integrations
 No external data source is assumed to be available for unrestricted reuse. Before enabling an integration, the project must review its terms, licence, attribution requirements, rate limits, update frequency, coverage and redistribution permissions. See [DATA-SOURCES.md](docs/DATA-SOURCES.md).
