@@ -80,6 +80,14 @@ Implication: usable as static geometry reference, but schema is older (v1.0) and
 | OSRM (public demo server) | Public routing API | Route calculation | Public demo is for demos/testing; not SLA-backed production | Free demo | Not production-safe | Prototype only; self-host if routing becomes core. |
 | Photon / GraphHopper | Software/services | Geocoding/routing | OSS software; public services have their own limits/terms | Software free; hosted service terms vary | Don't confuse OSS with free unlimited hosting | Keep as alternatives; no integration now. |
 
+
+## 5.1. Integrity / closure limitation (Phase 3 implementation)
+
+- The DGT DATEX2 v3.7 `SituationPublication` feed is a per-fetch XML snapshot, but it does **not** expose a verifiable total record count, checksum, or completeness marker.
+- A well-formed HTTP 200 XML response can still be partial; payload validity does not prove completeness.
+- **Conservative policy implemented:** incidents are upserted when observed; missing incidents are **not** auto-closed by absence. Their `freshness` becomes `stale` when `observedAt` ages past the threshold, but status is not changed to `cleared` without proof.
+- `lastSuccessAt`/source freshness indicates feed fetch success, not per-incident liveness.
+
 ## 6. Recommendation (Phase 2)
 
 1. **Primary candidate:** DGT Incidents DATEX2 v3.7 (NAP) — verified, structured, real-time, no auth, free.

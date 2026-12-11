@@ -187,10 +187,19 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
             offset=offset,
         )
         now = _now()
-        # Recompute freshness for display if stale
+        # Recompute freshness on read from observedAt. This prevents old incidents
+        # (not seen in recent ingestions) from appearing "live" just because a later
+        # feed fetch succeeded.
+        stale_after = app_settings.dgt_incidents_stale_after_seconds
+        src = source_status_repo.get("dgt_incidents_v37")
+        if src and src.staleAfterSeconds:
+            stale_after = src.staleAfterSeconds
         for item in items:
-            # item.freshness is set during ingestion; keep but downgrade if very old vs now
-            pass
+            item.freshness = compute_freshness(
+                last_success_at=item.observedAt,
+                stale_after_seconds=stale_after,
+                now=now,
+            )
         return Envelope(
             data=[incident_to_out(i) for i in items],
             meta=Meta(generatedAt=now, total=total, limit=limit, offset=offset),
@@ -201,7 +210,13 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         item = incident_repo.get_incident(incident_id)
         if not item:
             raise HTTPException(status_code=404, detail="Incident not found")
-        return Envelope(data=incident_to_out(item), meta=Meta(generatedAt=_now()))
+        now = _now()
+        stale_after = app_settings.dgt_incidents_stale_after_seconds
+        src = source_status_repo.get("dgt_incidents_v37")
+        if src and src.staleAfterSeconds:
+            stale_after = src.staleAfterSeconds
+        item.freshness = compute_freshness(last_success_at=item.observedAt, stale_after_seconds=stale_after, now=now)
+        return Envelope(data=incident_to_out(item), meta=Meta(generatedAt=now))
 
     @app.post("/api/v1/admin/ingest/dgt-incidents", response_model=Envelope[dict], tags=["admin"])
     def trigger_ingestion(x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key")) -> Envelope[dict]:

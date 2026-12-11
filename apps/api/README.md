@@ -55,6 +55,14 @@ python -m nomecontroles_api.ingest --loop --interval 90
 
 La API también puede ejecutar un bucle periódico en proceso (configurable con `DGT_INCIDENTS_POLL_INTERVAL_SECONDS`; `0` lo desactiva).
 
+### Política de integridad (conservadora)
+
+- El feed DATEX2 es un snapshot XML sin contador/checksum de completitud verificable.
+- **No se marcan incidencias como resueltas por ausencia** en una ingesta, porque una publicación parcial bien formada no se puede distinguir de una publicación completa solo con el payload.
+- Solo se hace upsert de incidencias observadas en la ingesta.
+- La frescura de cada incidencia se calcula por `observedAt` (última vez vista en feed): si deja de verse, pasa a `stale`/obsoleta, pero no se cierra automáticamente.
+- Una ingesta fallida/parcial/sospechosa no borra ni cierra datos existentes.
+
 ## Tests
 
 ```bash

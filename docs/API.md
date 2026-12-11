@@ -285,3 +285,10 @@ Rules:
 - Timeouts on upstream source fetches.
 - No secrets in responses/logs.
 - No user accounts required for read-only MVP.
+
+
+## Freshness semantics
+- `freshness` on incidents is computed from `observedAt` (last time seen in feed) vs source stale threshold.
+- `freshness` on source status is computed from `lastSuccessAt`.
+- A successful feed fetch does NOT mean every stored incident is still current.
+- Missing incidents are not auto-closed because DATEX2 payload does not provide verifiable completeness proof.

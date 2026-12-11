@@ -66,18 +66,18 @@ class IngestionService:
                 raise last_exc or RuntimeError("Unknown ingestion error")
             counts = self.incident_repo.upsert_incidents(SOURCE_KEY, incidents)
             seen_ids = {i.sourceId for i in incidents}
-            # Safety: only mark missing incidents as cleared when we received a valid,
-            # non-empty publication. A successful parse that yields 0 records can also
-            # indicate an unexpected schema/shape change; clearing everything in that case
-            # would be a false mass-closure.
+            # Conservative integrity policy:
+            # The DGT DATEX2 SituationPublication snapshot has no record count/checksum
+            # or completeness marker we can verify. A well-formed XML response may still
+            # be partial. Therefore we DO NOT mark missing incidents as cleared based on
+            # absence from a feed. We only upsert incidents observed in this fetch.
+            # Incidents not seen again will become stale by observedAt/freshness rules.
             cleared = 0
-            if incidents:
-                cleared = self.incident_repo.mark_missing_as_cleared(SOURCE_KEY, seen_ids, attempt_at)
-            else:
-                logger.warning(
-                    "ingestion.clear_skipped source=%s reason=empty_valid_parse_zero_records",
-                    SOURCE_KEY,
-                )
+            logger.info(
+                "ingestion.clear_skipped source=%s reason=completeness_not_provable seen=%s",
+                SOURCE_KEY,
+                len(seen_ids),
+            )
             duration_ms = int((time.monotonic() - started) * 1000)
 
             status = SourceStatus(
