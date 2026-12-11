@@ -199,10 +199,10 @@ export function DashboardView({ incidents, total, mode, sourceStatus, error, isE
         </div>
         <div className="grid grid-cols-2 gap-px bg-border sm:grid-cols-4">
           {[
-            { label: "Críticas", value: String(critical), color: "text-critical" },
-            { label: "Moderadas", value: String(moderate), color: "text-brand" },
-            { label: "Leves", value: String(minor), color: "text-warning" },
-            { label: "Info/sin clasificar", value: String(info), color: "text-information" },
+            { label: "Críticas (muestra)", value: String(critical), color: "text-critical" },
+            { label: "Moderadas (muestra)", value: String(moderate), color: "text-brand" },
+            { label: "Leves (muestra)", value: String(minor), color: "text-warning" },
+            { label: "Info/sin clasificar (muestra)", value: String(info), color: "text-information" },
           ].map((item) => (
             <div key={item.label} className="bg-surface px-4 py-3 sm:px-5">
               <p className="text-xs text-text-secondary">{item.label}</p>
