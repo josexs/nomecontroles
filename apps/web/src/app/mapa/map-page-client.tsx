@@ -18,15 +18,19 @@ const MapView = dynamic(() => import("@/features/map/map-view").then((m) => m.Ma
 export function MapPageClient({
   initialLayer,
   incidents,
+  total,
+  isTruncated,
   mode,
   error,
   sourceStatus,
 }: {
   initialLayer: string;
   incidents: Incident[];
+  total: number;
+  isTruncated: boolean;
   mode: DataMode;
   error?: string;
   sourceStatus: SourceStatus[];
 }) {
-  return <MapView initialLayer={initialLayer} incidents={incidents} mode={mode} error={error} sourceStatus={sourceStatus} />;
+  return <MapView initialLayer={initialLayer} incidents={incidents} total={total} isTruncated={isTruncated} mode={mode} error={error} sourceStatus={sourceStatus} />;
 }
