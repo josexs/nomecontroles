@@ -307,13 +307,23 @@ class DGTDatex2IncidentAdapter:
         parsed = urlparse(self.url)
         if parsed.scheme not in {"http", "https"}:
             raise ValueError("Only http/https URLs are allowed")
-        with httpx.Client(timeout=self.timeout_seconds, follow_redirects=True, headers={"User-Agent": "nomecontroles-api/0.1 (+https://github.com/josexs/nomecontroles)"}) as client:
-            resp = client.get(self.url)
-            resp.raise_for_status()
-            content = resp.content
-            if len(content) > self.max_bytes:
-                raise ValueError(f"Feed too large: {len(content)} bytes > {self.max_bytes}")
-            return content
+        with httpx.Client(
+            timeout=self.timeout_seconds,
+            follow_redirects=True,
+            headers={"User-Agent": "nomecontroles-api/0.1 (+https://github.com/josexs/nomecontroles)"},
+        ) as client:
+            with client.stream("GET", self.url) as resp:
+                resp.raise_for_status()
+                content_length = resp.headers.get("content-length")
+                if content_length and str(content_length).strip().isdigit():
+                    if int(content_length) > self.max_bytes:
+                        raise ValueError(f"Feed too large: {content_length} bytes > {self.max_bytes}")
+                chunks = bytearray()
+                for chunk in resp.iter_bytes():
+                    chunks.extend(chunk)
+                    if len(chunks) > self.max_bytes:
+                        raise ValueError(f"Feed too large: exceeds {self.max_bytes} bytes")
+                return bytes(chunks)
 
     def parse(self, xml_bytes: bytes, *, observed_at: Optional[datetime] = None) -> list[Incident]:
         observed_at = observed_at or datetime.now(timezone.utc)

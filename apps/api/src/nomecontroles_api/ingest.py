@@ -18,8 +18,8 @@ def main() -> None:
     parser.add_argument(
         "--interval",
         type=int,
-        default=settings.dgt_incidents_poll_interval_seconds,
-        help="Polling interval in seconds (loop mode)",
+        default=(settings.dgt_incidents_poll_interval_seconds if settings.dgt_incidents_poll_interval_seconds > 0 else 90),
+        help="Polling interval in seconds for --loop (default: 90; env DGT_INCIDENTS_POLL_INTERVAL_SECONDS if > 0)",
     )
     args = parser.parse_args()
 

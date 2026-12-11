@@ -39,7 +39,9 @@ Incidencias: `http://localhost:8000/api/v1/incidents`
 
 ## Ingesta DGT (independiente)
 
-Ejecución única:
+> La API **no inicia ingesta automática por defecto** (`DGT_INCIDENTS_POLL_INTERVAL_SECONDS=0`). No se ejecuta ninguna petición al feed DGT salvo que la lances explícitamente.
+
+Ejecución única (manual):
 
 ```bash
 cd apps/api
@@ -47,13 +49,13 @@ source .venv/bin/activate
 python -m nomecontroles_api.ingest --once
 ```
 
-Bucle periódico (por defecto 90s):
+Bucle periódico (solo si lo habilitas explícitamente, ejemplo 90s):
 
 ```bash
 python -m nomecontroles_api.ingest --loop --interval 90
 ```
 
-La API también puede ejecutar un bucle periódico en proceso (configurable con `DGT_INCIDENTS_POLL_INTERVAL_SECONDS`; `0` lo desactiva).
+La API también puede ejecutar un bucle periódico en proceso **solo si** configuras `DGT_INCIDENTS_POLL_INTERVAL_SECONDS` con un valor positivo (ej. `90`). Con `0` (valor por defecto) no se inicia ningún bucle.
 
 ### Política de integridad (conservadora)
 

@@ -155,13 +155,13 @@ Ver `.env.example` en la raíz. Solo placeholders, sin secretos.
 
 ## Limitaciones actuales
 
-- No hay backend ni API real.
-- No hay fuentes de tráfico en tiempo real integradas.
-- No hay imágenes reales de cámaras.
-- No hay cálculo real de rutas ni geocodificación.
-- Nome AI no está conectado a ningún modelo ni a datos reales.
+- Backend FastAPI de incidencias implementado para desarrollo local (`apps/api`), sin despliegue. La API no se inicia con ingesta automática por defecto.
+- MongoDB Atlas no está configurado en esta fase; por defecto usa repositorio en memoria.
+- Sin publicación de datos reales como producto. Reutilización/redistribución de datos DGT pendiente de validación legal (no autorización comercial confirmada).
+- Cámaras, radares, rutas y Nome AI todavía no están integrados como servicios reales (demo/preparado).
+- No hay imágenes reales de cámaras ni cálculo real de rutas/geocodificación.
 - El mapa usa tiles de demostración de MapLibre si no se configura un estilo propio; la licencia/condiciones del proveedor final deben revisarse antes de producción.
-- Los datos mostrados son ficticios y están etiquetados como demostración.
+- Cuando el backend no está disponible, el frontend usa fallback demo etiquetado; los datos demo son ficticios.
 
 ## Seguridad
 

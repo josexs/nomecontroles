@@ -61,7 +61,7 @@ Implemented in `apps/api/` (no deployment):
   - MongoDB (pymongo) with unique index `(source.name, sourceId)`, query indexes and sparse 2dsphere geo index.
 - Ingestion service:
   - one-shot mode (`python -m nomecontroles_api.ingest --once`)
-  - periodic loop (`--loop --interval 90`, default 90s)
+  - periodic loop (`--loop --interval 90`) when explicitly enabled; automatic API scheduler is disabled by default (`DGT_INCIDENTS_POLL_INTERVAL_SECONDS=0`)
   - in-process lock (no concurrent runs)
   - limited retries (3 attempts total)
   - source status persisted/updated on success and failure

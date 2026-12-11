@@ -25,7 +25,7 @@ class Settings(BaseSettings):
         alias="DGT_INCIDENTS_URL",
     )
     dgt_incidents_timeout_seconds: float = Field(default=20.0, alias="DGT_INCIDENTS_TIMEOUT_SECONDS")
-    dgt_incidents_poll_interval_seconds: int = Field(default=90, alias="DGT_INCIDENTS_POLL_INTERVAL_SECONDS")
+    dgt_incidents_poll_interval_seconds: int = Field(default=0, alias="DGT_INCIDENTS_POLL_INTERVAL_SECONDS")
     dgt_incidents_stale_after_seconds: int = Field(default=300, alias="DGT_INCIDENTS_STALE_AFTER_SECONDS")
     dgt_incidents_max_bytes: int = Field(default=15 * 1024 * 1024, alias="DGT_INCIDENTS_MAX_BYTES")
 
