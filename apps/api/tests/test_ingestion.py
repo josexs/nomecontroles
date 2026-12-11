@@ -102,7 +102,8 @@ def test_ingestion_http_error_and_timeout_are_reported():
     svc, _incident_repo, status_repo, adapter = make_service([timeout_exc, timeout_exc, timeout_exc])
     status = svc.run_dgt_incidents_once()
     assert status.lastRunStatus == "error"
-    assert "TimeoutException" in (status.lastError or "")
+    # Safe error code (no raw exception message / URL)
+    assert status.lastError == "timeout"
     # retries happened
     assert adapter.calls == 3
 

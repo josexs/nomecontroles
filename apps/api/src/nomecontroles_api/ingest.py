@@ -31,8 +31,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_help()
         return 2
 
-    if args.loop and args.interval <= 0:
-        parser.error("--interval must be a positive integer when using --loop")
+    if args.loop and args.interval < 10:
+        parser.error("--interval must be >= 10 seconds when using --loop (safety minimum to avoid aggressive polling)")
 
     setup_logging(settings.log_level)
     _incident_repo, _source_status_repo, ingestion = build_services(settings)

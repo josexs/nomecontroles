@@ -86,6 +86,20 @@ def test_loop_rejects_non_positive_interval(monkeypatch, capsys):
     err = capsys.readouterr().err
 
     assert exc.value.code == 2
-    assert "positive" in err.lower()
+    assert ">= 10" in err
+    assert dummy.once_calls == 0
+    assert dummy.periodic_calls == []
+
+
+def test_loop_rejects_interval_below_minimum(monkeypatch, capsys):
+    dummy = DummyIngestion()
+    _patch_services(monkeypatch, dummy)
+
+    with pytest.raises(SystemExit) as exc:
+        ingest.main(["--loop", "--interval", "5"])
+    err = capsys.readouterr().err
+
+    assert exc.value.code == 2
+    assert "minimum" in err.lower() or ">= 10" in err
     assert dummy.once_calls == 0
     assert dummy.periodic_calls == []

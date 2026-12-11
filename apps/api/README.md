@@ -49,7 +49,7 @@ source .venv/bin/activate
 python -m nomecontroles_api.ingest --once
 ```
 
-Bucle periódico (solo si lo habilitas explícitamente, ejemplo 90s):
+Bucle periódico (solo si lo habilitas explícitamente, ejemplo 90s; mínimo 10s por seguridad):
 
 ```bash
 python -m nomecontroles_api.ingest --loop --interval 90

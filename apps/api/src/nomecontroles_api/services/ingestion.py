@@ -48,7 +48,7 @@ class IngestionService:
         started = time.monotonic()
         attempt_at = datetime.now(timezone.utc)
         try:
-            logger.info("ingestion.start source=%s url=%s", SOURCE_KEY, self.adapter.url)
+            logger.info("ingestion.start source=%s", SOURCE_KEY)
             last_exc: Exception | None = None
             incidents = None
             for attempt in range(3):
@@ -131,7 +131,13 @@ class IngestionService:
                 staleAfterSeconds=self.stale_after_seconds,
             )
             self.source_status_repo.upsert(status)
-            logger.exception("ingestion.error source=%s duration_ms=%s", SOURCE_KEY, duration_ms)
+            logger.error(
+                "ingestion.error source=%s duration_ms=%s error_type=%s error_code=%s",
+                SOURCE_KEY,
+                duration_ms,
+                type(exc).__name__,
+                _safe_error(exc),
+            )
             return status
         finally:
             self._lock.release()
@@ -153,6 +159,34 @@ class IngestionService:
 
 
 def _safe_error(exc: Exception) -> str:
-    msg = f"{type(exc).__name__}: {exc}"
-    # Avoid leaking long/internal details; keep it short.
-    return msg[:500]
+    """Return a stable, non-sensitive error code/message for storage and API responses.
+
+    Never include raw exception messages: HTTP client errors may contain URLs with
+    credentials or query secrets.
+    """
+    try:
+        import httpx  # local import to keep module surface small
+    except Exception:  # pragma: no cover
+        httpx = None  # type: ignore
+
+    if httpx is not None:
+        if isinstance(exc, httpx.TimeoutException):
+            return "timeout"
+        if isinstance(exc, httpx.HTTPStatusError):
+            status = exc.response.status_code if getattr(exc, "response", None) is not None else None
+            if isinstance(status, int):
+                return f"http_error:{status}"
+            return "http_error"
+        if isinstance(exc, httpx.RequestError):
+            return "connection_error"
+
+    if isinstance(exc, TimeoutError):
+        return "timeout"
+    if isinstance(exc, ValueError):
+        msg = str(exc).lower()
+        if "too large" in msg or "exceeds" in msg and "bytes" in msg:
+            return "payload_too_large"
+        if "invalid xml" in msg or "parse produced 0 incidents" in msg or "xml" in msg:
+            return "invalid_xml"
+        return "validation_error"
+    return "internal_error"
