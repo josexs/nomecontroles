@@ -1,0 +1,54 @@
+import type { Metadata } from "next";
+import { IncidentsListView } from "@/features/incidents/incidents-list-view";
+import { loadIncidents, loadSourceStatus } from "@/lib/incidents";
+
+export const metadata: Metadata = {
+  title: "Incidencias de tráfico",
+  description: "Listado de incidencias de tráfico en España con filtros por carretera, provincia, categoría, severidad y estado.",
+  alternates: { canonical: "/incidencias" },
+};
+
+export const dynamic = "force-dynamic";
+
+type PageProps = {
+  searchParams: Promise<{
+    road?: string;
+    province?: string;
+    category?: string;
+    severity?: string;
+    status?: string;
+    limit?: string;
+    offset?: string;
+  }>;
+};
+
+export default async function IncidentsPage({ searchParams }: PageProps) {
+  const params = await searchParams;
+  const limit = Math.min(100, Math.max(1, Number(params.limit ?? "20") || 20));
+  const offset = Math.max(0, Number(params.offset ?? "0") || 0);
+  const query = {
+    road: params.road || undefined,
+    province: params.province || undefined,
+    category: params.category || undefined,
+    severity: params.severity || undefined,
+    status: params.status || undefined,
+    limit,
+    offset,
+  };
+
+  const [data, statusData] = await Promise.all([loadIncidents(query), loadSourceStatus()]);
+
+  return (
+    <IncidentsListView
+      incidents={data.incidents}
+      total={data.total}
+      limit={data.limit}
+      offset={data.offset}
+      mode={data.mode}
+      isEmpty={data.isEmpty}
+      error={data.apiError}
+      query={query}
+      sourceStatus={statusData.sources}
+    />
+  );
+}

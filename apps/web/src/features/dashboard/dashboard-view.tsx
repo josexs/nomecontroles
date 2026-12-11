@@ -1,0 +1,363 @@
+import Link from "next/link";
+import {
+  ArrowRight,
+  Map,
+  Camera,
+  Route,
+  Bot,
+  Clock,
+  MapPin,
+  Radar,
+  ShieldCheck,
+  AlertTriangle,
+} from "lucide-react";
+import { Panel, PanelHeader, EmptyState } from "@/components/ui/panel";
+import { SeverityBadge, DemoDataBanner, CameraStatusBadge } from "@/components/ui/status";
+import { cn, formatCategory } from "@/lib/utils";
+import { cameras, radars } from "@/data/demo";
+import type { Incident } from "@/types/traffic";
+import type { SourceStatus, DataMode } from "@/lib/api";
+
+interface DashboardViewProps {
+  incidents: Incident[];
+  total: number;
+  mode: DataMode;
+  sourceStatus: SourceStatus[];
+  error?: string;
+  isEmpty: boolean;
+}
+
+function MetricCard({
+  label,
+  value,
+  detail,
+  tone,
+}: {
+  label: string;
+  value: string;
+  detail: string;
+  tone: "neutral" | "critical" | "success" | "info" | "brand";
+}) {
+  const toneStyles = {
+    neutral: "text-text-primary",
+    critical: "text-critical",
+    success: "text-success",
+    info: "text-information",
+    brand: "text-brand",
+  } as const;
+  const dotStyles = {
+    neutral: "bg-text-secondary",
+    critical: "bg-critical",
+    success: "bg-success",
+    info: "bg-information",
+    brand: "bg-brand",
+  } as const;
+
+  return (
+    <div className="rounded-xl border border-border bg-surface px-4 py-4">
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-sm text-text-secondary">{label}</p>
+        <span className={cn("h-2 w-2 rounded-full", dotStyles[tone])} aria-hidden="true" />
+      </div>
+      <p className={cn("mt-3 font-display text-3xl font-semibold tracking-tight", toneStyles[tone])}>
+        {value}
+      </p>
+      <p className="mt-2 text-xs leading-relaxed text-text-secondary">{detail}</p>
+    </div>
+  );
+}
+
+function formatDate(value: string | null | undefined): string {
+  if (!value) return "—";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return value;
+  return d.toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" });
+}
+
+function freshnessLabel(status: SourceStatus | undefined): { label: string; tone: string } {
+  if (!status) return { label: "No disponible", tone: "text-text-secondary" };
+  if (status.freshness === "live") return { label: "Actualizada", tone: "text-success" };
+  if (status.freshness === "stale") return { label: "Obsoleta", tone: "text-warning" };
+  return { label: "No disponible", tone: "text-text-secondary" };
+}
+
+export function DashboardView({ incidents, total, mode, sourceStatus, error, isEmpty }: DashboardViewProps) {
+  const isDemo = mode === "demo-fallback";
+  const primarySource = sourceStatus.find((s) => s.sourceKey === "dgt_incidents_v37") ?? sourceStatus[0];
+  const freshness = freshnessLabel(primarySource);
+
+  const activeIncidents = incidents.filter((i) => i.status === "active");
+  const critical = incidents.filter((i) => i.severity === "critical").length;
+  const moderate = incidents.filter((i) => i.severity === "moderate").length;
+  const minor = incidents.filter((i) => i.severity === "minor").length;
+  const info = incidents.filter((i) => i.severity === "info" || i.severity === "unknown").length;
+  const roadsAffected = new Set(incidents.map((i) => i.road)).size;
+
+  const lastUpdated = primarySource?.lastSuccessAt
+    ? formatDate(primarySource.lastSuccessAt)
+    : (incidents[0]?.updatedAt ? formatDate(incidents[0].updatedAt) : "Sin datos");
+
+  const metrics = [
+    {
+      id: "active-incidents",
+      label: "Incidencias activas",
+      value: String(activeIncidents.length),
+      detail: isDemo ? "Datos de demostración" : "Según feed DGT normalizado",
+      tone: activeIncidents.length > 0 ? "critical" : "success",
+    },
+    {
+      id: "roads",
+      label: "Carreteras afectadas",
+      value: String(roadsAffected),
+      detail: "Carreteras con incidencias en la vista actual",
+      tone: "brand",
+    },
+    {
+      id: "cameras-available",
+      label: "Cámaras disponibles",
+      value: "—",
+      detail: "Fuente de cámaras no conectada en esta fase",
+      tone: "info",
+    },
+    {
+      id: "radars-published",
+      label: "Radares publicados",
+      value: "—",
+      detail: "Fuente oficial pendiente de integrar y validar",
+      tone: "neutral",
+    },
+  ] as const;
+
+  return (
+    <div className="mx-auto max-w-[1600px] space-y-5 px-4 py-5 sm:px-6 sm:py-6">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-brand">
+            Panel de control
+          </p>
+          <h1 className="mt-2 font-display text-2xl font-semibold tracking-tight text-text-primary sm:text-3xl">
+            Situación del tráfico en España
+          </h1>
+          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-text-secondary sm:text-[15px]">
+            Vista general de incidencias y estado de fuentes. Cámaras/radares/rutas permanecen en modo demo hasta su integración.
+          </p>
+        </div>
+        <div className="flex items-center gap-2 text-xs text-text-secondary">
+          <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Última actualización: {lastUpdated}</span>
+        </div>
+      </div>
+
+      {isDemo ? (
+        <DemoDataBanner message="No se pudo obtener datos reales del backend. Se muestran fixtures de demostración claramente identificados (no son tráfico en vivo)." />
+      ) : (
+        <div className="flex items-start gap-3 rounded-lg border border-border bg-surface px-4 py-3" role="status">
+          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden="true" />
+          <div className="text-sm text-text-secondary">
+            <span className="font-medium text-text-primary">Fuente conectada (desarrollo):</span>{" "}
+            DGT DATEX2 v3.7 vía backend. Frescura: <span className={freshness.tone}>{freshness.label}</span>.
+            {primarySource?.lastSuccessAt && <span> Última lectura correcta: {formatDate(primarySource.lastSuccessAt)}.</span>}
+          </div>
+        </div>
+      )}
+
+      {error && !isDemo && (
+        <div className="flex items-start gap-3 rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+          <span>Aviso de fuente: {error}</span>
+        </div>
+      )}
+
+      <Panel className="overflow-hidden">
+        <div className="border-b border-border px-4 py-4 sm:px-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-text-secondary">
+                Estado general
+              </p>
+              <h2 className="mt-1 font-display text-xl font-semibold tracking-tight text-text-primary sm:text-2xl">
+                {isDemo ? "Modo demostración (fallback)" : activeIncidents.length > 0 ? "Incidencias detectadas en la red" : "Sin incidencias activas en la fuente"}
+              </h2>
+            </div>
+            <div className={cn(
+              "inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm font-medium",
+              isDemo ? "border-warning/25 bg-warning/10 text-warning" : "border-success/25 bg-success/10 text-success",
+            )}>
+              <span className={cn("h-2 w-2 rounded-full", isDemo ? "bg-warning" : "bg-success")} aria-hidden="true" />
+              {isDemo ? "Fallback DEMO" : "Fuente DGT conectada"}
+            </div>
+          </div>
+          <p className="mt-3 max-w-3xl text-sm leading-relaxed text-text-secondary">
+            {isDemo
+              ? "El backend no respondió. Se muestran datos de ejemplo para no dejar la interfaz vacía. Esto no representa tráfico real."
+              : "Resumen calculado a partir de incidencias normalizadas por el backend. La cobertura DGT NAP excluye Cataluña y País Vasco."}
+          </p>
+          <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-xs text-text-secondary">
+            <span className="inline-flex items-center gap-1.5"><Clock className="h-3.5 w-3.5" aria-hidden="true" />Última actualización: {lastUpdated}</span>
+            <span className="inline-flex items-center gap-1.5"><ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />Fuente: {isDemo ? "Datos de demostración" : "DGT (NAP DATEX2 v3.7)"}</span>
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-px bg-border sm:grid-cols-4">
+          {[
+            { label: "Críticas", value: String(critical), color: "text-critical" },
+            { label: "Moderadas", value: String(moderate), color: "text-brand" },
+            { label: "Leves", value: String(minor), color: "text-warning" },
+            { label: "Info/sin clasificar", value: String(info), color: "text-information" },
+          ].map((item) => (
+            <div key={item.label} className="bg-surface px-4 py-3 sm:px-5">
+              <p className="text-xs text-text-secondary">{item.label}</p>
+              <p className={cn("mt-1 font-display text-2xl font-semibold", item.color)}>{item.value}</p>
+            </div>
+          ))}
+        </div>
+      </Panel>
+
+      <section aria-label="Indicadores resumidos" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {metrics.map((metric) => (
+          <MetricCard key={metric.id} {...metric} />
+        ))}
+      </section>
+
+      <div className="grid gap-5 xl:grid-cols-12">
+        <div className="xl:col-span-7">
+          <Panel className="flex h-full flex-col">
+            <PanelHeader
+              title="Incidencias relevantes"
+              description={isDemo ? "Ejemplos de demostración (backend no disponible)." : "Incidencias obtenidas del backend (DGT normalizada)."}
+              action={{ label: "Ver mapa", href: "/mapa" }}
+            />
+            <div className="flex-1 divide-y divide-border">
+              {isEmpty ? (
+                <EmptyState title="No hay incidencias para mostrar" description={isDemo ? "El backend no está disponible y no hay fixtures que mostrar." : "La fuente no ha devuelto incidencias activas o todavía no se ha ejecutado la ingesta."} />
+              ) : (
+                incidents.slice(0, 6).map((incident) => (
+                  <article key={incident.id} className="px-4 py-4 sm:px-5">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex rounded-md border border-border bg-surface-raised px-2 py-1 font-display text-xs font-semibold text-text-primary">
+                          {incident.road}
+                        </span>
+                        <span className="text-xs text-text-secondary">{formatCategory(incident.category)}</span>
+                      </div>
+                      <SeverityBadge severity={incident.severity} />
+                    </div>
+                    <h3 className="mt-2 text-sm font-medium text-text-primary">
+                      <Link href={`/incidencias/${encodeURIComponent(incident.id)}`} className="hover:text-brand">
+                        {incident.title}
+                      </Link>
+                    </h3>
+                    <p className="mt-1 text-sm leading-relaxed text-text-secondary">{incident.description || "Sin descripción adicional."}</p>
+                    <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-secondary">
+                      <span className="inline-flex items-center gap-1.5"><MapPin className="h-3.5 w-3.5" aria-hidden="true" />{incident.location || incident.province || "Ubicación no disponible"}</span>
+                      <span className="inline-flex items-center gap-1.5"><Clock className="h-3.5 w-3.5" aria-hidden="true" />{formatDate(incident.updatedAt)}</span>
+                    </div>
+                  </article>
+                ))
+              )}
+            </div>
+            <div className="border-t border-border px-4 py-3 sm:px-5">
+              <p className="text-xs text-text-secondary">
+                Mostrando {Math.min(incidents.length, 6)} de {total} incidencias.{" "}
+                {isDemo ? <span className="text-warning">Datos de demostración.</span> : <span className="text-text-secondary">Fuente: DGT.</span>}
+              </p>
+            </div>
+          </Panel>
+        </div>
+        <div className="space-y-5 xl:col-span-5">
+          <Panel className="overflow-hidden">
+            <PanelHeader title="Mapa de la red" description="Mapa interactivo con incidencias reales cuando el backend está disponible." action={{ label: "Abrir mapa", href: "/mapa" }} />
+            <div className="p-4 sm:p-5">
+              <div className="rounded-lg border border-border-subtle bg-background/40 p-4">
+                <p className="text-sm font-medium text-text-primary">Ir al mapa interactivo</p>
+                <p className="mt-1 text-sm text-text-secondary">
+                  El mapa muestra marcadores a partir de la geometría de incidencias (Point/LineString). Las capas de cámaras/radares siguen en modo demo.
+                </p>
+                <Link href="/mapa" className="mt-4 inline-flex items-center gap-2 rounded-lg bg-brand px-4 py-2.5 text-sm font-semibold text-[#11161C] transition-colors hover:bg-brand-soft">
+                  Abrir mapa <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </Link>
+              </div>
+            </div>
+          </Panel>
+          <Panel>
+            <PanelHeader title="Accesos rápidos" description="Ve directo a la vista que necesitas." />
+            <div className="grid grid-cols-2 gap-2 p-3 sm:p-4">
+              {[
+                { href: "/mapa", label: "Mapa", description: "Ver red y capas", icon: Map, color: "text-information", bg: "bg-information/10" },
+                { href: "/camaras", label: "Cámaras", description: "Catálogo (demo)", icon: Camera, color: "text-brand", bg: "bg-brand/10" },
+                { href: "/rutas", label: "Rutas", description: "Consulta (demo)", icon: Route, color: "text-success", bg: "bg-success/10" },
+                { href: "/nome-ai", label: "Nome AI", description: "Interfaz (demo)", icon: Bot, color: "text-text-primary", bg: "bg-surface-raised" },
+              ].map((action) => {
+                const Icon = action.icon;
+                return (
+                  <Link key={action.href} href={action.href} className="group flex items-center gap-3 rounded-lg border border-border-subtle bg-background/40 px-3 py-3 transition-colors hover:border-border hover:bg-surface-raised">
+                    <span className={cn("flex h-9 w-9 shrink-0 items-center justify-center rounded-lg", action.bg, action.color)}><Icon className="h-4.5 w-4.5" aria-hidden="true" /></span>
+                    <span className="min-w-0">
+                      <span className="block text-sm font-medium text-text-primary">{action.label}</span>
+                      <span className="block truncate text-xs text-text-secondary">{action.description}</span>
+                    </span>
+                  </Link>
+                );
+              })}
+            </div>
+          </Panel>
+        </div>
+      </div>
+
+      <div className="grid gap-5 lg:grid-cols-2 xl:grid-cols-12">
+        <div className="xl:col-span-7">
+          <Panel className="flex h-full flex-col">
+            <PanelHeader title="Cámaras destacadas" description="Sección en modo demo (fuente de cámaras no conectada)." action={{ label: "Ver todas", href: "/camaras" }} />
+            <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 sm:p-5">
+              {cameras.slice(0, 4).map((camera) => (
+                <Link key={camera.id} href={`/camaras?camara=${encodeURIComponent(camera.id)}`} className="group rounded-lg border border-border-subtle bg-background/30 p-3 transition-colors hover:border-border hover:bg-surface-raised/40">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-text-primary group-hover:text-brand">{camera.name}</p>
+                      <p className="mt-0.5 text-xs text-text-secondary">{camera.road} · {camera.province}</p>
+                    </div>
+                    <span className="shrink-0 rounded border border-border bg-surface-raised px-1.5 py-0.5 font-display text-[10px] font-semibold text-text-secondary">{camera.road}</span>
+                  </div>
+                  <div className="mt-3 flex items-center justify-between gap-2">
+                    <CameraStatusBadge status={camera.status} />
+                    <span className="text-[11px] text-text-secondary">{camera.updatedAt}</span>
+                  </div>
+                </Link>
+              ))}
+            </div>
+            <div className="mt-auto border-t border-border px-4 py-3 sm:px-5">
+              <p className="text-xs text-text-secondary">Catálogo de ejemplo. <span className="text-warning">Sin imágenes reales de cámaras.</span></p>
+            </div>
+          </Panel>
+        </div>
+        <div className="space-y-5 xl:col-span-5">
+          <Panel className="flex h-full flex-col">
+            <PanelHeader title="Radares publicados" description="Formato previsto. Sin integración oficial en esta fase." action={{ label: "Ver en mapa", href: "/mapa?capa=radares" }} />
+            <div className="divide-y divide-border">
+              {radars.map((radar) => (
+                <div key={radar.id} className="px-4 py-4 sm:px-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <Radar className="h-4 w-4 text-text-secondary" aria-hidden="true" />
+                        <p className="text-sm font-medium text-text-primary">{radar.name}</p>
+                      </div>
+                      <p className="mt-1 text-xs leading-relaxed text-text-secondary">{radar.location}</p>
+                    </div>
+                    <span className="shrink-0 rounded-md border border-border bg-surface-raised px-2 py-1 text-[11px] text-text-secondary">{radar.type === "fixed" ? "Fijo" : "Tramo"}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="mt-auto border-t border-border px-4 py-3 sm:px-5">
+              <p className="text-xs leading-relaxed text-text-secondary"><span className="font-medium text-warning">Aviso:</span> fichas de ejemplo, no ubicaciones reales verificadas.</p>
+            </div>
+          </Panel>
+        </div>
+      </div>
+
+      <p className="pb-2 text-center text-xs text-text-secondary">
+        Nomecontroles — proyecto independiente. No afiliado con la DGT ni con otros organismos. Sigue siempre la señalización oficial.
+      </p>
+    </div>
+  );
+}
