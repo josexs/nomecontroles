@@ -100,16 +100,16 @@ export function DashboardView({ incidents, total, mode, sourceStatus, error, isE
   const metrics = [
     {
       id: "active-incidents",
-      label: "Incidencias activas",
+      label: "Activas en muestra",
       value: String(activeIncidents.length),
-      detail: isDemo ? "Datos de demostración" : "Según feed DGT normalizado",
+      detail: isDemo ? "Muestra de demostración" : `${incidents.length} cargadas de ${total} incidencias totales`,
       tone: activeIncidents.length > 0 ? "critical" : "success",
     },
     {
       id: "roads",
-      label: "Carreteras afectadas",
+      label: "Carreteras en muestra",
       value: String(roadsAffected),
-      detail: "Carreteras con incidencias en la vista actual",
+      detail: isDemo ? "Muestra de demostración" : `Calculado sobre ${incidents.length} incidencias cargadas`,
       tone: "brand",
     },
     {
@@ -176,7 +176,7 @@ export function DashboardView({ incidents, total, mode, sourceStatus, error, isE
                 Estado general
               </p>
               <h2 className="mt-1 font-display text-xl font-semibold tracking-tight text-text-primary sm:text-2xl">
-                {isDemo ? "Modo demostración (fallback)" : activeIncidents.length > 0 ? "Incidencias detectadas en la red" : "Sin incidencias activas en la fuente"}
+                {isDemo ? "Modo demostración (fallback)" : activeIncidents.length > 0 ? "Incidencias detectadas en la muestra" : "Sin incidencias activas en la muestra"}
               </h2>
             </div>
             <div className={cn(
@@ -190,7 +190,7 @@ export function DashboardView({ incidents, total, mode, sourceStatus, error, isE
           <p className="mt-3 max-w-3xl text-sm leading-relaxed text-text-secondary">
             {isDemo
               ? "El backend no respondió. Se muestran datos de ejemplo para no dejar la interfaz vacía. Esto no representa tráfico real."
-              : "Resumen calculado a partir de incidencias normalizadas por el backend. La cobertura DGT NAP excluye Cataluña y País Vasco."}
+              : "Resumen calculado sobre una muestra de incidencias normalizadas por el backend (hasta 50 registros). Los contadores y la distribución no representan necesariamente el total de la red. La cobertura DGT NAP excluye Cataluña y País Vasco."}
           </p>
           <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-xs text-text-secondary">
             <span className="inline-flex items-center gap-1.5"><Clock className="h-3.5 w-3.5" aria-hidden="true" />Última actualización: {lastUpdated}</span>
@@ -223,7 +223,7 @@ export function DashboardView({ incidents, total, mode, sourceStatus, error, isE
           <Panel className="flex h-full flex-col">
             <PanelHeader
               title="Incidencias relevantes"
-              description={isDemo ? "Ejemplos de demostración (backend no disponible)." : "Incidencias obtenidas del backend (DGT normalizada)."}
+              description={isDemo ? "Ejemplos de demostración (backend no disponible)." : `Muestra de ${incidents.length} incidencias cargadas; total de la fuente: ${total}.` }
               action={{ label: "Ver mapa", href: "/mapa" }}
             />
             <div className="flex-1 divide-y divide-border">
