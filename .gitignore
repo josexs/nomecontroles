@@ -1,0 +1,62 @@
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+credentials/
+*_secret*
+*_credentials*
+
+# Dependencies
+node_modules/
+.pnpm-store/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Build output
+dist/
+build/
+.angular/
+coverage/
+*.egg-info/
+
+# Local databases and runtime data
+*.sqlite
+*.sqlite3
+*.db
+data/
+uploads/
+storage/
+.cache/
+.tmp/
+tmp/
+logs/
+*.log
+
+# Editors and operating systems
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+*.swo
+
+# Test and tooling
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+.playwright/
+test-results/
+playwright-report/
+
+# Containers and local overrides
+docker-compose.override.yml
+compose.override.yaml
