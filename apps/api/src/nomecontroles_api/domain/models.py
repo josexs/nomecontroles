@@ -1,0 +1,92 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Literal, Optional
+
+from pydantic import BaseModel, Field
+
+
+Severity = Literal["critical", "moderate", "minor", "info", "unknown"]
+IncidentStatus = Literal["active", "cleared", "scheduled", "unknown"]
+Category = Literal[
+    "accident",
+    "works",
+    "congestion",
+    "closure",
+    "weather",
+    "restriction",
+    "obstruction",
+    "other",
+    "unknown",
+]
+SourceKind = Literal["official", "demo", "community"]
+Freshness = Literal["live", "stale", "unavailable", "demo"]
+
+
+class SourceRef(BaseModel):
+    name: str
+    kind: SourceKind = "official"
+    url: Optional[str] = None
+
+
+class GeoJSONGeometry(BaseModel):
+    type: Literal["Point", "LineString"]
+    coordinates: list[Any]
+
+
+class Incident(BaseModel):
+    id: str
+    sourceId: str
+    road: str
+    title: str
+    description: str = ""
+    location: str = ""
+    province: Optional[str] = None
+    municipality: Optional[str] = None
+    autonomousCommunity: Optional[str] = None
+    direction: Optional[str] = None
+    severity: Severity = "unknown"
+    status: IncidentStatus = "unknown"
+    category: Category = "unknown"
+    reportedAt: Optional[datetime] = None
+    updatedAt: Optional[datetime] = None
+    startAt: Optional[datetime] = None
+    endAt: Optional[datetime] = None
+    geometry: Optional[GeoJSONGeometry] = None
+    laneInfo: Optional[str] = None
+    source: SourceRef
+    observedAt: Optional[datetime] = None
+    freshness: Freshness = "unavailable"
+    raw: dict[str, Any] = Field(default_factory=dict)
+
+
+class SourceStatus(BaseModel):
+    sourceKey: str
+    name: str
+    kind: SourceKind = "official"
+    url: str
+    enabled: bool = True
+    lastAttemptAt: Optional[datetime] = None
+    lastSuccessAt: Optional[datetime] = None
+    lastErrorAt: Optional[datetime] = None
+    lastError: Optional[str] = None
+    lastRecordCount: Optional[int] = None
+    lastDurationMs: Optional[int] = None
+    lastRunStatus: Optional[Literal["ok", "error"]] = None
+    freshness: Freshness = "unavailable"
+    staleAfterSeconds: int = 300
+
+
+def compute_freshness(
+    *,
+    last_success_at: Optional[datetime],
+    stale_after_seconds: int,
+    now: Optional[datetime] = None,
+) -> Freshness:
+    if last_success_at is None:
+        return "unavailable"
+    now = now or datetime.now(timezone.utc)
+    if last_success_at.tzinfo is None:
+        last_success_at = last_success_at.replace(tzinfo=timezone.utc)
+    age = (now - last_success_at).total_seconds()
+    return "live" if age <= stale_after_seconds else "stale"

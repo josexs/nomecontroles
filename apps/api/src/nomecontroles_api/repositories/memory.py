@@ -1,0 +1,91 @@
+from __future__ import annotations
+
+from copy import deepcopy
+from datetime import datetime, timezone
+from typing import Optional
+
+from nomecontroles_api.domain.models import Incident, SourceStatus
+
+
+class InMemoryIncidentRepository:
+    def __init__(self) -> None:
+        self._items: dict[str, Incident] = {}  # key: source|sourceId
+
+    def _key(self, source_name: str, source_id: str) -> str:
+        return f"{source_name}|{source_id}"
+
+    def upsert_incidents(self, source_key: str, incidents: list[Incident]) -> dict[str, int]:
+        inserted = 0
+        updated = 0
+        for inc in incidents:
+            k = self._key(inc.source.name, inc.sourceId)
+            if k in self._items:
+                self._items[k] = inc
+                updated += 1
+            else:
+                self._items[k] = inc
+                inserted += 1
+        return {"inserted": inserted, "updated": updated, "total": len(incidents)}
+
+    def list_incidents(
+        self,
+        *,
+        road: Optional[str] = None,
+        province: Optional[str] = None,
+        category: Optional[str] = None,
+        severity: Optional[str] = None,
+        status: Optional[str] = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[list[Incident], int]:
+        items = list(self._items.values())
+        if road:
+            r = road.lower()
+            items = [i for i in items if i.road.lower() == r or r in i.road.lower()]
+        if province:
+            p = province.lower()
+            items = [i for i in items if (i.province or "").lower() == p]
+        if category:
+            items = [i for i in items if i.category == category]
+        if severity:
+            items = [i for i in items if i.severity == severity]
+        if status:
+            items = [i for i in items if i.status == status]
+        items.sort(key=lambda i: (i.updatedAt or i.reportedAt or datetime.min.replace(tzinfo=timezone.utc)), reverse=True)
+        total = len(items)
+        return [deepcopy(i) for i in items[offset : offset + limit]], total
+
+    def get_incident(self, incident_id: str) -> Optional[Incident]:
+        for item in self._items.values():
+            if item.id == incident_id:
+                return deepcopy(item)
+        return None
+
+    def mark_missing_as_cleared(self, source_key: str, seen_source_ids: set[str], observed_at: datetime) -> int:
+        changed = 0
+        for k, item in self._items.items():
+            if item.raw.get("sourceKey") != source_key:
+                continue
+            if item.sourceId not in seen_source_ids and item.status == "active":
+                item.status = "cleared"
+                item.freshness = "stale"
+                item.updatedAt = observed_at
+                item.raw["clearedBy"] = "missing_from_feed"
+                self._items[k] = item
+                changed += 1
+        return changed
+
+
+class InMemorySourceStatusRepository:
+    def __init__(self) -> None:
+        self._items: dict[str, SourceStatus] = {}
+
+    def get(self, source_key: str) -> Optional[SourceStatus]:
+        v = self._items.get(source_key)
+        return deepcopy(v) if v else None
+
+    def upsert(self, status: SourceStatus) -> None:
+        self._items[status.sourceKey] = deepcopy(status)
+
+    def list(self) -> list[SourceStatus]:
+        return [deepcopy(v) for v in self._items.values()]

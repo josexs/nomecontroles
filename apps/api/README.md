@@ -1,0 +1,88 @@
+# Nomecontroles API (Fase 3)
+
+Backend FastAPI para ingesta y consulta de incidencias de tráfico (DGT DATEX2 v3.7).
+
+## Requisitos
+
+- Python 3.11+ (probado con Python 3.14)
+- `uv` (recomendado) o `pip`
+
+## Instalación
+
+```bash
+cd apps/api
+uv venv --python python3 .venv
+source .venv/bin/activate
+uv pip install -e ".[dev]"
+```
+
+## Configuración
+
+```bash
+cp .env.example .env
+```
+
+Por defecto, si `MONGODB_URI` está vacío, la API usa un repositorio en memoria (útil para desarrollo local y tests).
+
+## Ejecutar API (desarrollo)
+
+```bash
+cd apps/api
+source .venv/bin/activate
+uvicorn nomecontroles_api.api.app:app --reload --port 8000
+```
+
+API: `http://localhost:8000`  
+Health: `http://localhost:8000/health`  
+Status: `http://localhost:8000/api/v1/status`  
+Incidencias: `http://localhost:8000/api/v1/incidents`
+
+## Ingesta DGT (independiente)
+
+Ejecución única:
+
+```bash
+cd apps/api
+source .venv/bin/activate
+python -m nomecontroles_api.ingest --once
+```
+
+Bucle periódico (por defecto 90s):
+
+```bash
+python -m nomecontroles_api.ingest --loop --interval 90
+```
+
+La API también puede ejecutar un bucle periódico en proceso (configurable con `DGT_INCIDENTS_POLL_INTERVAL_SECONDS`; `0` lo desactiva).
+
+## Tests
+
+```bash
+cd apps/api
+source .venv/bin/activate
+pytest -v
+```
+
+Los tests usan fixtures XML locales y repositorio en memoria: no dependen de DGT ni de MongoDB Atlas.
+
+## Conectar MongoDB Atlas M0 (futuro)
+
+1. Crear un clúster **M0 (Free)** en MongoDB Atlas (manual, fuera de este repo; sin incluir credenciales).
+2. Crear usuario de BD con permisos mínimos (lectura/escritura sobre la BD del proyecto).
+3. Restringir acceso de red (IP allowlist) según entorno.
+4. Copiar la cadena de conexión en `.env` local:
+
+```env
+MONGODB_URI=mongodb+srv://<user>:<password>@<cluster>.mongodb.net/?retryWrites=true&w=majority
+MONGODB_DB=nomecontroles
+```
+
+5. Arrancar la API o la ingesta. El backend crea índices al iniciar cuando usa Mongo.
+
+**Notas M0:** sin blobs/imágenes, sin históricos ilimitados, índices mínimos, paginación obligatoria.
+
+## Notas legales / datos
+
+- Fuente técnica: DGT DATEX2 v3.7 (NAP). Cobertura: red estatal (excluye Cataluña y País Vasco).
+- NAP declara licencia CC-BY / "Licence and Free of charge", pero la condición de uso enlaza al aviso legal de DGT. **No se declara autorización comercial confirmada**.
+- Esta implementación es técnica/de desarrollo. No publicar ni desplegar datos reales como producto hasta validar reutilización/atribución.

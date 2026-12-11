@@ -1,0 +1,222 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from typing import Optional
+
+from fastapi import FastAPI, Header, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from nomecontroles_api.adapters.dgt_datex2 import DGTDatex2IncidentAdapter
+from nomecontroles_api.api.schemas import (
+    Envelope,
+    ErrorBody,
+    ErrorEnvelope,
+    HealthData,
+    IncidentOut,
+    Meta,
+    StatusData,
+    incident_to_out,
+)
+from nomecontroles_api.core.config import Settings, settings as default_settings
+from nomecontroles_api.core.logging import setup_logging
+from nomecontroles_api.domain.models import compute_freshness
+from nomecontroles_api.repositories.memory import InMemoryIncidentRepository, InMemorySourceStatusRepository
+from nomecontroles_api.services.ingestion import IngestionService
+
+logger = logging.getLogger(__name__)
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def build_services(app_settings: Settings):
+    # Repositories: Mongo if configured, otherwise in-memory for local dev/tests.
+    if app_settings.mongodb_uri:
+        from nomecontroles_api.repositories.mongo import (
+            MongoIncidentRepository,
+            MongoSourceStatusRepository,
+            create_mongo_client,
+        )
+
+        client = create_mongo_client(app_settings.mongodb_uri)
+        db = client[app_settings.mongodb_db]
+        incident_repo = MongoIncidentRepository(db)
+        source_status_repo = MongoSourceStatusRepository(db)
+        incident_repo.ensure_indexes()
+        source_status_repo.ensure_indexes()
+        logger.info("storage.backend=mongodb db=%s", app_settings.mongodb_db)
+    else:
+        incident_repo = InMemoryIncidentRepository()
+        source_status_repo = InMemorySourceStatusRepository()
+        logger.info("storage.backend=memory")
+
+    adapter = DGTDatex2IncidentAdapter(
+        url=app_settings.dgt_incidents_url,
+        timeout_seconds=app_settings.dgt_incidents_timeout_seconds,
+        max_bytes=app_settings.dgt_incidents_max_bytes,
+    )
+    ingestion = IngestionService(
+        incident_repo=incident_repo,
+        source_status_repo=source_status_repo,
+        adapter=adapter,
+        stale_after_seconds=app_settings.dgt_incidents_stale_after_seconds,
+    )
+    return incident_repo, source_status_repo, ingestion
+
+
+def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
+    app_settings = app_settings or default_settings
+    setup_logging(app_settings.log_level)
+
+    incident_repo, source_status_repo, ingestion = build_services(app_settings)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        stop_event = asyncio.Event()
+        task = None
+        # Periodic ingestion loop (simple in-process scheduler). Can be disabled by interval <= 0.
+        if app_settings.dgt_incidents_poll_interval_seconds > 0:
+            task = asyncio.create_task(
+                ingestion.run_periodic(app_settings.dgt_incidents_poll_interval_seconds, stop_event=stop_event)
+            )
+        app.state.settings = app_settings
+        app.state.incident_repo = incident_repo
+        app.state.source_status_repo = source_status_repo
+        app.state.ingestion = ingestion
+        try:
+            yield
+        finally:
+            stop_event.set()
+            if task:
+                task.cancel()
+                try:
+                    await task
+                except Exception:
+                    pass
+
+    app = FastAPI(
+        title="Nomecontroles API",
+        version="0.1.0",
+        description="Backend de Nomecontroles (Fase 3: incidencias DGT DATEX2).",
+        lifespan=lifespan,
+    )
+
+    # Expose services for tests/local tooling (available before lifespan startup).
+    app.state.settings = app_settings
+    app.state.incident_repo = incident_repo
+    app.state.source_status_repo = source_status_repo
+    app.state.ingestion = ingestion
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=app_settings.cors_origins_list(),
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["*"],
+    )
+
+    @app.exception_handler(HTTPException)
+    async def http_exception_handler(request: Request, exc: HTTPException):
+        code = "http_error"
+        if exc.status_code == 404:
+            code = "not_found"
+        elif exc.status_code == 400:
+            code = "invalid_parameter"
+        elif exc.status_code == 422:
+            code = "validation_error"
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=ErrorEnvelope(error=ErrorBody(code=code, message=str(exc.detail), details={})).model_dump(),
+        )
+
+    @app.exception_handler(Exception)
+    async def unhandled_exception_handler(request: Request, exc: Exception):
+        logger.exception("unhandled_error path=%s", request.url.path)
+        return JSONResponse(
+            status_code=500,
+            content=ErrorEnvelope(
+                error=ErrorBody(code="internal_error", message="Internal server error", details={})
+            ).model_dump(),
+        )
+
+    @app.get("/health", response_model=Envelope[HealthData], tags=["system"])
+    def health() -> Envelope[HealthData]:
+        return Envelope(
+            data=HealthData(status="ok", service="nomecontroles-api", time=_now()),
+            meta=Meta(generatedAt=_now()),
+        )
+
+    @app.get("/api/v1/status", response_model=Envelope[StatusData], tags=["system"])
+    def get_status() -> Envelope[StatusData]:
+        sources = source_status_repo.list()
+        # Refresh computed freshness on read
+        now = _now()
+        for s in sources:
+            s.freshness = compute_freshness(
+                last_success_at=s.lastSuccessAt,
+                stale_after_seconds=s.staleAfterSeconds,
+                now=now,
+            )
+        return Envelope(
+            data=StatusData(status="ok", version=app.version, time=now, sources=sources),
+            meta=Meta(generatedAt=now),
+        )
+
+    @app.get("/api/v1/incidents", response_model=Envelope[list[IncidentOut]], tags=["incidents"])
+    def list_incidents(
+        road: Optional[str] = Query(default=None, description="Filter by road (exact, case-insensitive)"),
+        province: Optional[str] = Query(default=None, description="Filter by province (exact, case-insensitive)"),
+        category: Optional[str] = Query(default=None),
+        severity: Optional[str] = Query(default=None),
+        status: Optional[str] = Query(default=None),
+        limit: int = Query(default=20, ge=1, le=100),
+        offset: int = Query(default=0, ge=0),
+    ) -> Envelope[list[IncidentOut]]:
+        items, total = incident_repo.list_incidents(
+            road=road,
+            province=province,
+            category=category,
+            severity=severity,
+            status=status,
+            limit=limit,
+            offset=offset,
+        )
+        now = _now()
+        # Recompute freshness for display if stale
+        for item in items:
+            # item.freshness is set during ingestion; keep but downgrade if very old vs now
+            pass
+        return Envelope(
+            data=[incident_to_out(i) for i in items],
+            meta=Meta(generatedAt=now, total=total, limit=limit, offset=offset),
+        )
+
+    @app.get("/api/v1/incidents/{incident_id}", response_model=Envelope[IncidentOut], tags=["incidents"])
+    def get_incident(incident_id: str) -> Envelope[IncidentOut]:
+        item = incident_repo.get_incident(incident_id)
+        if not item:
+            raise HTTPException(status_code=404, detail="Incident not found")
+        return Envelope(data=incident_to_out(item), meta=Meta(generatedAt=_now()))
+
+    @app.post("/api/v1/admin/ingest/dgt-incidents", response_model=Envelope[dict], tags=["admin"])
+    def trigger_ingestion(x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key")) -> Envelope[dict]:
+        # Disabled by default. When enabled, requires a matching admin key.
+        if not app_settings.admin_ingest_is_configured():
+            raise HTTPException(status_code=404, detail="Not found")
+        import hmac
+        provided = (x_admin_key or "").encode("utf-8")
+        expected = app_settings.admin_ingest_key.encode("utf-8")
+        if not hmac.compare_digest(provided, expected):
+            raise HTTPException(status_code=403, detail="Forbidden")
+        result = ingestion.run_dgt_incidents_once()
+        return Envelope(data=result.model_dump(mode="json"), meta=Meta(generatedAt=_now()))
+
+    return app
+
+
+app = create_app()

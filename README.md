@@ -1,46 +1,167 @@
 # Nomecontroles
 
-**Traffic intelligence for Spain.**
+**Centro de control del tráfico en España.**
 
-Nomecontroles is an early-stage project exploring a clear, mobile-first way to understand road conditions: traffic incidents, road cameras, published speed-camera information and journey context — brought together in one interface.
+Nomecontroles es un proyecto independiente que busca ofrecer una forma clara y rápida de consultar la situación del tráfico en España: incidencias, cámaras, radares publicados oficialmente y contexto de rutas, en una interfaz mobile-first con experiencia de escritorio completa.
 
-The product vision combines a fast mobile dashboard with a richer desktop traffic command center. **Nome AI** is the planned assistant for asking questions about information available in the platform.
+La visión del producto combina un panel móvil ágil con un centro de control de escritorio. **Nome AI** es el asistente previsto para consultar la información disponible en la plataforma con contexto de fuente y actualización.
 
-> **Project status:** concept and foundation. Live traffic data, camera availability, regional coverage and integrations are not yet guaranteed. Screenshots, sample metrics and fixture data must be clearly labelled as illustrative.
+> **Estado del proyecto:** Fase 1 — base frontend (fundación visual y técnica). Fase 3 — backend de incidencias (FastAPI + adaptador DGT DATEX2 v3.7) implementado en desarrollo local y probado con tests/fixtures; **sin despliegue** y **sin publicación de datos reales como producto** hasta validar reutilización/atribución. El frontend sigue usando fixtures sintéticos por defecto.
 
-## Product principles
-- Mobile-first, with a first-class desktop experience.
-- Useful at a glance; detailed when requested.
-- Clear source attribution and last-updated timestamps.
-- Distinguish verified official information from community reports.
-- Never present stale or unavailable data as live.
-- Privacy and security by default.
-- Keep architecture and operating cost proportionate to the product.
+## Principios de producto
 
-## Planned experience
-- **Dashboard:** nearby traffic summary, relevant incidents and quick actions.
-- **Map:** interactive road map with selectable information layers.
-- **Cameras:** browse available public camera imagery and build a camera wall.
-- **Routes:** inspect available traffic information along a journey.
-- **Nome AI:** ask questions answered from platform data, with source and freshness context.
+- Mobile-first, con experiencia de escritorio de primer nivel.
+- Útil de un vistazo; detallado cuando se necesita.
+- Atribución de fuente y fecha de actualización visibles.
+- Distinguir información oficial verificada de avisos comunitarios.
+- Nunca presentar datos antiguos o no disponibles como si fueran en vivo.
+- Privacidad y seguridad por defecto.
+- Coste operativo proporcional al producto: **coste cero por defecto**.
 
-## Design direction
-Dark Command Center: graphite surfaces, restrained orange accents, red reserved for critical alerts, and clear information hierarchy. See [DESIGN-SYSTEM.md](docs/DESIGN-SYSTEM.md).
+## Experiencia prevista
 
-## Technology direction
-The current implementation direction is Next.js (App Router) with React and TypeScript for the web application, Tailwind CSS for styling, MapLibre GL JS for mapping, and Python/FastAPI for the backend and ingestion APIs. MongoDB is the initial persistence candidate, subject to validating geospatial query needs and operating cost. These are architectural decisions for the initial build, not a claim that a production system already exists.
+- **Dashboard:** resumen del estado de la red, incidencias relevantes y accesos rápidos.
+- **Mapa:** mapa interactivo con capas seleccionables.
+- **Cámaras:** catálogo de cámaras públicas disponibles y mosaico.
+- **Rutas:** contexto de tráfico para un trayecto.
+- **Nome AI:** asistente sobre datos validados de la plataforma, con fuente y frescura.
 
-## Data and integrations
-No external data source is assumed to be available for unrestricted reuse. Before enabling an integration, the project must review its terms, licence, attribution requirements, rate limits, update frequency, coverage and redistribution permissions. See [DATA-SOURCES.md](docs/DATA-SOURCES.md).
+## Fase 1 incluida en este repositorio
 
-## Development status
-This repository currently contains product and design foundations. It does not contain production credentials, private infrastructure configuration or live user data.
+La aplicación web inicial está en `apps/web/` (Next.js + React + TypeScript).
 
-## Security
-Never commit secrets, access tokens, private keys, production configuration, personal data or real user location history. Use local environment variables and keep .env files out of version control. See [SECURITY.md](docs/SECURITY.md).
+Rutas implementadas:
 
-## License
-No open-source licence has been selected yet. Until a licence is added, all rights are reserved by the copyright holder. Do not assume the code is available for reuse.
+- `/` — Dashboard.
+- `/mapa` — Mapa interactivo (MapLibre GL JS, integración técnica preparada).
+- `/camaras` — Catálogo de cámaras con búsqueda y filtros.
+- `/rutas` — Consulta de rutas (interfaz preparada para backend).
+- `/nome-ai` — Interfaz conversacional (sin IA conectada).
 
-## Disclaimer
-Nomecontroles is an independent project and is not affiliated with, endorsed by or operated by the Spanish traffic authorities or any data provider. Information availability and accuracy depend on the underlying sources. Always follow road signs, official instructions and applicable traffic regulations.
+### Stack frontend
+
+- Next.js (App Router)
+- React
+- TypeScript
+- Tailwind CSS
+- Lucide React
+- MapLibre GL JS
+
+### Backend (Fase 3 — incidencias, en desarrollo)
+
+- Python + FastAPI
+- MongoDB Atlas M0 (compatible; en local funciona sin Mongo con repo en memoria)
+- Adaptador DGT DATEX2 v3.7 (incidencias)
+
+Ubicación: `apps/api/` (ver `apps/api/README.md`).
+
+### Requisitos
+
+- Node.js 22+ (probado con Node 22).
+- npm, pnpm, yarn o bun (probado con npm/pnpm).
+
+### Desarrollo local
+
+```bash
+cd apps/web
+npm install
+npm run dev
+```
+
+La aplicación quedará disponible en `http://localhost:3100`.
+
+### Comandos
+
+Frontend (`apps/web/`):
+
+```bash
+npm run dev        # servidor de desarrollo (puerto 3100)
+npm run build      # build de producción
+npm run start      # sirve el build de producción (puerto 3100)
+npm run lint       # lint (ESLint + Next.js)
+npm run typecheck  # comprobación TypeScript (sin emitir)
+```
+
+Backend (`apps/api/`):
+
+```bash
+cp .env.example .env
+uv venv --python python3 .venv && source .venv/bin/activate
+uv pip install -e ".[dev]"
+uvicorn nomecontroles_api.api.app:app --reload --port 8000
+python -m nomecontroles_api.ingest --once
+pytest -v
+```
+
+## Estructura
+
+```text
+apps/web/
+├── src/
+│   ├── app/                 # App Router: rutas, layouts, metadata, sitemap, robots
+│   ├── components/
+│   │   ├── layout/          # shell, cabecera, búsqueda global
+│   │   ├── navigation/      # navegación lateral e inferior
+│   │   └── ui/              # componentes UI reutilizables
+│   ├── features/            # vistas por dominio (dashboard, map, cameras, routes, nome-ai)
+│   ├── data/                # fixtures sintéticos de demostración
+│   ├── lib/                 # utilidades y configuración del sitio
+│   └── types/               # tipos de dominio
+├── public/                  # assets estáticos
+└── package.json
+```
+
+## Decisiones técnicas
+
+- **Server Components por defecto.** Los componentes cliente se usan solo donde hay interacción real (mapa, chat de Nome AI).
+- **SEO desde el inicio.** Metadata por página, Open Graph, canonical, `sitemap.ts`, `robots.ts`, HTML semántico y contenido principal renderizado en servidor.
+- **Sin backend en esta fase.** Las pantallas consumen fixtures locales tipados y están preparadas para conectar con una API futura.
+- **Mapa sin API key.** La página `/mapa` usa MapLibre GL JS. Si no se define `NEXT_PUBLIC_MAP_STYLE_URL`, carga tiles públicos de demostración de MapLibre (sin clave) y lo indica en la interfaz. El estilo/tiles definitivos deben validarse antes de producción.
+- **Datos de demostración etiquetados.** No se simulan conexiones con la DGT ni tráfico en tiempo real.
+
+## Estrategia de costes (coste cero por defecto)
+
+- **MongoDB Atlas Free (M0)** será la base de datos cloud inicial cuando exista backend. No se usarán clústeres Flex ni Dedicated.
+- **Sin Redis**, sin colas externas, sin servicios de pago innecesarios.
+- Sin proveedores de mapas/IA/geocodificación de pago sin aprobación expresa.
+- Caché en memoria del propio proceso cuando aporte valor (futuro backend).
+- No contratar servicios ni crear recursos cloud durante esta fase.
+
+## Variables de entorno
+
+Ver `.env.example` en la raíz. Solo placeholders, sin secretos.
+
+- `APP_PUBLIC_BASE_URL`: URL base pública para metadata/canonical/sitemap.
+- `NEXT_PUBLIC_MAP_STYLE_URL` (opcional): URL de estilo MapLibre validado. Si falta, `/mapa` usa tiles de demostración de MapLibre.
+
+## Limitaciones actuales
+
+- No hay backend ni API real.
+- No hay fuentes de tráfico en tiempo real integradas.
+- No hay imágenes reales de cámaras.
+- No hay cálculo real de rutas ni geocodificación.
+- Nome AI no está conectado a ningún modelo ni a datos reales.
+- El mapa usa tiles de demostración de MapLibre si no se configura un estilo propio; la licencia/condiciones del proveedor final deben revisarse antes de producción.
+- Los datos mostrados son ficticios y están etiquetados como demostración.
+
+## Seguridad
+
+No incluir secretos, tokens, credenciales, claves privadas, dominios/IPs privadas ni datos personales en el repositorio. Mantener `.env` fuera de control de versiones. Ver [docs/SECURITY.md](docs/SECURITY.md).
+
+## Documentación
+
+- [docs/PRODUCT.md](docs/PRODUCT.md)
+- [docs/DESIGN-SYSTEM.md](docs/DESIGN-SYSTEM.md)
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- [docs/SECURITY.md](docs/SECURITY.md)
+- [docs/DATA-SOURCES.md](docs/DATA-SOURCES.md)
+- [docs/API.md](docs/API.md) (contrato propuesto, no implementado)
+- [docs/DATA-MODEL.md](docs/DATA-MODEL.md) (modelo propuesto, no implementado)
+
+## Licencia
+
+No se ha seleccionado una licencia open-source todavía. Hasta que se añada, todos los derechos están reservados por el titular.
+
+## Aviso
+
+Nomecontroles es un proyecto independiente y no está afiliado, respaldado ni operado por la DGT ni por ningún proveedor de datos. La disponibilidad y precisión de la información depende de las fuentes subyacentes. Sigue siempre la señalización oficial y la normativa de tráfico.
