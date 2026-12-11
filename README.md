@@ -113,6 +113,23 @@ apps/web/
 └── package.json
 ```
 
+## Validación local y CI
+
+Antes de publicar/actualizar una PR, ejecutar localmente las comprobaciones aplicables:
+
+**Web (`apps/web/`)**
+- `npm run test`
+- `npm run typecheck`
+- `npm run lint`
+- `npm run build`
+
+**API (`apps/api/`)**
+- `.venv/bin/python -m pytest -q` (o `pytest -q` en el venv activo)
+
+Si un cambio afecta a varias capas o contratos compartidos, ejecutar validación completa de web + API.
+
+**GitHub Actions:** el workflow `.github/workflows/ci.yml` conserva las validaciones de Web y API, pero **no se ejecuta automáticamente** en `push` ni en `pull_request` (para minimizar consumo). Se lanza solo manualmente con `workflow_dispatch` (pestaña Actions en GitHub, workflow "CI", botón "Run workflow") cuando se solicite una validación final/remota.
+
 ## Decisiones técnicas
 
 - **Server Components por defecto.** Los componentes cliente se usan solo donde hay interacción real (mapa, chat de Nome AI).
