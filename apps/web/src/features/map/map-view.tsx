@@ -18,6 +18,8 @@ type LayerKey = "incidents" | "cameras" | "radars";
 type MapViewProps = {
   initialLayer?: string;
   incidents: Incident[];
+  total: number;
+  isTruncated: boolean;
   mode: DataMode;
   error?: string;
   sourceStatus: SourceStatus[];
@@ -88,7 +90,7 @@ function formatDate(value: string | null | undefined): string {
   return d.toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" });
 }
 
-export function MapView({ initialLayer, incidents, mode, error, sourceStatus }: MapViewProps) {
+export function MapView({ initialLayer, incidents, total, isTruncated, mode, error, sourceStatus }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markersRef = useRef<maplibregl.Marker[]>([]);
@@ -232,9 +234,10 @@ export function MapView({ initialLayer, incidents, mode, error, sourceStatus }: 
         <div className="flex items-start gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm text-text-secondary">
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-information" aria-hidden="true" />
           <span>
-            Incidencias cargadas desde backend ({incidents.length} registros, {incidentMarkers.length} con geometría). 
+            Incidencias cargadas desde backend ({incidents.length} de {total} registros, {incidentMarkers.length} con geometría). 
             {incidents.length > incidentMarkers.length && ` ${incidents.length - incidentMarkers.length} sin geometría aparecen solo en listado.`}
             {" "}Cámaras/radares: demo.
+            {isTruncated && <span className="text-warning"> El mapa muestra una carga parcial por el límite de seguridad; quedan {Math.max(0, total - incidents.length)} incidencias fuera del mapa.</span>}
           </span>
         </div>
       )}
@@ -340,7 +343,7 @@ export function MapView({ initialLayer, incidents, mode, error, sourceStatus }: 
             <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-5">
               <div className="flex items-center gap-2 text-sm text-text-secondary">
                 <MapPin className="h-4 w-4" aria-hidden="true" />
-                <span>España · {visibleMarkers.length} marcadores visibles</span>
+                <span>España · {visibleMarkers.length} marcadores visibles · {incidents.length}/{total} incidencias cargadas</span>
               </div>
               <div className="flex flex-wrap gap-2 text-[11px]">
                 <span className="inline-flex items-center gap-1.5 text-text-secondary"><span className="h-2 w-2 rounded-full bg-critical" />Crítica</span>
