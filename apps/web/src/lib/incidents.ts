@@ -77,3 +77,55 @@ export async function loadSourceStatus(): Promise<StatusViewData> {
 export function pickPrimarySource(sources: SourceStatus[]): SourceStatus | undefined {
   return sources.find((s) => s.sourceKey === "dgt_incidents_v37") ?? sources[0];
 }
+
+
+/**
+ * Loads every incident page for the map, with a defensive upper bound.
+ * If the source contains more than the cap, the caller receives isTruncated=true
+ * and must communicate that the map is showing a partial set.
+ */
+export async function loadAllIncidentsForMap(maxItems = 5000): Promise<IncidentsViewData & { isTruncated: boolean }> {
+  const pageSize = 100;
+  const first = await getIncidents({ limit: pageSize, offset: 0 });
+
+  if (first.mode === "demo-fallback") {
+    const demo = await loadIncidents({ limit: maxItems, offset: 0 });
+    return { ...demo, isTruncated: demo.total > demo.incidents.length };
+  }
+
+  const items = [...first.items];
+  const total = first.total;
+  const maxPages = Math.ceil(maxItems / pageSize);
+  let offset = first.items.length;
+
+  while (offset < total && items.length < maxItems && Math.ceil(offset / pageSize) < maxPages) {
+    const next = await getIncidents({ limit: Math.min(pageSize, maxItems - items.length), offset });
+    if (next.mode !== "live") {
+      return {
+        incidents: items,
+        total,
+        limit: items.length,
+        offset: 0,
+        mode: "live",
+        apiError: next.error ?? "La carga paginada se interrumpió.",
+        isDemoFallback: false,
+        isEmpty: items.length === 0,
+        isTruncated: true,
+      };
+    }
+    if (next.items.length === 0) break;
+    items.push(...next.items);
+    offset += next.items.length;
+  }
+
+  return {
+    incidents: items,
+    total,
+    limit: items.length,
+    offset: 0,
+    mode: "live",
+    isDemoFallback: false,
+    isEmpty: items.length === 0,
+    isTruncated: items.length < total,
+  };
+}
