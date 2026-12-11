@@ -47,6 +47,9 @@ export default async function IncidentDetailPage({ params }: PageProps) {
   let error: string | undefined;
 
   const result = await getIncidentById(decoded);
+  // 404 from a reachable API means "does not exist": never substitute demo data.
+  if (result.mode === "live" && !result.item) notFound();
+
   if (result.mode === "live" && result.item) {
     incident = result.item;
     mode = "live";
@@ -57,8 +60,6 @@ export default async function IncidentDetailPage({ params }: PageProps) {
   }
 
   if (!incident) {
-    // If API was live but returned 404, show not found. If demo fallback and not in fixtures, also not found.
-    if (result.mode === "live" && !result.item) notFound();
     notFound();
   }
 

@@ -62,6 +62,15 @@ function getApiBaseUrl(): string {
   return raw.replace(/\/+$/, "");
 }
 
+export class ApiHttpError extends Error {
+  readonly status: number;
+  constructor(status: number, message?: string) {
+    super(message ?? `API error ${status}`);
+    this.name = "ApiHttpError";
+    this.status = status;
+  }
+}
+
 async function fetchJson<T>(path: string, timeoutMs = 4000): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -72,7 +81,7 @@ async function fetchJson<T>(path: string, timeoutMs = 4000): Promise<T> {
       headers: { Accept: "application/json" },
     });
     if (!res.ok) {
-      throw new Error(`API error ${res.status}`);
+      throw new ApiHttpError(res.status);
     }
     return (await res.json()) as T;
   } finally {
@@ -118,6 +127,11 @@ export async function getIncidentById(id: string): Promise<{ item: Incident | nu
     const json = await fetchJson<ApiEnvelope<Incident>>(`/api/v1/incidents/${encodeURIComponent(id)}`);
     return { item: json.data ?? null, mode: "live" };
   } catch (err) {
+    // A 404 means the API is up and answered "this incident does not exist".
+    // It must NOT trigger the demo fallback: callers render notFound().
+    if (err instanceof ApiHttpError && err.status === 404) {
+      return { item: null, mode: "live" };
+    }
     return {
       item: null,
       mode: "demo-fallback",

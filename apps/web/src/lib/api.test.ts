@@ -60,11 +60,27 @@ describe("getIncidentById", () => {
     expect(res.item?.id).toBe("abc");
   });
 
-  it("falls back on error", async () => {
+  it("falls back on connection error", async () => {
     global.fetch = vi.fn().mockRejectedValue(new Error("timeout")) as unknown as typeof fetch;
     const res = await getIncidentById("abc");
     expect(res.mode).toBe("demo-fallback");
     expect(res.item).toBeNull();
+  });
+
+  it("returns live with null item on 404 without demo fallback", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 404 }) as unknown as typeof fetch;
+    const res = await getIncidentById("missing-id");
+    expect(res.mode).toBe("live");
+    expect(res.item).toBeNull();
+    expect(res.error).toBeUndefined();
+  });
+
+  it("falls back on 500 server error", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 500 }) as unknown as typeof fetch;
+    const res = await getIncidentById("abc");
+    expect(res.mode).toBe("demo-fallback");
+    expect(res.item).toBeNull();
+    expect(res.error).toContain("500");
   });
 });
 
