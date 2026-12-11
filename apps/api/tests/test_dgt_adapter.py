@@ -134,3 +134,42 @@ def test_parse_raises_when_records_exist_but_none_normalized():
     </d2:payload>"""
     with pytest.raises(ValueError):
         adapter.parse(xml)
+
+
+def test_safe_tag_for_log_is_bounded_and_sanitized():
+    from nomecontroles_api.adapters.dgt_datex2 import _safe_tag_for_log
+
+    raw = "https://user:pass123@example.test/feed?token=SECRET " + "x" * 500
+    out = _safe_tag_for_log(raw)
+
+    # Only a conservative ASCII charset survives: URL/query structure cannot.
+    assert "://" not in out
+    assert "user:pass123@" not in out
+    assert "token=" not in out
+    assert "@" not in out
+    assert "/" not in out
+    assert " " not in out
+    assert len(out) <= 80
+    assert all(ch.isascii() and (ch.isalnum() or ch in "-_.:?") for ch in out)
+    assert _safe_tag_for_log("") == "<empty>"
+
+
+def test_unexpected_root_tag_is_logged_sanitized(caplog):
+    import logging
+
+    adapter = _adapter()
+    xml = b"""<?xml version='1.0' encoding='UTF-8'?>
+    <unexpectedTag token='SECRET'>x</unexpectedTag>"""
+
+    with caplog.at_level(logging.WARNING):
+        try:
+            adapter.parse(xml, observed_at=datetime(2026, 12, 11, 20, 0, tzinfo=timezone.utc))
+        except ValueError:
+            pass
+
+    warnings = [r for r in caplog.records if "Unexpected DATEX2 root tag" in r.getMessage()]
+    assert warnings, "expected the sanitized root-tag warning"
+    for rec in warnings:
+        message = rec.getMessage()
+        assert "SECRET" not in message
+        assert rec.exc_info is None

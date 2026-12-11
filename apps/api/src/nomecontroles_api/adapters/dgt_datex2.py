@@ -296,6 +296,18 @@ def _safe_id_part(value: str) -> str:
     return "".join(ch for ch in value if ch.isalnum() or ch in {"-", "_", ":"}).strip() or "unknown"
 
 
+def _safe_tag_for_log(tag: str) -> str:
+    """Render an XML root tag for logs: bounded and restricted to safe characters.
+
+    Feed content must never reach the logs verbatim (it is untrusted input).
+    """
+    text = "".join(
+        ch if ch.isascii() and (ch.isalnum() or ch in {"-", "_", ".", ":"}) else "?"
+        for ch in str(tag)
+    )
+    return text[:80] or "<empty>"
+
+
 class DGTDatex2IncidentAdapter:
     def __init__(self, url: str, timeout_seconds: float = 20.0, max_bytes: int = 15 * 1024 * 1024):
         self.url = url
@@ -336,7 +348,7 @@ class DGTDatex2IncidentAdapter:
         tag = root.tag.split("}", 1)[-1]
         if tag != "payload":
             # still try to parse, but it's suspicious
-            logger.warning("Unexpected DATEX2 root tag: %s", tag)
+            logger.warning("Unexpected DATEX2 root tag: %s", _safe_tag_for_log(tag))
 
         publication_time = _parse_dt(_txt(root, "com:publicationTime"))
         incidents: list[Incident] = []

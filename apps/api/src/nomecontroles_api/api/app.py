@@ -34,6 +34,41 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+_SAFE_ENDPOINT_CHARS = set("/-_.~{}")
+
+
+def _safe_endpoint_identifier(request: Request) -> str:
+    """Return a log-safe endpoint identifier (no query, credentials or user data).
+
+    Prefers the matched route template (e.g. ``/api/v1/incidents/{id}``), then the
+    matched endpoint function name, and only then the request path (path only:
+    it never includes the query string or userinfo). The result is normalised to
+    a conservative ASCII charset and bounded in length so it can never carry
+    URLs, tokens or arbitrary exception content into the logs.
+    """
+    route = request.scope.get("route")
+    route_path = getattr(route, "path", None)
+    endpoint = request.scope.get("endpoint")
+
+    candidate: Optional[str] = None
+    if isinstance(route_path, str) and route_path:
+        candidate = route_path
+    elif endpoint is not None:
+        candidate = getattr(endpoint, "__name__", None) or getattr(endpoint, "__qualname__", None)
+    if not candidate:
+        candidate = request.url.path
+
+    text = str(candidate)
+    if "@" in text:
+        # Defensive: never log userinfo even if it somehow reaches the path.
+        text = text.rsplit("@", 1)[-1]
+    normalised = "".join(
+        ch if ch.isascii() and (ch.isalnum() or ch in _SAFE_ENDPOINT_CHARS) else "?"
+        for ch in text
+    )
+    return normalised[:200] or "<unknown>"
+
+
 def build_services(app_settings: Settings):
     # Repositories: Mongo if configured, otherwise in-memory for local dev/tests.
     if app_settings.mongodb_uri:
@@ -136,7 +171,16 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
 
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(request: Request, exc: Exception):
-        logger.exception("unhandled_error path=%s", request.url.path)
+        # Safe diagnostics only. Never log str(exc)/repr(exc), the traceback or
+        # exc_info: unhandled exceptions may embed URLs with credentials, query
+        # tokens or other sensitive request/feed data. The HTTP response stays a
+        # generic 500 with no internal details.
+        logger.error(
+            "unhandled_error endpoint=%s error_type=%s code=%s",
+            _safe_endpoint_identifier(request),
+            type(exc).__name__,
+            "internal_error",
+        )
         return JSONResponse(
             status_code=500,
             content=ErrorEnvelope(
