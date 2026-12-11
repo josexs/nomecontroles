@@ -1,0 +1,44 @@
+from __future__ import annotations
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    app_env: str = Field(default="development", alias="APP_ENV")
+    api_host: str = Field(default="0.0.0.0", alias="API_HOST")
+    api_port: int = Field(default=8000, alias="API_PORT")
+    log_level: str = Field(default="INFO", alias="LOG_LEVEL")
+
+    cors_origins: str = Field(
+        default="http://localhost:3100,http://127.0.0.1:3100",
+        alias="CORS_ORIGINS",
+    )
+
+    mongodb_uri: str = Field(default="", alias="MONGODB_URI")
+    mongodb_db: str = Field(default="nomecontroles", alias="MONGODB_DB")
+
+    dgt_incidents_url: str = Field(
+        default="https://nap.dgt.es/datex2/v3/dgt/SituationPublication/datex2_v37.xml",
+        alias="DGT_INCIDENTS_URL",
+    )
+    dgt_incidents_timeout_seconds: float = Field(default=20.0, alias="DGT_INCIDENTS_TIMEOUT_SECONDS")
+    dgt_incidents_poll_interval_seconds: int = Field(default=0, alias="DGT_INCIDENTS_POLL_INTERVAL_SECONDS")
+    dgt_incidents_stale_after_seconds: int = Field(default=300, alias="DGT_INCIDENTS_STALE_AFTER_SECONDS")
+    dgt_incidents_max_bytes: int = Field(default=15 * 1024 * 1024, alias="DGT_INCIDENTS_MAX_BYTES")
+
+    # Admin ingestion trigger. Disabled by default.
+    # Set a strong random token to enable manual trigger; send it as X-Admin-Key header.
+    admin_ingest_enabled: bool = Field(default=False, alias="ADMIN_INGEST_ENABLED")
+    admin_ingest_key: str = Field(default="", alias="ADMIN_INGEST_KEY")
+
+    def cors_origins_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    def admin_ingest_is_configured(self) -> bool:
+        return self.admin_ingest_enabled and bool(self.admin_ingest_key.strip())
+
+
+settings = Settings()

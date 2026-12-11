@@ -1,32 +1,183 @@
 # Architecture
 
 ## Status
-Initial implementation direction. This document does not describe a deployed environment or disclose private infrastructure.
+Phase 1 frontend foundation implemented. Phase 2 data-source research and backend architecture design documented (no backend implemented yet). This document does not describe a deployed environment or disclose private infrastructure.
 
-## Technology baseline
-- **Web:** Next.js App Router, React and TypeScript.
-- **Rendering and SEO:** server rendering for indexable, data-backed pages; static generation where content and freshness requirements allow it; client components only for genuinely interactive areas.
-- **Styling:** Tailwind CSS, following the Dark Command Center design system.
-- **Maps:** MapLibre GL JS, subject to selecting and validating a suitable tile/style provider and its licence.
-- **Backend:** Python + FastAPI for source adapters, normalisation, ingestion and read APIs.
-- **Persistence:** MongoDB as the initial candidate, with geospatial indexes; validate actual query patterns before committing to it.
-- **Cache/jobs:** introduce Redis and a scheduler only when justified by ingestion and freshness requirements.
-- **Deployment:** Docker-based, initially as a small modular application rather than microservices.
+## Phase 1 — implemented (frontend)
 
-## Application boundaries
-- The Next.js application owns routing, page rendering, metadata, accessible UI and browser interactions.
-- FastAPI owns domain APIs, source integrations, validation and data access.
-- Ingestion jobs fetch only approved sources, normalise records and persist provenance/freshness metadata.
-- Nome AI uses read-only, deterministic backend tools; provider credentials remain server-side.
+A Next.js web application in `apps/web/` with App Router, React and TypeScript.
 
-## Rendering strategy
-- Public, indexable pages (for example, road, camera and region landing pages) should render meaningful content on the server and expose unique metadata/canonical URLs.
-- Use static generation only when its regeneration and freshness model is appropriate for the underlying data.
-- Highly interactive experiences such as the live map, filters, camera wall and AI chat may use client components, while retaining useful server-rendered page structure and metadata.
-- Do not make SEO depend on client-side fetching for the primary content of indexable pages.
-- Avoid generating thin or near-duplicate pages merely to target search keywords.
+### Routes
+
+- `/` — Dashboard (server-rendered).
+- `/mapa` — Interactive map (MapLibre GL JS, client component loaded dynamically).
+- `/camaras` — Camera catalogue with search/filters via URL query params (server-rendered).
+- `/rutas` — Route query UI with demo matching (server-rendered).
+- `/nome-ai` — Conversational UI (client component, no AI provider connected).
+
+### Frontend structure
+
+```text
+apps/web/src/
+├── app/                 # Routes, layout, metadata, robots.ts, sitemap.ts, manifest.ts
+├── components/
+│   ├── layout/          # AppShell, GlobalSearch
+│   ├── navigation/      # SidebarNav, BottomNav (client, active-route aware)
+│   └── ui/              # Reusable UI: panels, status badges, demo banner
+├── features/            # Domain views: dashboard, map, cameras, routes, nome-ai
+├── data/                # Synthetic demo fixtures (typed)
+├── lib/                 # site config, small utilities
+└── types/               # Domain types
+```
+
+### Rendering strategy (applied)
+
+- Server Components by default.
+- Client Components only for real interactivity:
+  - `MapView` (MapLibre GL JS, browser APIs) loaded with `next/dynamic` + `ssr: false`.
+  - `NomeAiView` (local chat interaction state).
+  - Navigation active-state components (`usePathname`).
+- Pages export per-route metadata (title, description, Open Graph, canonical).
+- `sitemap.ts` and `robots.ts` are provided.
+- Primary content of indexable pages is rendered on the server.
+
+### Map integration
+
+- Uses `maplibre-gl` directly.
+- Style URL comes from `NEXT_PUBLIC_MAP_STYLE_URL` when configured.
+- Fallback: MapLibre public demo tiles (`https://demotiles.maplibre.org/style.json`) with no API key, clearly labeled as demo in the UI.
+- The final tile/style provider must be reviewed for terms/licence/cost before production use.
+- Markers are synthetic demo data.
+
+## Phase 3 — implemented (backend incidents, local dev)
+
+Implemented in `apps/api/` (no deployment):
+
+- FastAPI app (`nomecontroles_api.api.app:create_app`)
+- DGT DATEX2 v3.7 incidents adapter (`DGTDatex2IncidentAdapter`) with HTTP timeout, max-size guard, defused XML parsing (XXE-safe) and conservative normalization.
+- Domain model for incidents + source status/freshness.
+- Repositories:
+  - In-memory (default when `MONGODB_URI` is empty; used by tests/local dev).
+  - MongoDB (pymongo) with unique index `(source.name, sourceId)`, query indexes and sparse 2dsphere geo index.
+- Ingestion service:
+  - one-shot mode (`python -m nomecontroles_api.ingest --once`)
+  - periodic loop (`--loop --interval 90`) when explicitly enabled; automatic API scheduler is disabled by default (`DGT_INCIDENTS_POLL_INTERVAL_SECONDS=0`)
+  - in-process lock (no concurrent runs)
+  - limited retries (3 attempts total)
+  - source status persisted/updated on success and failure
+  - no data deletion on fetch failure
+  - conservative integrity policy: incidents missing from a feed are NOT auto-cleared (DATEX2 snapshot has no verifiable completeness marker); they become `stale` by `observedAt` age
+  - incident freshness is computed from `observedAt` (Nomecontroles observation time), not from source update time and not as proof of current validity
+- API endpoints:
+  - `GET /health`
+  - `GET /api/v1/status`
+  - `GET /api/v1/incidents`
+  - `GET /api/v1/incidents/{id}`
+  - `POST /api/v1/admin/ingest/dgt-incidents` (manual/dev trigger)
+
+Not implemented: cameras, radars, routes, Nome AI, auth, deployment, real-data publication.
+
+## Phase 2 — proposed (backend, not implemented)
+
+### Target layout
+
+```text
+nomecontroles/
+├── apps/
+│   ├── web/                  # Next.js (existing)
+│   └── api/                  # FastAPI (future)
+├── docs/
+└── README.md
+```
+
+No `apps/api/` is created in this phase.
+
+### Backend responsibilities
+
+1. Ingest external approved data sources.
+2. Normalize and validate records.
+3. Persist normalized data in MongoDB Atlas Free (M0).
+4. Expose read-only REST API for the frontend and future Nome AI tools.
+
+### Ingestion flow
+
+```text
+Approved source
+  -> source adapter (per source)
+  -> fetch (timeout, retries, bounded)
+  -> parse/validate (schema + field checks)
+  -> normalize to internal domain model
+  -> dedupe/upsert (source key + sourceId)
+  -> MongoDB (Atlas M0)
+  -> FastAPI read API
+  -> Next.js UI
+```
+
+### Source adapter design (simple)
+
+One small adapter per source, same interface:
+
+- `source_key`
+- `fetch()` (HTTP pull, timeout)
+- `parse(raw)` -> iterable normalized records
+- `upsert(records, db)` -> counts/errors
+
+Initial planned adapters (only after legal/technical clearance):
+- `dgt_incidents_v37` (DATEX2 v3.7 SituationPublication)
+- `dgt_cameras_v37` (DATEX2 v3.7 DevicePublication)
+- `dgt_radars_fixed` (DATEX2 PredefinedLocationsPublication) — only after schema/legal review
+
+No plugin framework. No dynamic loading.
+
+### Scheduling (no Redis, no external scheduler service)
+
+Preferred MVP approach:
+- A simple Python scheduler process/command (`python -m app.ingest --loop`) inside `apps/api` using `asyncio`/`APScheduler`-style loop logic or a minimal built-in loop.
+- Alternatively system cron/launchd/container cron in deployment calling a one-shot ingest command.
+
+Rules:
+- One job per source with fixed interval (incidents 60-120s, cameras 5-15 min, radars daily/weekly).
+- In-process lock to prevent overlapping runs.
+- Per-source timeout and bounded retries (e.g. 2 retries with backoff).
+- Record last success/error in `source_status`.
+- Keep ingestion independent per source (one failing source must not block others).
+
+**Caution:** background tasks inside FastAPI request process are acceptable only for very small MVPs; prefer a separate worker command/process in the same codebase for clarity.
+
+### MongoDB Atlas M0 constraints
+
+- Use only M0 free tier.
+- No Flex/Dedicated clusters.
+- Few collections/indexes.
+- No image/blob storage.
+- Bounded logs (`ingestion_runs` with TTL or manual cap).
+- Pagination on all list endpoints.
+- Short in-process cache for hot reads (e.g. status/incidents summary) to reduce DB load.
+
+### API
+
+- Read-only REST under `/api/v1`.
+- JSON responses with explicit `source`, `updatedAt`/`observedAt`, and `freshness`.
+- See `docs/API.md` and `docs/DATA-MODEL.md`.
+
+### Frontend-backend contract
+
+- Backend normalizes to frontend-friendly shapes based on `apps/web/src/types/traffic.ts`.
+- Frontend will switch from local fixtures to API via server-side fetches (or a small API client layer).
+- UI states supported: loading/empty/error/stale/unavailable.
+- Demo fixtures remain clearly labeled until real sources are enabled.
+
+## Cost-zero-by-default constraints
+
+- MongoDB Atlas Free (M0) only. No Flex, no Dedicated.
+- No Redis, no Kafka, no external queue/cache services.
+- No paid map/geocoding/AI/traffic providers without explicit approval.
+- No cloud resources created during Phase 1/Phase 2.
+- Keep queries/indexes/data transfer efficient for M0 limits.
+- Prefer server-side in-memory caching over external cache services.
 
 ## Architectural principles
+
 1. Start with a modular application, not microservices.
 2. Keep source-specific parsing behind adapters.
 3. Normalise source data into internal domain models.
@@ -37,28 +188,8 @@ Initial implementation direction. This document does not describe a deployed env
 8. Minimise personal data and avoid retaining precise location history by default.
 9. Keep server components as the default; add client boundaries only where interaction requires them.
 10. Validate external data permissions before building production integrations.
-
-## Data flow
-Approved source -> source adapter -> validation and normalisation -> persistence/cache -> FastAPI read API -> Next.js application.
-
-Nome AI -> deterministic read-only backend tools -> validated records -> answer with source and freshness metadata.
-
-## Initial domain concepts
-- DataSource: provider identity, licence/terms reference, attribution and operational status.
-- Camera: public identifier, coordinates, image endpoint reference, availability and last checked time.
-- Incident: category, severity, geometry/location, status, source and timestamps.
-- Radar: officially published location, classification, source and verification timestamp.
-- RouteQuery: transient origin/destination request; avoid persistent storage unless a clear user benefit and consent exist.
-
-These are conceptual entities, not final schemas.
-
-## Reliability
-- Never treat missing data as zero incidents.
-- Mark stale records explicitly.
-- Preserve source timestamps and ingestion timestamps separately.
-- Isolate failures by source so one provider outage does not blank the whole application.
-- Use bounded retries and respect provider rate limits.
-- Do not scrape or redistribute content without permission.
+11. Cost zero by default.
 
 ## Security and privacy
-See SECURITY.md. Public repository files must contain no secrets, private endpoints, production hostnames, personal data or real location traces.
+
+See [SECURITY.md](SECURITY.md). Public repository files must contain no secrets, private endpoints, production hostnames, personal data or real location traces.
