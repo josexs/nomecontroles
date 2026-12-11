@@ -1,0 +1,104 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { getIncidents, getSourceStatus, getIncidentById } from "./api";
+
+const originalFetch = global.fetch;
+const originalEnv = process.env.API_BASE_URL;
+
+beforeEach(() => {
+  process.env.API_BASE_URL = "http://localhost:8000";
+});
+
+afterEach(() => {
+  global.fetch = originalFetch;
+  process.env.API_BASE_URL = originalEnv;
+  vi.restoreAllMocks();
+});
+
+describe("getIncidents", () => {
+  it("returns live incidents on success", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        data: [{ id: "1", road: "A-6", title: "x", description: "", location: "", province: "Madrid", severity: "minor", status: "active", category: "works", reportedAt: null, updatedAt: null, source: { name: "DGT", kind: "official" }, freshness: "live" }],
+        meta: { total: 1, limit: 20, offset: 0 },
+      }),
+    }) as unknown as typeof fetch;
+
+    const res = await getIncidents({ road: "A-6", limit: 20, offset: 0 });
+    expect(res.mode).toBe("live");
+    expect(res.total).toBe(1);
+    expect(res.items[0].road).toBe("A-6");
+    const fetchMock = global.fetch as unknown as ReturnType<typeof vi.fn>;
+    expect(String(fetchMock.mock.calls[0][0])).toContain("/api/v1/incidents?");
+    expect(String(fetchMock.mock.calls[0][0])).toContain("road=A-6");
+  });
+
+  it("returns demo-fallback on fetch failure", async () => {
+    global.fetch = vi.fn().mockRejectedValue(new Error("connect ECONNREFUSED")) as unknown as typeof fetch;
+    const res = await getIncidents({ limit: 10, offset: 0 });
+    expect(res.mode).toBe("demo-fallback");
+    expect(res.items).toEqual([]);
+    expect(res.error).toContain("ECONNREFUSED");
+  });
+
+  it("returns demo-fallback on non-ok response", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 500 }) as unknown as typeof fetch;
+    const res = await getIncidents();
+    expect(res.mode).toBe("demo-fallback");
+    expect(res.error).toContain("500");
+  });
+});
+
+describe("getIncidentById", () => {
+  it("returns item on success", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ data: { id: "abc", road: "A-1", title: "t", description: "", location: "", province: "Madrid", severity: "minor", status: "active", category: "works", reportedAt: null, updatedAt: null, source: { name: "DGT", kind: "official" }, freshness: "live" }, meta: {} }),
+    }) as unknown as typeof fetch;
+    const res = await getIncidentById("abc");
+    expect(res.mode).toBe("live");
+    expect(res.item?.id).toBe("abc");
+  });
+
+  it("falls back on connection error", async () => {
+    global.fetch = vi.fn().mockRejectedValue(new Error("timeout")) as unknown as typeof fetch;
+    const res = await getIncidentById("abc");
+    expect(res.mode).toBe("demo-fallback");
+    expect(res.item).toBeNull();
+  });
+
+  it("returns live with null item on 404 without demo fallback", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 404 }) as unknown as typeof fetch;
+    const res = await getIncidentById("missing-id");
+    expect(res.mode).toBe("live");
+    expect(res.item).toBeNull();
+    expect(res.error).toBeUndefined();
+  });
+
+  it("falls back on 500 server error", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 500 }) as unknown as typeof fetch;
+    const res = await getIncidentById("abc");
+    expect(res.mode).toBe("demo-fallback");
+    expect(res.item).toBeNull();
+    expect(res.error).toContain("500");
+  });
+});
+
+describe("getSourceStatus", () => {
+  it("returns sources on success", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ data: { sources: [{ sourceKey: "dgt_incidents_v37", name: "DGT", kind: "official", url: "x", enabled: true, lastAttemptAt: null, lastSuccessAt: null, lastErrorAt: null, lastError: null, lastRecordCount: 0, lastDurationMs: 1, lastRunStatus: "ok", freshness: "stale", staleAfterSeconds: 300 }] }, meta: {} }),
+    }) as unknown as typeof fetch;
+    const res = await getSourceStatus();
+    expect(res.mode).toBe("live");
+    expect(res.sources[0].sourceKey).toBe("dgt_incidents_v37");
+  });
+
+  it("falls back on error", async () => {
+    global.fetch = vi.fn().mockRejectedValue(new Error("down")) as unknown as typeof fetch;
+    const res = await getSourceStatus();
+    expect(res.mode).toBe("demo-fallback");
+    expect(res.sources).toEqual([]);
+  });
+});
