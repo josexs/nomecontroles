@@ -2,38 +2,49 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import logging
+import sys
 
 from nomecontroles_api.api.app import build_services
 from nomecontroles_api.core.config import settings
 from nomecontroles_api.core.logging import setup_logging
 
-logger = logging.getLogger(__name__)
 
-
-def main() -> None:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Nomecontroles ingestion runner")
-    parser.add_argument("--once", action="store_true", help="Run one ingestion cycle and exit")
-    parser.add_argument("--loop", action="store_true", help="Run periodic ingestion loop")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--once", action="store_true", help="Run one ingestion cycle and exit")
+    mode.add_argument("--loop", action="store_true", help="Run periodic ingestion loop")
     parser.add_argument(
         "--interval",
         type=int,
         default=(settings.dgt_incidents_poll_interval_seconds if settings.dgt_incidents_poll_interval_seconds > 0 else 90),
         help="Polling interval in seconds for --loop (default: 90; env DGT_INCIDENTS_POLL_INTERVAL_SECONDS if > 0)",
     )
-    args = parser.parse_args()
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    if not args.once and not args.loop:
+        parser.print_help()
+        return 2
+
+    if args.loop and args.interval <= 0:
+        parser.error("--interval must be a positive integer when using --loop")
 
     setup_logging(settings.log_level)
     _incident_repo, _source_status_repo, ingestion = build_services(settings)
 
-    if args.once or (not args.once and not args.loop):
+    if args.once:
         status = ingestion.run_dgt_incidents_once()
         print(status.model_dump_json(indent=2))
-        return
+        return 0
 
-    if args.loop:
-        asyncio.run(ingestion.run_periodic(args.interval))
+    asyncio.run(ingestion.run_periodic(args.interval))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

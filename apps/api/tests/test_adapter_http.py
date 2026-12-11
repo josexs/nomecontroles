@@ -26,7 +26,7 @@ class FakeStreamResponse:
                 response=httpx.Response(self.status_code, request=self.request),
             )
 
-    def iter_bytes(self):
+    def iter_bytes(self, chunk_size=None):
         for chunk in self._chunks:
             if isinstance(chunk, Exception):
                 raise chunk
@@ -83,7 +83,7 @@ def test_fetch_streams_and_stops_before_accumulating_full_body(monkeypatch):
         yield b"DEFG"
 
     class Resp(FakeStreamResponse):
-        def iter_bytes(self):
+        def iter_bytes(self, chunk_size=None):
             for chunk in chunks():
                 yield chunk
 
@@ -124,7 +124,7 @@ def test_fetch_interrupted_stream(monkeypatch):
         raise httpx.ReadError("connection dropped", request=httpx.Request("GET", "https://example.test/feed.xml"))
 
     class Resp(FakeStreamResponse):
-        def iter_bytes(self):
+        def iter_bytes(self, chunk_size=None):
             for chunk in chunks():
                 yield chunk
 

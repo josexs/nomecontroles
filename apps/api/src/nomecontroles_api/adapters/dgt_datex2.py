@@ -319,7 +319,7 @@ class DGTDatex2IncidentAdapter:
                     if int(content_length) > self.max_bytes:
                         raise ValueError(f"Feed too large: {content_length} bytes > {self.max_bytes}")
                 chunks = bytearray()
-                for chunk in resp.iter_bytes():
+                for chunk in resp.iter_bytes(chunk_size=64 * 1024):
                     chunks.extend(chunk)
                     if len(chunks) > self.max_bytes:
                         raise ValueError(f"Feed too large: exceeds {self.max_bytes} bytes")
