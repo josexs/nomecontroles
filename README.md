@@ -26,9 +26,10 @@ La visión del producto combina un panel móvil ágil con un centro de control d
 - **Rutas:** contexto de tráfico para un trayecto.
 - **Nome AI:** asistente sobre datos validados de la plataforma, con fuente y frescura.
 
-## Fase 1 incluida en este repositorio
+## Lo incluido en este repositorio
 
-La aplicación web inicial está en `apps/web/` (Next.js + React + TypeScript).
+- `apps/web/` — Frontend Next.js + React + TypeScript (App Router).
+- `apps/api/` — Backend FastAPI (incidencias DGT DATEX2 v3.7), con repositorio en memoria y soporte MongoDB compatible (Atlas M0).
 
 Rutas implementadas:
 
@@ -47,11 +48,12 @@ Rutas implementadas:
 - Lucide React
 - MapLibre GL JS
 
-### Backend (Fase 3 — incidencias, en desarrollo)
+### Backend (Fase 3 — incidencias, local)
 
 - Python + FastAPI
-- MongoDB Atlas M0 (compatible; en local funciona sin Mongo con repo en memoria)
+- MongoDB Atlas M0 compatible (sin conexión real a Atlas en esta fase; local usa repo en memoria por defecto)
 - Adaptador DGT DATEX2 v3.7 (incidencias)
+- Ingesta local one-shot/periódica implementada y probada con fixtures/XML controlado (sin ingesta real en CI)
 
 Ubicación: `apps/api/` (ver `apps/api/README.md`).
 
@@ -115,9 +117,9 @@ apps/web/
 
 - **Server Components por defecto.** Los componentes cliente se usan solo donde hay interacción real (mapa, chat de Nome AI).
 - **SEO desde el inicio.** Metadata por página, Open Graph, canonical, `sitemap.ts`, `robots.ts`, HTML semántico y contenido principal renderizado en servidor.
-- **Sin backend en esta fase.** Las pantallas consumen fixtures locales tipados y están preparadas para conectar con una API futura.
+- **Frontend + backend local (sin despliegue).** `apps/web` consume la API cuando está disponible y usa fallback demo etiquetado si falla. `apps/api` expone incidencias normalizadas desde DGT DATEX2 v3.7 (desarrollo local, probado con fixtures).
 - **Mapa sin API key.** La página `/mapa` usa MapLibre GL JS. Si no se define `NEXT_PUBLIC_MAP_STYLE_URL`, carga tiles públicos de demostración de MapLibre (sin clave) y lo indica en la interfaz. El estilo/tiles definitivos deben validarse antes de producción.
-- **Datos de demostración etiquetados.** No se simulan conexiones con la DGT ni tráfico en tiempo real.
+- **Datos y frescura etiquetados.** Los datos demo nunca se presentan como reales. La frescura indica antigüedad de observación por Nomecontroles (`observedAt`), no confirmación independiente de vigencia.
 
 ## Estrategia de costes (coste cero por defecto)
 
@@ -155,8 +157,8 @@ No incluir secretos, tokens, credenciales, claves privadas, dominios/IPs privada
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - [docs/SECURITY.md](docs/SECURITY.md)
 - [docs/DATA-SOURCES.md](docs/DATA-SOURCES.md)
-- [docs/API.md](docs/API.md) (contrato propuesto, no implementado)
-- [docs/DATA-MODEL.md](docs/DATA-MODEL.md) (modelo propuesto, no implementado)
+- [docs/API.md](docs/API.md) (contrato API; endpoints de incidencias implementados en local)
+- [docs/DATA-MODEL.md](docs/DATA-MODEL.md) (modelo implementado para incidencias; cámaras/radares/rutas pendientes)
 
 ## Licencia
 

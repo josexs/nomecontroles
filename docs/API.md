@@ -53,13 +53,18 @@ Status codes: `200`, `400`, `404`, `422`, `429`, `500`, `503`.
 - `offset` (int, default 0)
 - `sort` (endpoint-specific)
 
-### Freshness fields
+### Freshness / timestamps fields
 
 Every time-sensitive object should expose:
 - `source`: `{ name, kind, url? }`
-- `updatedAt`: source record update time (or null)
-- `observedAt`: when Nomecontroles fetched it (or null)
-- `freshness`: `live | stale | unavailable | demo`
+- `reportedAt`: source-reported start/creation time when available (or null).
+- `updatedAt`: source record update/version time when available (or null).
+- `observedAt`: when Nomecontroles last observed this record in a successful feed fetch/parse (or null). **Not** the DGT's own modification timestamp.
+- `freshness`: `live | stale | unavailable | demo` = age of Nomecontroles' last observation (`observedAt`) vs stale threshold. It is **not** independent confirmation that the incident is still active/valid on the road.
+
+Source status uses:
+- `lastSuccessAt`: last successful feed download+parse by Nomecontroles.
+- `lastErrorAt`/`lastError`: last failed attempt (sanitized).
 
 ## Endpoints
 
@@ -288,7 +293,10 @@ Rules:
 
 
 ## Freshness semantics
-- `freshness` on incidents is computed from `observedAt` (last time seen in feed) vs source stale threshold.
-- `freshness` on source status is computed from `lastSuccessAt`.
-- A successful feed fetch does NOT mean every stored incident is still current.
+- `observedAt` = last time Nomecontroles observed the record in a successful DGT feed fetch/parse (observation time, not DGT modification time).
+- `reportedAt` / `updatedAt` = timestamps provided by DGT/DATEX2 when present (source timestamps).
+- Incident `freshness` is computed from `observedAt` vs stale threshold (`live/stale/unavailable`). It indicates observation freshness, **not** independent confirmation the incident remains active.
+- Source `freshness` is computed from `lastSuccessAt` (last successful feed download+parse).
+- A successful feed fetch does NOT mean every stored incident is still current, and does NOT prove feed completeness.
 - Missing incidents are not auto-closed because DATEX2 payload does not provide verifiable completeness proof.
+- If DGT publication timestamps become old, the source/observation timestamps can still show when Nomecontroles last fetched; the UI/backend must not present old observations as live.

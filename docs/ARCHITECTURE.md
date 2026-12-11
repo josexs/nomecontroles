@@ -65,7 +65,9 @@ Implemented in `apps/api/` (no deployment):
   - in-process lock (no concurrent runs)
   - limited retries (3 attempts total)
   - source status persisted/updated on success and failure
-  - no data deletion on fetch failure; missing active records marked cleared only after successful fetch/parse
+  - no data deletion on fetch failure
+  - conservative integrity policy: incidents missing from a feed are NOT auto-cleared (DATEX2 snapshot has no verifiable completeness marker); they become `stale` by `observedAt` age
+  - incident freshness is computed from `observedAt` (Nomecontroles observation time), not from source update time and not as proof of current validity
 - API endpoints:
   - `GET /health`
   - `GET /api/v1/status`

@@ -22,10 +22,10 @@ All stored documents should include (where applicable):
 | `sourceId` | string | Stable internal ID from source (e.g. DGT situationRecord id + type). |
 | `source` | object | `{ name, kind: "official"|"demo"|"community", url?, licenseRef? }`. |
 | `sourceKind` | string | Denormalized for filters. |
-| `observedAt` | datetime | When Nomecontroles fetched the source payload. |
-| `publishedAt` | datetime? | Source feed publication time. |
-| `updatedAt` | datetime? | Source record update/version time. |
-| `freshness` | string | Computed at read time or stored: `live|stale|unavailable|demo`. |
+| `observedAt` | datetime | When Nomecontroles last observed the record in a successful feed fetch/parse (observation time). |
+| `publishedAt` | datetime? | Source feed publication time (from source). |
+| `updatedAt` | datetime? | Source record update/version time (from source). |
+| `freshness` | string | Computed from `observedAt` vs stale threshold: `live|stale|unavailable|demo`. Indicates observation freshness, not independent confirmation of current validity. |
 | `geometry` | GeoJSON | Point/LineString when coordinates exist. |
 | `rawRef` | object? | Minimal reference for traceability (feed URL, record version). No full raw payload by default. |
 
@@ -69,7 +69,7 @@ Indexes:
 
 Update strategy:
 - Upsert by `(source.name/source key, sourceId)`.
-- Mark missing active records as `cleared`/`unavailable` only after confirmation rule (avoid flapping).
+- Do NOT mark missing active records as `cleared` by absence alone (no verifiable completeness proof in DATEX2 snapshot). Keep record; freshness becomes `stale` when `observedAt` ages past threshold.
 - TTL/cleanup: optionally delete cleared incidents older than N days (e.g. 7-30 days) to protect M0.
 
 Size estimate (rough): ~1-3 KB/doc. 2,000 active+recent docs ~= 2-6 MB data + indexes (comfortable for M0).
