@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { MapPageClient } from "./map-page-client";
-import { loadIncidents, loadSourceStatus } from "@/lib/incidents";
+import { loadAllIncidentsForMap, loadSourceStatus } from "@/lib/incidents";
 
 export const metadata: Metadata = {
   title: "Mapa de tráfico",
@@ -28,13 +28,15 @@ type PageProps = {
 export default async function MapaPage({ searchParams }: PageProps) {
   const params = await searchParams;
   const [incidentsData, statusData] = await Promise.all([
-    loadIncidents({ limit: 100, offset: 0 }),
+    loadAllIncidentsForMap(),
     loadSourceStatus(),
   ]);
   return (
     <MapPageClient
       initialLayer={params.capa ?? ""}
       incidents={incidentsData.incidents}
+      total={incidentsData.total}
+      isTruncated={incidentsData.isTruncated}
       mode={incidentsData.mode}
       error={incidentsData.apiError}
       sourceStatus={statusData.sources}
