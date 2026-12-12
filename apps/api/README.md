@@ -29,7 +29,7 @@ Por defecto, si `MONGODB_URI` está vacío, la API usa un repositorio en memoria
 ```bash
 cd apps/api
 source .venv/bin/activate
-uvicorn nomecontroles_api.api.app:app --reload --port 8000
+uvicorn --factory nomecontroles_api.api.app:create_app --reload --port 8000
 ```
 
 API: `http://localhost:8000`  
@@ -83,19 +83,22 @@ pytest -v
 
 Los tests usan fixtures XML locales y repositorio en memoria: no dependen de DGT ni de MongoDB Atlas.
 
-## Conectar MongoDB Atlas M0 (futuro)
+## Conectar MongoDB Atlas M0 (persistencia real)
 
-1. Crear un clúster **M0 (Free)** en MongoDB Atlas (manual, fuera de este repo; sin incluir credenciales).
-2. Crear usuario de BD con permisos mínimos (lectura/escritura sobre la BD del proyecto).
-3. Restringir acceso de red (IP allowlist) según entorno.
-4. Copiar la cadena de conexión en `.env` local:
+Guía completa paso a paso: [docs/MONGODB-ATLAS.md](../docs/MONGODB-ATLAS.md) (crear clúster M0 gratuito en región EU, usuario, IP allowlist sin `0.0.0.0/0` permanente, URI en `.env` local, verificación con `--check-db`).
 
 ```env
 MONGODB_URI=mongodb+srv://<user>:<password>@<cluster>.mongodb.net/?retryWrites=true&w=majority
-MONGODB_DB=nomecontroles
+MONGODB_DATABASE=nomecontroles
 ```
 
-5. Arrancar la API o la ingesta. El backend crea índices al iniciar cuando usa Mongo.
+(`MONGODB_DB` se acepta como alternativa histórica.)
+
+Comportamiento:
+- Con `MONGODB_URI`: la API usa MongoDB; si no es accesible, **falla al arrancar** (nunca cae silenciosamente a memoria). Con `APP_ENV=production` sin URI, tampoco arranca.
+- Sin `MONGODB_URI`: repositorio en memoria (desarrollo/tests; los datos se pierden al reiniciar).
+- El cliente MongoDB se comparte durante la vida del proceso y se cierra al apagar.
+- Índices (únicos + `2dsphere`) se crean al iniciar.
 
 **Notas M0:** sin blobs/imágenes, sin históricos ilimitados, índices mínimos, paginación obligatoria.
 

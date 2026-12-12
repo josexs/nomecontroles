@@ -51,7 +51,7 @@ Rutas implementadas:
 ### Backend (Fase 3 — incidencias, local)
 
 - Python + FastAPI
-- MongoDB Atlas M0 compatible (sin conexión real a Atlas en esta fase; local usa repo en memoria por defecto)
+- MongoDB Atlas M0 como persistencia real (ver docs/MONGODB-ATLAS.md); sin URI configurada usa repo en memoria por defecto (desarrollo/tests)
 - Adaptador DGT DATEX2 v3.7 (incidencias)
 - Ingesta local one-shot/periódica implementada y probada con fixtures/XML controlado (sin ingesta real en CI)
 
@@ -90,7 +90,7 @@ Backend (`apps/api/`):
 cp .env.example .env
 uv venv --python python3 .venv && source .venv/bin/activate
 uv pip install -e ".[dev]"
-uvicorn nomecontroles_api.api.app:app --reload --port 8000
+uvicorn --factory nomecontroles_api.api.app:create_app --reload --port 8000
 python -m nomecontroles_api.ingest --once
 pytest -v
 ```
@@ -156,7 +156,7 @@ Ver `.env.example` en la raíz. Solo placeholders, sin secretos.
 ## Limitaciones actuales
 
 - Backend FastAPI de incidencias implementado para desarrollo local (`apps/api`), sin despliegue. La API no se inicia con ingesta automática por defecto.
-- MongoDB Atlas no está configurado en esta fase; por defecto usa repositorio en memoria.
+- MongoDB Atlas no está conectado todavía (pendiente de configuración manual del usuario, ver docs/MONGODB-ATLAS.md); por defecto usa repositorio en memoria y los datos se pierden al reiniciar.
 - Sin publicación de datos reales como producto. Reutilización/redistribución de datos DGT pendiente de validación legal (no autorización comercial confirmada).
 - Cámaras con metadatos reales DGT (catálogo; imágenes desactivadas: su redistribución no está validada). Radares, rutas y Nome AI todavía no están integrados como servicios reales (demo/preparado).
 - No hay visualización de imágenes de cámaras ni cálculo real de rutas/geocodificación.

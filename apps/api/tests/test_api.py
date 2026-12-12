@@ -22,8 +22,8 @@ def make_app():
 
 
 def seed(app):
-    repo: InMemoryIncidentRepository = app.state.incident_repo
-    status_repo: InMemorySourceStatusRepository = app.state.source_status_repo
+    repo: InMemoryIncidentRepository = app.state.services.incident_repo
+    status_repo: InMemorySourceStatusRepository = app.state.services.source_status_repo
     now = datetime(2026, 12, 11, 20, 0, tzinfo=timezone.utc)
     incidents = [
         Incident(
@@ -83,75 +83,83 @@ def seed(app):
 
 def test_health():
     app = make_app()
-    client = TestClient(app)
-    res = client.get("/health")
-    assert res.status_code == 200
-    body = res.json()
-    assert body["data"]["status"] == "ok"
+    with TestClient(app) as client:
+        res = client.get("/health")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["data"]["status"] == "ok"
+
 
 
 def test_list_incidents_and_filters():
-    app = seed(make_app())
-    client = TestClient(app)
+    app = make_app()
+    with TestClient(app) as client:
+        seed(app)
 
-    res = client.get("/api/v1/incidents")
-    assert res.status_code == 200
-    body = res.json()
-    assert body["meta"]["total"] == 2
-    assert len(body["data"]) == 2
+        res = client.get("/api/v1/incidents")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["meta"]["total"] == 2
+        assert len(body["data"]) == 2
 
-    res = client.get("/api/v1/incidents", params={"road": "A-6"})
-    assert res.status_code == 200
-    assert res.json()["meta"]["total"] == 1
-    assert res.json()["data"][0]["road"] == "A-6"
+        res = client.get("/api/v1/incidents", params={"road": "A-6"})
+        assert res.status_code == 200
+        assert res.json()["meta"]["total"] == 1
+        assert res.json()["data"][0]["road"] == "A-6"
 
-    res = client.get("/api/v1/incidents", params={"province": "Toledo"})
-    assert res.json()["meta"]["total"] == 1
+        res = client.get("/api/v1/incidents", params={"province": "Toledo"})
+        assert res.json()["meta"]["total"] == 1
 
-    res = client.get("/api/v1/incidents", params={"severity": "critical"})
-    assert res.json()["meta"]["total"] == 1
+        res = client.get("/api/v1/incidents", params={"severity": "critical"})
+        assert res.json()["meta"]["total"] == 1
 
-    res = client.get("/api/v1/incidents", params={"category": "works"})
-    assert res.json()["meta"]["total"] == 1
+        res = client.get("/api/v1/incidents", params={"category": "works"})
+        assert res.json()["meta"]["total"] == 1
 
-    res = client.get("/api/v1/incidents", params={"status": "active", "limit": 1, "offset": 0})
-    body = res.json()
-    assert body["meta"]["limit"] == 1
-    assert body["meta"]["offset"] == 0
-    assert len(body["data"]) == 1
+        res = client.get("/api/v1/incidents", params={"status": "active", "limit": 1, "offset": 0})
+        body = res.json()
+        assert body["meta"]["limit"] == 1
+        assert body["meta"]["offset"] == 0
+        assert len(body["data"]) == 1
+
 
 
 def test_get_incident_by_id_and_404():
-    app = seed(make_app())
-    client = TestClient(app)
+    app = make_app()
+    with TestClient(app) as client:
+        seed(app)
 
-    res = client.get("/api/v1/incidents/dgt:1")
-    assert res.status_code == 200
-    assert res.json()["data"]["id"] == "dgt:1"
+        res = client.get("/api/v1/incidents/dgt:1")
+        assert res.status_code == 200
+        assert res.json()["data"]["id"] == "dgt:1"
 
-    res = client.get("/api/v1/incidents/nope")
-    assert res.status_code == 404
-    body = res.json()
-    assert body["error"]["code"] == "not_found"
+        res = client.get("/api/v1/incidents/nope")
+        assert res.status_code == 404
+        body = res.json()
+        assert body["error"]["code"] == "not_found"
+
 
 
 def test_status_endpoint_reports_sources():
-    app = seed(make_app())
-    client = TestClient(app)
-    res = client.get("/api/v1/status")
-    assert res.status_code == 200
-    body = res.json()
-    assert body["data"]["status"] == "ok"
-    assert len(body["data"]["sources"]) == 1
-    src = body["data"]["sources"][0]
-    assert src["sourceKey"] == "dgt_incidents_v37"
-    assert src["lastRunStatus"] == "ok"
-    assert src["lastRecordCount"] == 2
-    assert "freshness" in src
+    app = make_app()
+    with TestClient(app) as client:
+        seed(app)
+        res = client.get("/api/v1/status")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["data"]["status"] == "ok"
+        assert len(body["data"]["sources"]) == 1
+        src = body["data"]["sources"][0]
+        assert src["sourceKey"] == "dgt_incidents_v37"
+        assert src["lastRunStatus"] == "ok"
+        assert src["lastRecordCount"] == 2
+        assert "freshness" in src
+
 
 
 def test_pagination_validation():
     app = make_app()
-    client = TestClient(app)
-    res = client.get("/api/v1/incidents", params={"limit": 999})
-    assert res.status_code == 422
+    with TestClient(app) as client:
+        res = client.get("/api/v1/incidents", params={"limit": 999})
+        assert res.status_code == 422
+

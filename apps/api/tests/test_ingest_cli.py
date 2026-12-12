@@ -30,7 +30,17 @@ class DummyIngestion:
 
 
 def _patch_services(monkeypatch, dummy):
-    monkeypatch.setattr(ingest, "build_services", lambda settings: (None, None, dummy, None, dummy))
+    from nomecontroles_api.api.app import Services
+
+    services = Services(
+        incident_repo=None,
+        camera_repo=None,
+        source_status_repo=None,
+        ingestion=dummy,
+        camera_ingestion=dummy,
+        mongo_client=None,
+    )
+    monkeypatch.setattr(ingest, "build_services", lambda settings: services)
     monkeypatch.setattr(ingest, "setup_logging", lambda level: None)
 
 

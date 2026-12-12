@@ -48,9 +48,8 @@ def _request(path: str = "/boom", query: bytes = b"") -> Request:
 
 def test_unhandled_exception_returns_generic_500():
     app = _make_app()
-    client = TestClient(app, raise_server_exceptions=False)
-
-    res = client.get("/boom", params={"token": "SECRET"})
+    with TestClient(app, raise_server_exceptions=False) as client:
+        res = client.get("/boom", params={"token": "SECRET"})
 
     assert res.status_code == 500
     body = res.json()
@@ -63,10 +62,9 @@ def test_unhandled_exception_returns_generic_500():
 
 def test_unhandled_exception_logs_are_sanitized_without_traceback(caplog):
     app = _make_app()
-    client = TestClient(app, raise_server_exceptions=False)
-
-    with caplog.at_level(logging.DEBUG):
-        res = client.get("/boom", params={"token": "SECRET"})
+    with TestClient(app, raise_server_exceptions=False) as client:
+        with caplog.at_level(logging.DEBUG):
+            res = client.get("/boom", params={"token": "SECRET"})
 
     assert res.status_code == 500
 

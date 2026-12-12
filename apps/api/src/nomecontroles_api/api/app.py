@@ -27,6 +27,11 @@ from nomecontroles_api.api.schemas import (
 from nomecontroles_api.core.config import Settings, settings as default_settings
 from nomecontroles_api.core.logging import setup_logging
 from nomecontroles_api.domain.models import compute_freshness
+from nomecontroles_api.repositories.base import (
+    CameraRepository,
+    IncidentRepository,
+    SourceStatusRepository,
+)
 from nomecontroles_api.repositories.memory import (
     InMemoryCameraRepository,
     InMemoryIncidentRepository,
@@ -34,6 +39,58 @@ from nomecontroles_api.repositories.memory import (
 )
 from nomecontroles_api.services.camera_ingestion import CameraIngestionService
 from nomecontroles_api.services.ingestion import IngestionService
+
+logger = logging.getLogger(__name__)
+
+
+def _close_quietly(client) -> None:
+    """Close the single shared MongoDB client without masking the original error.
+
+    A failing ``close()`` is logged and swallowed on purpose: it must never
+    replace the exception that triggered the shutdown path. Accepts ``None``
+    (memory backend, nothing to close).
+    """
+    if client is None:
+        return
+    try:
+        client.close()
+    except Exception:
+        logger.warning("mongo.close_failed")
+
+
+def _mongo_host_for_log(uri: str) -> str:
+    """Return only the hostname for diagnostics (never credentials or full URI)."""
+    try:
+        from urllib.parse import urlparse
+
+        return urlparse(uri).hostname or "configured host"
+    except Exception:  # pragma: no cover - defensive
+        return "configured host"
+
+
+class Services:
+    """Repositories, ingestion services and (optionally) the shared Mongo client.
+
+    The client is created once per process and closed on shutdown (see the
+    lifespan handler). It is ``None`` when the in-memory backend is selected.
+    """
+
+    def __init__(
+        self,
+        *,
+        incident_repo: IncidentRepository,
+        camera_repo: CameraRepository,
+        source_status_repo: SourceStatusRepository,
+        ingestion: IngestionService,
+        camera_ingestion: CameraIngestionService,
+        mongo_client=None,
+    ) -> None:
+        self.incident_repo = incident_repo
+        self.camera_repo = camera_repo
+        self.source_status_repo = source_status_repo
+        self.ingestion = ingestion
+        self.camera_ingestion = camera_ingestion
+        self.mongo_client = mongo_client
 
 logger = logging.getLogger(__name__)
 
@@ -82,8 +139,17 @@ def _normalise_endpoint_token(value: object) -> str:
     return normalised[:200] or "unmatched_endpoint"
 
 
-def build_services(app_settings: Settings):
+def build_services(app_settings: Settings) -> Services:
     # Repositories: Mongo if configured, otherwise in-memory for local dev/tests.
+    # There is intentionally NO silent fallback: if MongoDB is configured but
+    # unreachable, startup fails explicitly instead of serving an empty
+    # in-memory store. Production additionally requires MONGODB_URI so a
+    # deploy can never look healthy while persisting nothing.
+    if app_settings.app_env == "production" and not app_settings.mongodb_uri:
+        raise RuntimeError(
+            "MONGODB_URI is required when APP_ENV=production: refusing to run "
+            "with the in-memory repository in production."
+        )
     if app_settings.mongodb_uri:
         from nomecontroles_api.repositories.mongo import (
             MongoCameraRepository,
@@ -93,84 +159,151 @@ def build_services(app_settings: Settings):
         )
 
         client = create_mongo_client(app_settings.mongodb_uri)
-        db = client[app_settings.mongodb_db]
-        incident_repo = MongoIncidentRepository(db)
-        camera_repo = MongoCameraRepository(db)
-        source_status_repo = MongoSourceStatusRepository(db)
-        incident_repo.ensure_indexes()
-        camera_repo.ensure_indexes()
-        source_status_repo.ensure_indexes()
-        logger.info("storage.backend=mongodb db=%s", app_settings.mongodb_db)
+        try:
+            client.admin.command("ping")
+        except Exception as exc:
+            # Connection itself failed: close the just-created client and fail
+            # with a sanitized error (host only, never URI or credentials).
+            _close_quietly(client)
+            host = _mongo_host_for_log(app_settings.mongodb_uri)
+            raise RuntimeError(
+                f"Cannot reach MongoDB at {host}: check MONGODB_URI, network "
+                "access and credentials. Refusing to fall back to memory."
+            ) from exc
+        try:
+            db = client[app_settings.mongodb_db]
+            incident_repo = MongoIncidentRepository(db)
+            camera_repo = MongoCameraRepository(db)
+            source_status_repo = MongoSourceStatusRepository(db)
+            incident_repo.ensure_indexes()
+            camera_repo.ensure_indexes()
+            source_status_repo.ensure_indexes()
+            logger.info("storage.backend=mongodb db=%s", app_settings.mongodb_db)
+            mongo_client = client
+        except Exception:
+            # The connection worked but wiring failed afterwards: still close
+            # the single shared client exactly once, then propagate the
+            # original error unmodified (never masked as unreachable).
+            _close_quietly(client)
+            raise
     else:
         incident_repo = InMemoryIncidentRepository()
         camera_repo = InMemoryCameraRepository()
         source_status_repo = InMemorySourceStatusRepository()
         logger.info("storage.backend=memory")
+        mongo_client = None
 
-    adapter = DGTDatex2IncidentAdapter(
-        url=app_settings.dgt_incidents_url,
-        timeout_seconds=app_settings.dgt_incidents_timeout_seconds,
-        max_bytes=app_settings.dgt_incidents_max_bytes,
-    )
-    ingestion = IngestionService(
-        incident_repo=incident_repo,
-        source_status_repo=source_status_repo,
-        adapter=adapter,
-        stale_after_seconds=app_settings.dgt_incidents_stale_after_seconds,
-    )
-    camera_adapter = DGTCameraAdapter(
-        url=app_settings.dgt_cameras_url,
-        timeout_seconds=app_settings.dgt_cameras_timeout_seconds,
-        max_bytes=app_settings.dgt_cameras_max_bytes,
-    )
-    camera_ingestion = CameraIngestionService(
-        camera_repo=camera_repo,
-        source_status_repo=source_status_repo,
-        adapter=camera_adapter,
-        stale_after_seconds=app_settings.dgt_cameras_stale_after_seconds,
-    )
-    return incident_repo, source_status_repo, ingestion, camera_repo, camera_ingestion
+    # Everything below runs with a live connection (or no client at all).
+    # Any failure here must still close the single shared client exactly
+    # once before propagating the original error.
+    try:
+        adapter = DGTDatex2IncidentAdapter(
+            url=app_settings.dgt_incidents_url,
+            timeout_seconds=app_settings.dgt_incidents_timeout_seconds,
+            max_bytes=app_settings.dgt_incidents_max_bytes,
+        )
+        ingestion = IngestionService(
+            incident_repo=incident_repo,
+            source_status_repo=source_status_repo,
+            adapter=adapter,
+            stale_after_seconds=app_settings.dgt_incidents_stale_after_seconds,
+        )
+        camera_adapter = DGTCameraAdapter(
+            url=app_settings.dgt_cameras_url,
+            timeout_seconds=app_settings.dgt_cameras_timeout_seconds,
+            max_bytes=app_settings.dgt_cameras_max_bytes,
+        )
+        camera_ingestion = CameraIngestionService(
+            camera_repo=camera_repo,
+            source_status_repo=source_status_repo,
+            adapter=camera_adapter,
+            stale_after_seconds=app_settings.dgt_cameras_stale_after_seconds,
+        )
+        return Services(
+            incident_repo=incident_repo,
+            camera_repo=camera_repo,
+            source_status_repo=source_status_repo,
+            ingestion=ingestion,
+            camera_ingestion=camera_ingestion,
+            mongo_client=mongo_client,
+        )
+    except Exception:
+        _close_quietly(mongo_client)
+        raise
+
+
+def _services(request: Request) -> Services:
+    """Services initialized once per process during lifespan startup."""
+    services = request.app.state.services
+    if services is None:
+        raise HTTPException(status_code=503, detail="Service not initialized")
+    return services
 
 
 def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
+    """Build the FastAPI application without opening any connections.
+
+    Importing this module and calling :func:`create_app` performs zero I/O:
+    the MongoDB client, repository wiring and ingestion services are created
+    once inside the lifespan startup handler. Route handlers resolve them
+    from ``request.app.state`` so every request uses the same instances.
+    """
     app_settings = app_settings or default_settings
     setup_logging(app_settings.log_level)
-
-    incident_repo, source_status_repo, ingestion, camera_repo, camera_ingestion = build_services(app_settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         stop_event = asyncio.Event()
-        tasks = []
-        # Periodic ingestion loops (simple in-process schedulers). Disabled by interval <= 0.
-        if app_settings.dgt_incidents_poll_interval_seconds > 0:
-            tasks.append(
-                asyncio.create_task(
-                    ingestion.run_periodic(app_settings.dgt_incidents_poll_interval_seconds, stop_event=stop_event)
-                )
-            )
-        if app_settings.dgt_cameras_poll_interval_seconds > 0:
-            tasks.append(
-                asyncio.create_task(
-                    camera_ingestion.run_periodic(app_settings.dgt_cameras_poll_interval_seconds, stop_event=stop_event)
-                )
-            )
+        tasks: list[asyncio.Task] = []
+        # Single service/repository wiring per process. Fail-fast stays here:
+        # unreachable MongoDB (or production without URI) aborts startup.
+        services = build_services(app_settings)
+        app.state.services = services
         app.state.settings = app_settings
-        app.state.incident_repo = incident_repo
-        app.state.camera_repo = camera_repo
-        app.state.source_status_repo = source_status_repo
-        app.state.ingestion = ingestion
-        app.state.camera_ingestion = camera_ingestion
         try:
-            yield
+            # Periodic ingestion loops (simple in-process schedulers). Disabled by interval <= 0.
+            if app_settings.dgt_incidents_poll_interval_seconds > 0:
+                tasks.append(
+                    asyncio.create_task(
+                        services.ingestion.run_periodic(
+                            app_settings.dgt_incidents_poll_interval_seconds, stop_event=stop_event
+                        )
+                    )
+                )
+            if app_settings.dgt_cameras_poll_interval_seconds > 0:
+                tasks.append(
+                    asyncio.create_task(
+                        services.camera_ingestion.run_periodic(
+                            app_settings.dgt_cameras_poll_interval_seconds, stop_event=stop_event
+                        )
+                    )
+                )
+            try:
+                yield
+            finally:
+                stop_event.set()
+                # Cancel every periodic loop first, then wait for all of them.
+                # asyncio.gather(..., return_exceptions=True) ensures one
+                # misbehaving task never prevents waiting for the others.
+                for task in tasks:
+                    task.cancel()
+                if tasks:
+                    results = await asyncio.gather(*tasks, return_exceptions=True)
+                    for result in results:
+                        if isinstance(result, asyncio.CancelledError):
+                            # Expected: our own cancellation during shutdown.
+                            continue
+                        if isinstance(result, BaseException):
+                            # Real task failure: visible, sanitized (type only,
+                            # never messages that could carry URLs/credentials).
+                            logger.warning(
+                                "ingestion.loop.error error_type=%s",
+                                type(result).__name__,
+                            )
         finally:
-            stop_event.set()
-            for task in tasks:
-                task.cancel()
-                try:
-                    await task
-                except Exception:
-                    pass
+            # Always close the shared MongoDB client on shutdown, including
+            # when startup fails after the client was created. No-op for memory.
+            _close_quietly(services.mongo_client)
 
     app = FastAPI(
         title="Nomecontroles API",
@@ -179,13 +312,11 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         lifespan=lifespan,
     )
 
-    # Expose services for tests/local tooling (available before lifespan startup).
+    # Services are created in lifespan startup (see above); before that the
+    # app only carries configuration. Tests must enter the lifespan
+    # (``with TestClient(app):``) before using endpoints or app.state.services.
     app.state.settings = app_settings
-    app.state.incident_repo = incident_repo
-    app.state.camera_repo = camera_repo
-    app.state.source_status_repo = source_status_repo
-    app.state.ingestion = ingestion
-    app.state.camera_ingestion = camera_ingestion
+    app.state.services = None
 
     app.add_middleware(
         CORSMiddleware,
@@ -236,8 +367,9 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         )
 
     @app.get("/api/v1/status", response_model=Envelope[StatusData], tags=["system"])
-    def get_status() -> Envelope[StatusData]:
-        sources = source_status_repo.list()
+    def get_status(request: Request) -> Envelope[StatusData]:
+        services = _services(request)
+        sources = services.source_status_repo.list()
         # Refresh computed freshness on read
         now = _now()
         for s in sources:
@@ -253,6 +385,7 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
 
     @app.get("/api/v1/incidents", response_model=Envelope[list[IncidentOut]], tags=["incidents"])
     def list_incidents(
+        request: Request,
         road: Optional[str] = Query(default=None, description="Filter by road (exact, case-insensitive)"),
         province: Optional[str] = Query(default=None, description="Filter by province (exact, case-insensitive)"),
         category: Optional[str] = Query(default=None),
@@ -261,7 +394,8 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         limit: int = Query(default=20, ge=1, le=100),
         offset: int = Query(default=0, ge=0),
     ) -> Envelope[list[IncidentOut]]:
-        items, total = incident_repo.list_incidents(
+        services = _services(request)
+        items, total = services.incident_repo.list_incidents(
             road=road,
             province=province,
             category=category,
@@ -275,7 +409,7 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         # (not seen in recent ingestions) from appearing "live" just because a later
         # feed fetch succeeded.
         stale_after = app_settings.dgt_incidents_stale_after_seconds
-        src = source_status_repo.get("dgt_incidents_v37")
+        src = services.source_status_repo.get("dgt_incidents_v37")
         if src and src.staleAfterSeconds:
             stale_after = src.staleAfterSeconds
         for item in items:
@@ -290,13 +424,14 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         )
 
     @app.get("/api/v1/incidents/{incident_id}", response_model=Envelope[IncidentOut], tags=["incidents"])
-    def get_incident(incident_id: str) -> Envelope[IncidentOut]:
-        item = incident_repo.get_incident(incident_id)
+    def get_incident(incident_id: str, request: Request) -> Envelope[IncidentOut]:
+        services = _services(request)
+        item = services.incident_repo.get_incident(incident_id)
         if not item:
             raise HTTPException(status_code=404, detail="Incident not found")
         now = _now()
         stale_after = app_settings.dgt_incidents_stale_after_seconds
-        src = source_status_repo.get("dgt_incidents_v37")
+        src = services.source_status_repo.get("dgt_incidents_v37")
         if src and src.staleAfterSeconds:
             stale_after = src.staleAfterSeconds
         item.freshness = compute_freshness(last_success_at=item.observedAt, stale_after_seconds=stale_after, now=now)
@@ -304,12 +439,14 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
 
     @app.get("/api/v1/cameras", response_model=Envelope[list[CameraOut]], tags=["cameras"])
     def list_cameras(
+        request: Request,
         road: Optional[str] = Query(default=None, description="Filter by road (exact, case-insensitive)"),
         province: Optional[str] = Query(default=None, description="Filter by province (exact, case-insensitive)"),
         limit: int = Query(default=20, ge=1, le=100),
         offset: int = Query(default=0, ge=0),
     ) -> Envelope[list[CameraOut]]:
-        items, total = camera_repo.list_cameras(
+        services = _services(request)
+        items, total = services.camera_repo.list_cameras(
             road=road,
             province=province,
             limit=limit,
@@ -318,7 +455,7 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         now = _now()
         # Recompute freshness on read from observedAt (same semantics as incidents).
         stale_after = app_settings.dgt_cameras_stale_after_seconds
-        src = source_status_repo.get("dgt_cameras_v37")
+        src = services.source_status_repo.get("dgt_cameras_v37")
         if src and src.staleAfterSeconds:
             stale_after = src.staleAfterSeconds
         for item in items:
@@ -333,20 +470,21 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         )
 
     @app.get("/api/v1/cameras/{camera_id}", response_model=Envelope[CameraOut], tags=["cameras"])
-    def get_camera(camera_id: str) -> Envelope[CameraOut]:
-        item = camera_repo.get_camera(camera_id)
+    def get_camera(camera_id: str, request: Request) -> Envelope[CameraOut]:
+        services = _services(request)
+        item = services.camera_repo.get_camera(camera_id)
         if not item:
             raise HTTPException(status_code=404, detail="Camera not found")
         now = _now()
         stale_after = app_settings.dgt_cameras_stale_after_seconds
-        src = source_status_repo.get("dgt_cameras_v37")
+        src = services.source_status_repo.get("dgt_cameras_v37")
         if src and src.staleAfterSeconds:
             stale_after = src.staleAfterSeconds
         item.freshness = compute_freshness(last_success_at=item.observedAt, stale_after_seconds=stale_after, now=now)
         return Envelope(data=camera_to_out(item), meta=Meta(generatedAt=now))
 
     @app.post("/api/v1/admin/ingest/dgt-incidents", response_model=Envelope[dict], tags=["admin"])
-    def trigger_ingestion(x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key")) -> Envelope[dict]:
+    def trigger_ingestion(request: Request, x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key")) -> Envelope[dict]:
         # Disabled by default. When enabled, requires a matching admin key.
         if not app_settings.admin_ingest_is_configured():
             raise HTTPException(status_code=404, detail="Not found")
@@ -355,11 +493,11 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         expected = app_settings.admin_ingest_key.encode("utf-8")
         if not hmac.compare_digest(provided, expected):
             raise HTTPException(status_code=403, detail="Forbidden")
-        result = ingestion.run_dgt_incidents_once()
+        result = _services(request).ingestion.run_dgt_incidents_once()
         return Envelope(data=result.model_dump(mode="json"), meta=Meta(generatedAt=_now()))
 
     @app.post("/api/v1/admin/ingest/dgt-cameras", response_model=Envelope[dict], tags=["admin"])
-    def trigger_camera_ingestion(x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key")) -> Envelope[dict]:
+    def trigger_camera_ingestion(request: Request, x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key")) -> Envelope[dict]:
         # Disabled by default. When enabled, requires a matching admin key.
         if not app_settings.admin_ingest_is_configured():
             raise HTTPException(status_code=404, detail="Not found")
@@ -368,10 +506,7 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         expected = app_settings.admin_ingest_key.encode("utf-8")
         if not hmac.compare_digest(provided, expected):
             raise HTTPException(status_code=403, detail="Forbidden")
-        result = camera_ingestion.run_dgt_cameras_once()
+        result = _services(request).camera_ingestion.run_dgt_cameras_once()
         return Envelope(data=result.model_dump(mode="json"), meta=Meta(generatedAt=_now()))
 
     return app
-
-
-app = create_app()

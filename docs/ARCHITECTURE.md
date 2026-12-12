@@ -156,11 +156,12 @@ Rules:
 
 - Use only M0 free tier.
 - No Flex/Dedicated clusters.
-- Few collections/indexes.
+- Few collections/indexes (`incidents`, `cameras`, `source_status`).
 - No image/blob storage.
 - Bounded logs (`ingestion_runs` with TTL or manual cap).
 - Pagination on all list endpoints.
 - Short in-process cache for hot reads (e.g. status/incidents summary) to reduce DB load.
+- Backend selection is explicit: `MONGODB_URI` set → MongoDB (fail fast with sanitized error if unreachable); unset → in-memory (dev/tests only). `APP_ENV=production` without `MONGODB_URI` refuses to start. The shared client is closed on shutdown. See [docs/MONGODB-ATLAS.md](../MONGODB-ATLAS.md).
 
 ### API
 

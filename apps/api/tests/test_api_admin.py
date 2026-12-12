@@ -19,20 +19,20 @@ def _make_app(**overrides):
 
 def test_admin_ingest_disabled_by_default():
     app = _make_app()
-    client = TestClient(app)
-    res = client.post("/api/v1/admin/ingest/dgt-incidents")
-    assert res.status_code == 404
+    with TestClient(app) as client:
+        res = client.post("/api/v1/admin/ingest/dgt-incidents")
+        assert res.status_code == 404
 
 
 def test_admin_ingest_rejects_wrong_key():
     app = _make_app(ADMIN_INGEST_ENABLED=True, ADMIN_INGEST_KEY="secret")
-    client = TestClient(app)
-    res = client.post("/api/v1/admin/ingest/dgt-incidents", headers={"X-Admin-Key": "wrong"})
-    assert res.status_code == 403
+    with TestClient(app) as client:
+        res = client.post("/api/v1/admin/ingest/dgt-incidents", headers={"X-Admin-Key": "wrong"})
+        assert res.status_code == 403
 
 
 def test_admin_ingest_rejects_missing_key():
     app = _make_app(ADMIN_INGEST_ENABLED=True, ADMIN_INGEST_KEY="secret")
-    client = TestClient(app)
-    res = client.post("/api/v1/admin/ingest/dgt-incidents")
-    assert res.status_code == 403
+    with TestClient(app) as client:
+        res = client.post("/api/v1/admin/ingest/dgt-incidents")
+        assert res.status_code == 403
