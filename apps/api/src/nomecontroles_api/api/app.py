@@ -146,6 +146,19 @@ def build_services(app_settings: Settings) -> Services:
         client = create_mongo_client(app_settings.mongodb_uri)
         try:
             client.admin.command("ping")
+        except Exception as exc:
+            # Connection itself failed: close the just-created client and fail
+            # with a sanitized error (host only, never URI or credentials).
+            try:
+                client.close()
+            except Exception:
+                logger.warning("mongo.close_failed")
+            host = _mongo_host_for_log(app_settings.mongodb_uri)
+            raise RuntimeError(
+                f"Cannot reach MongoDB at {host}: check MONGODB_URI, network "
+                "access and credentials. Refusing to fall back to memory."
+            ) from exc
+        try:
             db = client[app_settings.mongodb_db]
             incident_repo = MongoIncidentRepository(db)
             camera_repo = MongoCameraRepository(db)
@@ -155,19 +168,15 @@ def build_services(app_settings: Settings) -> Services:
             source_status_repo.ensure_indexes()
             logger.info("storage.backend=mongodb db=%s", app_settings.mongodb_db)
             mongo_client = client
-        except Exception as exc:
-            # Never leak the just-created client when startup fails partway.
+        except Exception:
+            # The connection worked but wiring failed afterwards: still close
+            # the single shared client exactly once, then propagate the
+            # original error unmodified (never masked as unreachable).
             try:
                 client.close()
             except Exception:
                 logger.warning("mongo.close_failed")
-            if isinstance(exc, RuntimeError):
-                raise
-            host = _mongo_host_for_log(app_settings.mongodb_uri)
-            raise RuntimeError(
-                f"Cannot reach MongoDB at {host}: check MONGODB_URI, network "
-                "access and credentials. Refusing to fall back to memory."
-            ) from exc
+            raise
     else:
         incident_repo = InMemoryIncidentRepository()
         camera_repo = InMemoryCameraRepository()
@@ -229,7 +238,7 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         stop_event = asyncio.Event()
-        tasks: list = []
+        tasks: list[asyncio.Task] = []
         # Single service/repository wiring per process. Fail-fast stays here:
         # unreachable MongoDB (or production without URI) aborts startup.
         services = build_services(app_settings)
@@ -257,12 +266,24 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
                 yield
             finally:
                 stop_event.set()
+                # Cancel every periodic loop first, then wait for all of them.
+                # asyncio.gather(..., return_exceptions=True) ensures one
+                # misbehaving task never prevents waiting for the others.
                 for task in tasks:
                     task.cancel()
-                    try:
-                        await task
-                    except Exception:
-                        pass
+                if tasks:
+                    results = await asyncio.gather(*tasks, return_exceptions=True)
+                    for result in results:
+                        if isinstance(result, asyncio.CancelledError):
+                            # Expected: our own cancellation during shutdown.
+                            continue
+                        if isinstance(result, BaseException):
+                            # Real task failure: visible, sanitized (type only,
+                            # never messages that could carry URLs/credentials).
+                            logger.warning(
+                                "ingestion.loop.error error_type=%s",
+                                type(result).__name__,
+                            )
         finally:
             # Always close the shared MongoDB client on shutdown, including
             # when startup fails after the client was created. No-op for memory.

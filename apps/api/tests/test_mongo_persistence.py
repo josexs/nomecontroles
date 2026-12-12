@@ -313,6 +313,72 @@ def test_shutdown_closes_mongo_client(mongo_client):
         assert spy_close.call_count == 1
 
 
+def test_shutdown_with_active_pollers_cancels_loops_and_closes_once(mongo_client, monkeypatch):
+    import asyncio
+    import time
+
+    from nomecontroles_api.services.camera_ingestion import CameraIngestionService
+    from nomecontroles_api.services.ingestion import IngestionService
+
+    started: list[str] = []
+    finished: list[str] = []
+
+    async def fake_run_periodic(self, interval_seconds, stop_event=None):
+        started.append(type(self).__name__)
+        try:
+            await asyncio.Event().wait()
+        finally:
+            finished.append(type(self).__name__)
+
+    monkeypatch.setattr(IngestionService, "run_periodic", fake_run_periodic)
+    monkeypatch.setattr(CameraIngestionService, "run_periodic", fake_run_periodic)
+
+    app = create_app(
+        _settings(
+            MONGODB_URI="mongodb://testhost:27017/db",
+            DGT_INCIDENTS_POLL_INTERVAL_SECONDS=30,
+            DGT_CAMERAS_POLL_INTERVAL_SECONDS=30,
+        )
+    )
+    with mock.patch.object(mongomock.MongoClient, "close", autospec=True) as spy_close:
+        # No exception (in particular no CancelledError) may escape shutdown.
+        with TestClient(app):
+            deadline = time.time() + 10
+            while len(started) < 2 and time.time() < deadline:
+                time.sleep(0.05)
+            assert sorted(started) == ["CameraIngestionService", "IngestionService"]
+        assert sorted(finished) == ["CameraIngestionService", "IngestionService"]
+        assert spy_close.call_count == 1
+
+
+def test_partial_construction_closes_client_once_and_reraises(mongo_client, monkeypatch):
+    real_factory = mongo_module.create_mongo_client
+    created = []
+
+    def factory(uri):
+        client = real_factory(uri)
+        created.append(client)
+        return client
+
+    monkeypatch.setattr(mongo_module, "create_mongo_client", factory)
+    # Fail after the connection succeeded (e.g. index creation).
+    monkeypatch.setattr(
+        mongo_module.MongoIncidentRepository,
+        "ensure_indexes",
+        lambda self: (_ for _ in ()).throw(ValueError("idx boom")),
+    )
+    app = create_app(_settings(MONGODB_URI="mongodb://testhost:27017/db"))
+    # Creating the app alone opens no connections; the client appears at startup.
+    assert created == []
+    with mock.patch.object(mongomock.MongoClient, "close", autospec=True) as spy_close:
+        with pytest.raises(ValueError, match="idx boom"):
+            with TestClient(app):
+                pass
+        assert len(created) == 1
+        # Exactly one close for the single partially built client.
+        assert spy_close.call_count == 1
+
+
 def test_shutdown_without_mongo_is_noop():
     app = create_app(_settings())
     assert app.state.services is None
