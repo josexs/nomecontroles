@@ -46,3 +46,19 @@ export function formatCameraStatus(status: string): string {
   };
   return map[status] ?? status;
 }
+
+export function formatCameraDirection(direction: string | null | undefined): string {
+  const map: Record<string, string> = {
+    positive: "Sentido positivo",
+    negative: "Sentido negativo",
+    both: "Ambos sentidos",
+    unknown: "Sentido no indicado",
+  };
+  if (!direction) return "Sentido no indicado";
+  return map[direction] ?? direction;
+}
+
+export function formatKilometerPoint(km: unknown): string | null {
+  if (typeof km !== "number" || !Number.isFinite(km)) return null;
+  return `km ${String(km).replace(".", ",")}`;
+}

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Optional, Protocol
 
-from nomecontroles_api.domain.models import Incident, SourceStatus
+from nomecontroles_api.domain.models import Camera, Incident, SourceStatus
 
 
 class IncidentRepository(Protocol):
@@ -37,4 +37,22 @@ class SourceStatusRepository(Protocol):
         ...
 
     def list(self) -> list[SourceStatus]:
+        ...
+
+
+class CameraRepository(Protocol):
+    def upsert_cameras(self, source_key: str, cameras: list[Camera]) -> dict[str, int]:
+        ...
+
+    def list_cameras(
+        self,
+        *,
+        road: Optional[str] = None,
+        province: Optional[str] = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[list[Camera], int]:
+        ...
+
+    def get_camera(self, camera_id: str) -> Optional[Camera]:
         ...

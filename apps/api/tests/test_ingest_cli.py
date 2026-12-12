@@ -9,9 +9,17 @@ class DummyIngestion:
     def __init__(self):
         self.once_calls = 0
         self.periodic_calls = []
+        self.cameras_once_calls = 0
 
     def run_dgt_incidents_once(self):
         self.once_calls += 1
+        class S:
+            def model_dump_json(self, indent=2):
+                return '{"ok":true}'
+        return S()
+
+    def run_dgt_cameras_once(self):
+        self.cameras_once_calls += 1
         class S:
             def model_dump_json(self, indent=2):
                 return '{"ok":true}'
@@ -22,7 +30,7 @@ class DummyIngestion:
 
 
 def _patch_services(monkeypatch, dummy):
-    monkeypatch.setattr(ingest, "build_services", lambda settings: (None, None, dummy))
+    monkeypatch.setattr(ingest, "build_services", lambda settings: (None, None, dummy, None, dummy))
     monkeypatch.setattr(ingest, "setup_logging", lambda level: None)
 
 
@@ -103,3 +111,29 @@ def test_loop_rejects_interval_below_minimum(monkeypatch, capsys):
     assert "minimum" in err.lower() or ">= 10" in err
     assert dummy.once_calls == 0
     assert dummy.periodic_calls == []
+
+
+def test_cameras_once_runs_camera_ingestion(monkeypatch, capsys):
+    dummy = DummyIngestion()
+    _patch_services(monkeypatch, dummy)
+
+    rc = ingest.main(["--once", "--cameras"])
+    out = capsys.readouterr().out
+
+    assert rc == 0
+    assert dummy.cameras_once_calls == 1
+    assert dummy.once_calls == 0
+    assert dummy.periodic_calls == []
+    assert '"ok":true' in out
+
+
+def test_default_once_runs_incidents_not_cameras(monkeypatch, capsys):
+    dummy = DummyIngestion()
+    _patch_services(monkeypatch, dummy)
+
+    rc = ingest.main(["--once"])
+    capsys.readouterr()
+
+    assert rc == 0
+    assert dummy.once_calls == 1
+    assert dummy.cameras_once_calls == 0

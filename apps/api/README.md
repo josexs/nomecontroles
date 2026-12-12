@@ -49,6 +49,12 @@ source .venv/bin/activate
 python -m nomecontroles_api.ingest --once
 ```
 
+Ejecución única de cámaras (catálogo independiente, metadatos sin imágenes):
+
+```bash
+python -m nomecontroles_api.ingest --once --cameras
+```
+
 Bucle periódico (solo si lo habilitas explícitamente, ejemplo 90s; mínimo 10s por seguridad):
 
 ```bash

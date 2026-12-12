@@ -6,7 +6,7 @@ from typing import Any, Optional
 from pymongo import ASCENDING, DESCENDING, MongoClient, GEOSPHERE
 from pymongo.collection import Collection
 
-from nomecontroles_api.domain.models import Incident, SourceStatus
+from nomecontroles_api.domain.models import Camera, Incident, SourceStatus
 
 
 def _dt(value: Any) -> Optional[datetime]:
@@ -112,6 +112,72 @@ class MongoIncidentRepository:
             },
         )
         return res.modified_count
+
+
+def _camera_doc(camera: Camera) -> dict[str, Any]:
+    return camera.model_dump(mode="python")
+
+
+def _camera_from_doc(doc: dict[str, Any]) -> Camera:
+    doc = dict(doc)
+    doc.pop("_id", None)
+    for key in ["observedAt", "lastUpdateAt"]:
+        doc[key] = _dt(doc.get(key))
+    return Camera.model_validate(doc)
+
+
+class MongoCameraRepository:
+    def __init__(self, db):
+        self.col: Collection = db["cameras"]
+
+    def ensure_indexes(self) -> None:
+        self.col.create_index([("source.name", ASCENDING), ("sourceId", ASCENDING)], unique=True)
+        self.col.create_index([("road", ASCENDING), ("sourceId", ASCENDING)])
+        self.col.create_index([("province", ASCENDING)])
+        # Sparse geo index (only docs with geometry)
+        self.col.create_index([("geometry", GEOSPHERE)], sparse=True)
+
+    def upsert_cameras(self, source_key: str, cameras: list[Camera]) -> dict[str, int]:
+        inserted = 0
+        updated = 0
+        for cam in cameras:
+            doc = _camera_doc(cam)
+            res = self.col.update_one(
+                {"source.name": cam.source.name, "sourceId": cam.sourceId},
+                {"$set": doc},
+                upsert=True,
+            )
+            if res.upserted_id is not None:
+                inserted += 1
+            elif res.matched_count:
+                updated += 1
+        return {"inserted": inserted, "updated": updated, "total": len(cameras)}
+
+    def list_cameras(
+        self,
+        *,
+        road: Optional[str] = None,
+        province: Optional[str] = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[list[Camera], int]:
+        query: dict[str, Any] = {}
+        if road:
+            query["road"] = {"$regex": f"^{_escape_regex(road)}$", "$options": "i"}
+        if province:
+            query["province"] = {"$regex": f"^{_escape_regex(province)}$", "$options": "i"}
+        total = self.col.count_documents(query)
+        cursor = (
+            self.col.find(query)
+            .sort([("road", ASCENDING), ("sourceId", ASCENDING)])
+            .skip(offset)
+            .limit(limit)
+        )
+        return [_camera_from_doc(doc) for doc in cursor], total
+
+    def get_camera(self, camera_id: str) -> Optional[Camera]:
+        doc = self.col.find_one({"id": camera_id})
+        return _camera_from_doc(doc) if doc else None
 
 
 class MongoSourceStatusRepository:

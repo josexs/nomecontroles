@@ -56,13 +56,20 @@ export interface Camera {
   province: string;
   region: string;
   km?: string;
+  /** Raw kilometer point from the source (display uses `km`). */
+  kilometerPoint?: number | null;
+  /** Source timestamp (display uses `updatedAt`). */
+  lastUpdateAt?: string | null;
+  /** Last observation by Nomecontroles (freshness basis). */
+  observedAt?: string | null;
   direction?: string;
   status: "available" | "unavailable" | "unknown";
+  geometry?: GeoJSONGeometry | null;
   updatedAt: string;
   source: DataSource;
   freshness: FreshnessState;
-  /** Placeholder visual id for demo fixtures. No real camera image. */
-  demoVariant: "mountain" | "coast" | "urban" | "highway" | "interchange";
+  /** Placeholder visual id (demo fixtures only). Live cameras have none. */
+  demoVariant?: "mountain" | "coast" | "urban" | "highway" | "interchange";
 }
 
 export interface Radar {

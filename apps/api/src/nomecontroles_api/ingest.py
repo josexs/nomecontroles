@@ -15,6 +15,11 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--once", action="store_true", help="Run one ingestion cycle and exit")
     mode.add_argument("--loop", action="store_true", help="Run periodic ingestion loop")
     parser.add_argument(
+        "--cameras",
+        action="store_true",
+        help="Ingest the DGT camera catalog instead of incidents (use with --once or --loop)",
+    )
+    parser.add_argument(
         "--interval",
         type=int,
         default=(settings.dgt_incidents_poll_interval_seconds if settings.dgt_incidents_poll_interval_seconds > 0 else 90),
@@ -35,14 +40,16 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--interval must be >= 10 seconds when using --loop (safety minimum to avoid aggressive polling)")
 
     setup_logging(settings.log_level)
-    _incident_repo, _source_status_repo, ingestion = build_services(settings)
+    _incident_repo, _source_status_repo, ingestion, _camera_repo, camera_ingestion = build_services(settings)
+    svc = camera_ingestion if args.cameras else ingestion
+    run_once = svc.run_dgt_cameras_once if args.cameras else svc.run_dgt_incidents_once
 
     if args.once:
-        status = ingestion.run_dgt_incidents_once()
+        status = run_once()
         print(status.model_dump_json(indent=2))
         return 0
 
-    asyncio.run(ingestion.run_periodic(args.interval))
+    asyncio.run(svc.run_periodic(args.interval))
     return 0
 
 

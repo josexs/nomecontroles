@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import type { Incident } from "@/types/traffic";
+import type { Camera, Incident } from "@/types/traffic";
 import type { DataMode, SourceStatus } from "@/lib/api";
 
 const MapView = dynamic(() => import("@/features/map/map-view").then((m) => m.MapView), {
@@ -22,6 +22,11 @@ export function MapPageClient({
   isTruncated,
   mode,
   error,
+  cameras,
+  camerasTotal,
+  camerasTruncated,
+  camerasMode,
+  camerasError,
   sourceStatus,
 }: {
   initialLayer: string;
@@ -30,7 +35,12 @@ export function MapPageClient({
   isTruncated: boolean;
   mode: DataMode;
   error?: string;
+  cameras: Camera[];
+  camerasTotal: number;
+  camerasTruncated: boolean;
+  camerasMode: DataMode;
+  camerasError?: string;
   sourceStatus: SourceStatus[];
 }) {
-  return <MapView initialLayer={initialLayer} incidents={incidents} total={total} isTruncated={isTruncated} mode={mode} error={error} sourceStatus={sourceStatus} />;
+  return <MapView initialLayer={initialLayer} incidents={incidents} total={total} isTruncated={isTruncated} mode={mode} error={error} cameras={cameras} camerasTotal={camerasTotal} camerasTruncated={camerasTruncated} camerasMode={camerasMode} camerasError={camerasError} sourceStatus={sourceStatus} />;
 }

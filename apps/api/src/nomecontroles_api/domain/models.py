@@ -21,6 +21,7 @@ Category = Literal[
 ]
 SourceKind = Literal["official", "demo", "community"]
 Freshness = Literal["live", "stale", "unavailable", "demo"]
+CameraStatus = Literal["available", "unavailable", "unknown"]
 
 
 class SourceRef(BaseModel):
@@ -56,6 +57,32 @@ class Incident(BaseModel):
     laneInfo: Optional[str] = None
     source: SourceRef
     observedAt: Optional[datetime] = None
+    freshness: Freshness = "unavailable"
+    raw: dict[str, Any] = Field(default_factory=dict)
+
+
+class Camera(BaseModel):
+    """Normalized traffic camera (metadata only; images are never integrated).
+
+    The DGT DevicePublication feed exposes no per-device operational status,
+    so ``status`` stays ``unknown`` unless a source provides it. Image URLs
+    from the feed are intentionally NOT stored: hotlinking, caching or
+    redistributing camera images has not been validated (see docs/DATA-SOURCES.md).
+    """
+
+    id: str
+    sourceId: str
+    name: str
+    road: str
+    roadDestination: Optional[str] = None
+    kilometerPoint: Optional[float] = None
+    province: Optional[str] = None
+    direction: Optional[str] = None
+    status: CameraStatus = "unknown"
+    geometry: Optional[GeoJSONGeometry] = None
+    source: SourceRef
+    observedAt: Optional[datetime] = None
+    lastUpdateAt: Optional[datetime] = None
     freshness: Freshness = "unavailable"
     raw: dict[str, Any] = Field(default_factory=dict)
 

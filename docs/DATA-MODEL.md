@@ -76,33 +76,34 @@ Size estimate (rough): ~1-3 KB/doc. 2,000 active+recent docs ~= 2-6 MB data + in
 
 ### 2. `cameras`
 
-Purpose: camera catalogue + metadata for map/cameras page.
+Purpose: camera catalogue + metadata for map/cameras page. Metadata only — no images.
 
 | Field | Type | Required | Notes |
 |---|---|---|---|
-| `sourceId` | string | yes | DGT camera id. |
-| `name` | string | yes | Derived label (road + location). |
+| `id` | string | yes | `dgtcam:{deviceId}` (namespaced). |
+| `sourceId` | string | yes | DGT device id (stable). |
+| `name` | string | yes | Derived label (`road · destination` or road). |
 | `road` | string | yes | Road name. |
-| `province` | string | no | DGT sample includes province. |
-| `region` | string | no | May be null until mapped. |
-| `km` | string/number | no | Kilometer point. |
-| `direction` | string | no | Road destination/direction normalized. |
-| `status` | string | yes | `available|unavailable|unknown`. |
-| `imageUrl` | string | no | Source image URL reference; only expose if reuse policy allows. |
-| `imageMode` | string | no | `none|link|embed|proxy` (policy-driven). |
-| `updatedAt` | datetime | no | Last device info update. |
-| `geometry` | GeoJSON Point | yes | Lat/lon from feed. |
-| `source` | object | yes | Provenance. |
+| `roadDestination` | string | no | Destination city as published. |
+| `kilometerPoint` | float | no | Km point as published. |
+| `province` | string | no | Province as published. |
+| `direction` | string | no | Raw DATEX2 value (`positive\|negative\|both\|unknown`). |
+| `status` | string | yes | Always `unknown` (feed provides no operational status). |
+| `geometry` | GeoJSON Point | no | Validated lat/lon; devices without valid coords are skipped. |
+| `source` | object | yes | Provenance (official). |
+| `observedAt` | datetime | no | Nomecontroles observation time (freshness basis). |
+| `lastUpdateAt` | datetime | no | Source `lastUpdateOfDeviceInformation`. |
 | `freshness` | string | yes | live/stale/unavailable. |
+| `raw` | object | no | Feed extras (e.g. device version). No image URLs. |
 
-Indexes:
-- Unique: `{ source: 1, sourceId: 1 }`.
-- Query: `{ road: 1 }`, `{ province: 1 }`, `{ status: 1 }`.
-- Geo: `{ geometry: "2dsphere" }`.
+Indexes (Mongo):
+- Unique: `{ source.name: 1, sourceId: 1 }`.
+- Query: `{ road: 1, sourceId: 1 }`, `{ province: 1 }`.
+- Geo: `{ geometry: "2dsphere" }` (sparse).
 
 Update strategy:
-- Upsert by sourceId.
-- Do **not** store image bytes. Optionally store latest fetch check timestamp/status only.
+- Upsert by `(source.name, sourceId)`; idempotent re-ingest.
+- Do **not** store image bytes or image URLs. Never delete on absence.
 
 Size estimate: a few thousand cameras max => small (well within M0).
 

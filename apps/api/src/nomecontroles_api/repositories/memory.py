@@ -4,7 +4,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from typing import Optional
 
-from nomecontroles_api.domain.models import Incident, SourceStatus
+from nomecontroles_api.domain.models import Camera, Incident, SourceStatus
 
 
 class InMemoryIncidentRepository:
@@ -89,3 +89,49 @@ class InMemorySourceStatusRepository:
 
     def list(self) -> list[SourceStatus]:
         return [deepcopy(v) for v in self._items.values()]
+
+
+class InMemoryCameraRepository:
+    def __init__(self) -> None:
+        self._items: dict[str, Camera] = {}  # key: source|sourceId
+
+    def _key(self, source_name: str, source_id: str) -> str:
+        return f"{source_name}|{source_id}"
+
+    def upsert_cameras(self, source_key: str, cameras: list[Camera]) -> dict[str, int]:
+        inserted = 0
+        updated = 0
+        for cam in cameras:
+            k = self._key(cam.source.name, cam.sourceId)
+            if k in self._items:
+                self._items[k] = cam
+                updated += 1
+            else:
+                self._items[k] = cam
+                inserted += 1
+        return {"inserted": inserted, "updated": updated, "total": len(cameras)}
+
+    def list_cameras(
+        self,
+        *,
+        road: Optional[str] = None,
+        province: Optional[str] = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[list[Camera], int]:
+        items = list(self._items.values())
+        if road:
+            r = road.lower()
+            items = [i for i in items if i.road.lower() == r or r in i.road.lower()]
+        if province:
+            p = province.lower()
+            items = [i for i in items if (i.province or "").lower() == p]
+        items.sort(key=lambda i: (i.road, i.sourceId))
+        total = len(items)
+        return [deepcopy(i) for i in items[offset : offset + limit]], total
+
+    def get_camera(self, camera_id: str) -> Optional[Camera]:
+        for item in self._items.values():
+            if item.id == camera_id:
+                return deepcopy(item)
+        return None
