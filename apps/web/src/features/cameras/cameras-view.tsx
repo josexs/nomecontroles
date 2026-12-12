@@ -1,10 +1,10 @@
 import Link from "next/link";
-import { Camera, Filter, Grid2X2, LayoutGrid, MapPin, Clock } from "lucide-react";
+import { Camera, Filter, Grid2X2, LayoutGrid, MapPin, Clock, ShieldCheck, AlertTriangle } from "lucide-react";
 import { Panel, PanelHeader, EmptyState } from "@/components/ui/panel";
 import { DemoDataBanner, CameraStatusBadge, FreshnessLabel } from "@/components/ui/status";
-import { cn, formatCameraStatus } from "@/lib/utils";
-import { cameras, demoLastUpdated } from "@/data/demo";
+import { cn, formatCameraStatus, formatCameraDirection } from "@/lib/utils";
 import type { Camera as CameraType } from "@/types/traffic";
+import type { DataMode, SourceStatus } from "@/lib/api";
 
 type CamerasViewProps = {
   query: string;
@@ -12,34 +12,48 @@ type CamerasViewProps = {
   status: string;
   selectedId: string;
   view: string;
+  cameras: CameraType[];
+  total: number;
+  mode: DataMode;
+  error?: string;
+  sourceStatus: SourceStatus[];
 };
 
 function matchesQuery(camera: CameraType, q: string) {
   if (!q) return true;
-  const hay = `${camera.name} ${camera.road} ${camera.province} ${camera.region} ${camera.direction ?? ""}`.toLowerCase();
+  const hay = `${camera.name} ${camera.road} ${camera.province ?? ""} ${camera.direction ?? ""}`.toLowerCase();
   return hay.includes(q.toLowerCase());
 }
 
-function CameraPlaceholder({ variant, className }: { variant: CameraType["demoVariant"]; className?: string }) {
-  // Deterministic decorative placeholder (no real camera image).
-  const palettes: Record<CameraType["demoVariant"], { a: string; b: string; c: string }> = {
+function formatDate(value: string | null | undefined): string {
+  if (!value) return "—";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return value;
+  return d.toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" });
+}
+
+function CameraPlaceholder({ variant, live, className }: { variant?: CameraType["demoVariant"]; live?: boolean; className?: string }) {
+  // Decorative placeholder (no real camera image). Live cameras render a
+  // neutral variant: images are never hotlinked (use not validated).
+  const palettes: Record<string, { a: string; b: string; c: string }> = {
     highway: { a: "#16202B", b: "#223041", c: "#2E4055" },
     urban: { a: "#151C24", b: "#24303D", c: "#3A4552" },
     coast: { a: "#13202A", b: "#1E3342", c: "#2F4A5C" },
     mountain: { a: "#171D24", b: "#2A313B", c: "#3F4A56" },
     interchange: { a: "#161D27", b: "#253140", c: "#34465A" },
+    neutral: { a: "#141A22", b: "#1E2630", c: "#2A3441" },
   };
-  const p = palettes[variant];
+  const p = palettes[variant ?? "neutral"] ?? palettes["neutral"];
   return (
     <div className={cn("relative overflow-hidden bg-[#10161D]", className)} aria-hidden="true">
       <svg viewBox="0 0 640 360" className="h-full w-full" preserveAspectRatio="xMidYMid slice">
         <defs>
-          <linearGradient id={`sky-${variant}`} x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id={`sky-${variant ?? "neutral"}`} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor={p.a} />
             <stop offset="100%" stopColor={p.b} />
           </linearGradient>
         </defs>
-        <rect width="640" height="360" fill={`url(#sky-${variant})`} />
+        <rect width="640" height="360" fill={`url(#sky-${variant ?? "neutral"})`} />
         <rect x="0" y="210" width="640" height="150" fill="#0E1319" />
         <path d="M0 250 L640 250" stroke={p.c} strokeWidth="2" />
         <path d="M0 305 L640 305" stroke={p.c} strokeWidth="2" />
@@ -60,18 +74,20 @@ function CameraPlaceholder({ variant, className }: { variant: CameraType["demoVa
       <div className="absolute inset-0 flex items-center justify-center">
         <div className="rounded-md border border-border/70 bg-[#0F141A]/80 px-3 py-2 text-center backdrop-blur-sm">
           <Camera className="mx-auto h-5 w-5 text-text-secondary" aria-hidden="true" />
-          <p className="mt-1 text-[11px] font-medium text-text-secondary">Imagen de ejemplo</p>
-          <p className="text-[10px] text-text-secondary/80">Sin señal real</p>
+          <p className="mt-1 text-[11px] font-medium text-text-secondary">{live ? "Imagen no disponible" : "Imagen de ejemplo"}</p>
+          <p className="text-[10px] text-text-secondary/80">{live ? "Uso no validado" : "Sin señal real"}</p>
         </div>
       </div>
       <div className="absolute left-3 top-3 rounded bg-[#0F141A]/85 px-2 py-1 text-[10px] font-medium uppercase tracking-[0.08em] text-text-secondary">
-        DEMO
+        {live ? "Sin imagen" : "DEMO"}
       </div>
     </div>
   );
 }
 
-export function CamerasView({ query, road, status, selectedId, view }: CamerasViewProps) {
+export function CamerasView({ query, road, status, selectedId, view, cameras, total, mode, error, sourceStatus }: CamerasViewProps) {
+  const isDemo = mode === "demo-fallback";
+  const primarySource = sourceStatus.find((s) => s.sourceKey === "dgt_cameras_v37") ?? sourceStatus[0];
   const roads = Array.from(new Set(cameras.map((c) => c.road))).sort();
   const statuses = ["available", "unavailable", "unknown"] as const;
 
@@ -104,17 +120,42 @@ export function CamerasView({ query, road, status, selectedId, view }: CamerasVi
             Cámaras de tráfico
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-text-secondary sm:text-[15px]">
-            Explora el catálogo de cámaras por carretera, provincia o estado. La conexión a imágenes reales
-            se activará solo con fuentes validadas y permisos confirmados.
+            {isDemo
+              ? "Explora el catálogo de cámaras por carretera, provincia o estado. La conexión a imágenes reales se activará solo con fuentes validadas y permisos confirmados."
+              : "Catálogo de cámaras DGT (metadatos normalizados vía backend). Las imágenes no se muestran: su redistribución no está validada."}
           </p>
         </div>
         <div className="flex items-center gap-2 text-xs text-text-secondary">
           <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Referencia: {demoLastUpdated}</span>
+          <span>
+            {isDemo ? (
+              <>Catálogo de demostración</>
+            ) : primarySource?.lastSuccessAt ? (
+              <>Última lectura fuente: {formatDate(primarySource.lastSuccessAt)}</>
+            ) : (
+              <>Estado de fuente: sin lectura registrada</>
+            )}
+          </span>
         </div>
       </div>
 
-      <DemoDataBanner message="Este catálogo usa fichas e imágenes de ejemplo. No se muestran imágenes reales de cámaras ni se conecta a feeds externos." />
+      {isDemo ? (
+        <DemoDataBanner message="Backend no disponible. Se muestran fichas de demostración claramente identificadas. No representan cámaras reales en vivo." />
+      ) : (
+        <div className="flex items-start gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm text-text-secondary">
+          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden="true" />
+          <span>
+            <span className="font-medium text-text-primary">Fuente conectada (desarrollo):</span>{" "}
+            DGT DATEX2 v3.7 vía backend. {total} cámaras en catálogo. Imágenes desactivadas (uso no validado).
+          </span>
+        </div>
+      )}
+      {error && !isDemo && (
+        <div className="flex items-start gap-3 rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+          <span>Aviso de fuente: {error}</span>
+        </div>
+      )}
 
       <div className="grid gap-5 xl:grid-cols-12">
         <div className="space-y-5 xl:col-span-4">
@@ -196,12 +237,20 @@ export function CamerasView({ query, road, status, selectedId, view }: CamerasVi
           <Panel>
             <PanelHeader
               title="Resultados"
-              description={`${filtered.length} cámara${filtered.length === 1 ? "" : "s"} en la vista actual.`}
+              description={
+                isDemo
+                  ? `${filtered.length} cámara${filtered.length === 1 ? "" : "s"} en la vista actual.`
+                  : `${filtered.length} en vista · ${total} en catálogo.`
+              }
             />
             {filtered.length === 0 ? (
               <EmptyState
                 title="No hay cámaras con esos filtros"
-                description="Prueba a ampliar la búsqueda o limpia los filtros para ver el catálogo de ejemplo."
+                description={
+                  isDemo
+                    ? "Prueba a ampliar la búsqueda o limpia los filtros para ver el catálogo de demostración."
+                    : "Prueba a ampliar la búsqueda o limpia los filtros. Si la fuente aún no publica cámaras, el catálogo estará vacío."
+                }
               />
             ) : (
               <ul className="max-h-[520px] divide-y divide-border overflow-y-auto scrollbar-thin">
@@ -225,7 +274,7 @@ export function CamerasView({ query, road, status, selectedId, view }: CamerasVi
                         </span>
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-sm font-medium text-text-primary">{camera.name}</span>
-                          <span className="mt-0.5 block text-xs text-text-secondary">{camera.province} · {camera.direction ?? "Sentido no indicado"}</span>
+                          <span className="mt-0.5 block text-xs text-text-secondary">{camera.province} · {formatCameraDirection(camera.direction)}</span>
                           <span className="mt-1.5 block">
                             <CameraStatusBadge status={camera.status} />
                           </span>
@@ -241,6 +290,19 @@ export function CamerasView({ query, road, status, selectedId, view }: CamerasVi
 
         <div className="space-y-5 xl:col-span-8">
           <Panel className="overflow-hidden">
+            {!selected ? (
+              <div className="px-4 py-10 sm:px-5">
+                <EmptyState
+                  title="No hay cámaras para mostrar"
+                  description={
+                    isDemo
+                      ? "El backend no está disponible y no hay fichas que mostrar."
+                      : "La fuente aún no ha publicado cámaras o los filtros excluyen todo el catálogo."
+                  }
+                />
+              </div>
+            ) : (
+            <>
             <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border px-4 py-4 sm:px-5">
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-text-secondary">Ficha de cámara</p>
@@ -248,7 +310,7 @@ export function CamerasView({ query, road, status, selectedId, view }: CamerasVi
                   {selected.name}
                 </h2>
                 <p className="mt-1 text-sm text-text-secondary">
-                  {selected.road} · {selected.province} · {selected.region}
+                  {selected.road} · {selected.province}{selected.region ? ` · ${selected.region}` : ""}
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -279,14 +341,14 @@ export function CamerasView({ query, road, status, selectedId, view }: CamerasVi
 
             {!isMosaic ? (
               <div>
-                <CameraPlaceholder variant={selected.demoVariant} className="aspect-video w-full" />
+                <CameraPlaceholder variant={selected.demoVariant} live={!isDemo} className="aspect-video w-full" />
                 <div className="grid gap-4 border-t border-border px-4 py-4 sm:grid-cols-2 sm:px-5">
                   <div className="space-y-3">
                     <div>
                       <p className="text-[11px] font-medium uppercase tracking-[0.1em] text-text-secondary">Ubicación</p>
                       <p className="mt-1 flex items-center gap-2 text-sm text-text-primary">
                         <MapPin className="h-4 w-4 text-text-secondary" aria-hidden="true" />
-                        {selected.km ? `${selected.km} · ` : ""}{selected.direction ?? "Dirección no disponible"}
+                        {selected.km ? `${selected.km} · ` : ""}{formatCameraDirection(selected.direction)}
                       </p>
                     </div>
                     <div>
@@ -308,8 +370,10 @@ export function CamerasView({ query, road, status, selectedId, view }: CamerasVi
                       </div>
                     </div>
                     <div className="rounded-lg border border-border-subtle bg-background/40 px-3 py-2.5 text-xs leading-relaxed text-text-secondary">
-                      <span className="font-medium text-text-primary">Nota:</span> esta ficha muestra la estructura
-                      prevista. La imagen real solo se mostrará cuando exista una fuente autorizada.
+                      <span className="font-medium text-text-primary">Nota:</span>{" "}
+                      {isDemo
+                        ? "esta ficha muestra la estructura prevista. La imagen real solo se mostrará cuando exista una fuente autorizada."
+                        : "metadatos reales DGT. La imagen no se muestra: su redistribución no está validada."}
                     </div>
                   </div>
                 </div>
@@ -317,12 +381,18 @@ export function CamerasView({ query, road, status, selectedId, view }: CamerasVi
             ) : (
               <div className="p-4 sm:p-5">
                 <p className="mb-4 text-sm text-text-secondary">
-                  Mosaico de ejemplo con las cámaras filtradas. Preparado para mostrar varias fuentes a la vez.
+                  {isDemo
+                    ? "Mosaico de ejemplo con las cámaras filtradas. Preparado para mostrar varias fuentes a la vez."
+                    : "Mosaico con las cámaras filtradas (metadatos reales, sin imágenes)."}
                 </p>
                 {filtered.length === 0 ? (
                   <EmptyState
                     title="No hay cámaras para el mosaico"
-                    description="Ajusta los filtros para ver cámaras de ejemplo."
+                    description={
+                      isDemo
+                        ? "Ajusta los filtros para ver cámaras de ejemplo."
+                        : "Ajusta los filtros o espera a la próxima lectura de la fuente."
+                    }
                   />
                 ) : (
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -332,7 +402,7 @@ export function CamerasView({ query, road, status, selectedId, view }: CamerasVi
                         href={buildHref({ camara: camera.id, vista: "grid" })}
                         className="group overflow-hidden rounded-lg border border-border bg-background/30 hover:border-[#3a4552]"
                       >
-                        <CameraPlaceholder variant={camera.demoVariant} className="aspect-video w-full" />
+                        <CameraPlaceholder variant={camera.demoVariant} live={!isDemo} className="aspect-video w-full" />
                         <div className="flex items-center justify-between gap-2 px-3 py-2.5">
                           <div className="min-w-0">
                             <p className="truncate text-sm font-medium text-text-primary group-hover:text-brand">{camera.name}</p>
@@ -349,10 +419,12 @@ export function CamerasView({ query, road, status, selectedId, view }: CamerasVi
                 )}
                 {filtered.length > 6 && (
                   <p className="mt-3 text-xs text-text-secondary">
-                    Mostrando 6 de {filtered.length} cámaras en el mosaico de demostración.
+                    Mostrando 6 de {filtered.length} cámaras en el mosaico{isDemo ? " de demostración" : ""}.
                   </p>
                 )}
               </div>
+            )}
+            </>
             )}
           </Panel>
         </div>

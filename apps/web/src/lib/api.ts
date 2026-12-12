@@ -1,4 +1,4 @@
-import type { Incident } from "@/types/traffic";
+import type { Camera, Incident } from "@/types/traffic";
 
 export type DataMode = "live" | "demo-fallback";
 
@@ -148,6 +148,70 @@ export async function getSourceStatus(): Promise<StatusResult> {
   } catch (err) {
     return {
       sources: [],
+      mode: "demo-fallback",
+      error: err instanceof Error ? err.message : "No se pudo conectar con la API",
+    };
+  }
+}
+
+export interface CamerasQuery {
+  road?: string;
+  province?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface CamerasResult {
+  items: Camera[];
+  total: number;
+  limit: number;
+  offset: number;
+  mode: DataMode;
+  error?: string;
+}
+
+export async function getCameras(query: CamerasQuery = {}): Promise<CamerasResult> {
+  const params = new URLSearchParams();
+  if (query.road) params.set("road", query.road);
+  if (query.province) params.set("province", query.province);
+  params.set("limit", String(query.limit ?? 50));
+  params.set("offset", String(query.offset ?? 0));
+  const qs = params.toString();
+
+  try {
+    const json = await fetchJson<ApiEnvelope<Camera[]>>(`/api/v1/cameras?${qs}`);
+    const items = Array.isArray(json.data) ? json.data : [];
+    return {
+      items,
+      total: json.meta?.total ?? items.length,
+      limit: json.meta?.limit ?? (query.limit ?? 50),
+      offset: json.meta?.offset ?? (query.offset ?? 0),
+      mode: "live",
+    };
+  } catch (err) {
+    return {
+      items: [],
+      total: 0,
+      limit: query.limit ?? 50,
+      offset: query.offset ?? 0,
+      mode: "demo-fallback",
+      error: err instanceof Error ? err.message : "No se pudo conectar con la API",
+    };
+  }
+}
+
+export async function getCameraById(id: string): Promise<{ item: Camera | null; mode: DataMode; error?: string }> {
+  try {
+    const json = await fetchJson<ApiEnvelope<Camera>>(`/api/v1/cameras/${encodeURIComponent(id)}`);
+    return { item: json.data ?? null, mode: "live" };
+  } catch (err) {
+    // A 404 means the API is up and answered "this camera does not exist".
+    // It must NOT trigger the demo fallback.
+    if (err instanceof ApiHttpError && err.status === 404) {
+      return { item: null, mode: "live" };
+    }
+    return {
+      item: null,
       mode: "demo-fallback",
       error: err instanceof Error ? err.message : "No se pudo conectar con la API",
     };

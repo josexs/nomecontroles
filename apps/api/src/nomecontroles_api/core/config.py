@@ -29,6 +29,19 @@ class Settings(BaseSettings):
     dgt_incidents_stale_after_seconds: int = Field(default=300, alias="DGT_INCIDENTS_STALE_AFTER_SECONDS")
     dgt_incidents_max_bytes: int = Field(default=15 * 1024 * 1024, alias="DGT_INCIDENTS_MAX_BYTES")
 
+    dgt_cameras_url: str = Field(
+        default="https://nap.dgt.es/datex2/v3/dgt/DevicePublication/camaras_datex2_v37.xml",
+        alias="DGT_CAMERAS_URL",
+    )
+    dgt_cameras_timeout_seconds: float = Field(default=20.0, alias="DGT_CAMERAS_TIMEOUT_SECONDS")
+    dgt_cameras_poll_interval_seconds: int = Field(default=0, alias="DGT_CAMERAS_POLL_INTERVAL_SECONDS")
+    # The DGT camera catalogue is published roughly hourly, so a successful
+    # observation stays "live" for 2h by default (configurable per environment).
+    # This is the catalogue freshness threshold: it says nothing about the
+    # operational availability of any individual camera (always "unknown").
+    dgt_cameras_stale_after_seconds: int = Field(default=7200, alias="DGT_CAMERAS_STALE_AFTER_SECONDS")
+    dgt_cameras_max_bytes: int = Field(default=15 * 1024 * 1024, alias="DGT_CAMERAS_MAX_BYTES")
+
     # Admin ingestion trigger. Disabled by default.
     # Set a strong random token to enable manual trigger; send it as X-Admin-Key header.
     admin_ingest_enabled: bool = Field(default=False, alias="ADMIN_INGEST_ENABLED")

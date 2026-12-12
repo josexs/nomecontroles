@@ -7,11 +7,12 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { Layers, AlertTriangle, Camera, Radar, MapPin, Info, ChevronRight, LocateFixed } from "lucide-react";
 import { Panel } from "@/components/ui/panel";
 import { DemoDataBanner, SeverityBadge, CameraStatusBadge } from "@/components/ui/status";
-import { cn, formatCategory, formatStatus } from "@/lib/utils";
+import { cn, formatCategory, formatStatus, formatCameraDirection, formatKilometerPoint } from "@/lib/utils";
 import { cameras, radars } from "@/data/demo";
 import type { Incident, Camera as CameraType } from "@/types/traffic";
 import type { DataMode, SourceStatus } from "@/lib/api";
 import { getIncidentMarkerPoint } from "@/lib/incident-geo";
+import { getCameraMarkerPoint } from "@/lib/camera-geo";
 
 type LayerKey = "incidents" | "cameras" | "radars";
 
@@ -22,6 +23,11 @@ type MapViewProps = {
   isTruncated: boolean;
   mode: DataMode;
   error?: string;
+  cameras: CameraType[];
+  camerasTotal: number;
+  camerasTruncated: boolean;
+  camerasMode: DataMode;
+  camerasError?: string;
   sourceStatus: SourceStatus[];
 };
 
@@ -136,7 +142,7 @@ function formatDate(value: string | null | undefined): string {
   return d.toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" });
 }
 
-export function MapView({ initialLayer, incidents, total, isTruncated, mode, error, sourceStatus }: MapViewProps) {
+export function MapView({ initialLayer, incidents, total, isTruncated, mode, error, cameras, camerasTotal, camerasTruncated, camerasMode, camerasError, sourceStatus }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markersRef = useRef<maplibregl.Marker[]>([]);
@@ -174,13 +180,39 @@ export function MapView({ initialLayer, incidents, total, isTruncated, mode, err
     }
   }, [incidentMarkers, selected]);
 
+  const visibleCameraMarkers: Array<MarkerItem & { kind: "camera" }> = useMemo(() => {
+    if (camerasMode !== "demo-fallback") {
+      const seen = new Set<string>();
+      const out: Array<MarkerItem & { kind: "camera" }> = [];
+      for (const camera of cameras) {
+        if (seen.has(camera.id)) continue;
+        seen.add(camera.id);
+        const p = getCameraMarkerPoint(camera);
+        if (!p) continue;
+        const km = formatKilometerPoint(camera.kilometerPoint);
+        out.push({
+          kind: "camera",
+          id: camera.id,
+          lng: p.lng,
+          lat: p.lat,
+          label: camera.name,
+          sublabel: [camera.road, camera.province, km].filter(Boolean).join(" · ") || "Ubicación no disponible",
+          status: camera.status,
+          camera,
+        });
+      }
+      return out;
+    }
+    return cameraMarkers;
+  }, [cameras, camerasMode]);
+
   const visibleMarkers = useMemo(() => {
     const items: MarkerItem[] = [];
     if (layers.incidents) items.push(...incidentMarkers);
-    if (layers.cameras) items.push(...cameraMarkers);
+    if (layers.cameras) items.push(...visibleCameraMarkers);
     if (layers.radars) items.push(...radarMarkers);
     return items;
-  }, [layers, incidentMarkers]);
+  }, [layers, incidentMarkers, visibleCameraMarkers]);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -279,7 +311,7 @@ export function MapView({ initialLayer, incidents, total, isTruncated, mode, err
           <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-brand">Mapa de red</p>
           <h1 className="mt-2 font-display text-2xl font-semibold tracking-tight text-text-primary sm:text-3xl">Mapa interactivo</h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-text-secondary sm:text-[15px]">
-            Incidencias desde backend (DGT normalizada) cuando está disponible. Cámaras y radares siguen en modo demo.
+            Incidencias y cámaras desde backend (DGT normalizada) cuando está disponible. Los radares siguen en modo demo.
           </p>
         </div>
         <div className="flex items-center gap-2 text-xs text-text-secondary">
@@ -294,10 +326,11 @@ export function MapView({ initialLayer, incidents, total, isTruncated, mode, err
         <div className="flex items-start gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm text-text-secondary">
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-information" aria-hidden="true" />
           <span>
-            Incidencias cargadas desde backend ({incidents.length} de {total} registros, {incidentMarkers.length} con geometría). 
+            Incidencias cargadas desde backend ({incidents.length} de {total} registros, {incidentMarkers.length} con geometría).
             {incidents.length > incidentMarkers.length && ` ${incidents.length - incidentMarkers.length} sin geometría aparecen solo en listado.`}
-            {" "}Cámaras/radares: demo.
+            {" "}Cámaras: {camerasMode === "demo-fallback" ? "demo" : `backend (${visibleCameraMarkers.length} de ${camerasTotal} en catálogo)`}. Radares: demo.
             {isTruncated && <span className="text-warning"> El mapa muestra una carga parcial por el límite de seguridad; quedan {Math.max(0, total - incidents.length)} incidencias fuera del mapa.</span>}
+            {camerasTruncated && <span className="text-warning"> Carga parcial de cámaras por el límite de seguridad.</span>}
           </span>
         </div>
       )}
@@ -305,6 +338,12 @@ export function MapView({ initialLayer, incidents, total, isTruncated, mode, err
         <div className="flex items-start gap-3 rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
           <span>Aviso de fuente: {error}</span>
+        </div>
+      )}
+      {camerasError && camerasMode !== "demo-fallback" && (
+        <div className="flex items-start gap-3 rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+          <span>Aviso de fuente (cámaras): {camerasError}</span>
         </div>
       )}
 
@@ -321,7 +360,7 @@ export function MapView({ initialLayer, incidents, total, isTruncated, mode, err
             <div className="space-y-2 p-4 sm:p-5">
               {[
                 { key: "incidents" as const, label: "Incidencias", count: incidentMarkers.length, icon: AlertTriangle, color: "text-brand", note: isDemo ? "demo" : "backend" },
-                { key: "cameras" as const, label: "Cámaras", count: cameraMarkers.length, icon: Camera, color: "text-information", note: "demo" },
+                { key: "cameras" as const, label: "Cámaras", count: visibleCameraMarkers.length, icon: Camera, color: "text-information", note: camerasMode === "demo-fallback" ? "demo" : "backend" },
                 { key: "radars" as const, label: "Radares (ejemplo)", count: radarMarkers.length, icon: Radar, color: "text-[#A78BFA]", note: "demo" },
               ].map((layer) => {
                 const Icon = layer.icon;
@@ -378,8 +417,8 @@ export function MapView({ initialLayer, incidents, total, isTruncated, mode, err
                   {selectedCamera && (
                     <div className="space-y-2 rounded-lg border border-border-subtle bg-background/40 p-3">
                       <CameraStatusBadge status={selectedCamera.status} />
-                      <p className="text-xs text-text-secondary">{selectedCamera.direction ?? "Dirección no disponible"}</p>
-                      <p className="text-[11px] text-text-secondary">Actualización: {selectedCamera.updatedAt} · Demo</p>
+                      <p className="text-xs text-text-secondary">{formatCameraDirection(selectedCamera.direction)}</p>
+                      <p className="text-[11px] text-text-secondary">Actualización: {formatDate(selectedCamera.updatedAt)} · {camerasMode === "demo-fallback" ? "Demo" : "DGT"}</p>
                       <Link href={`/camaras?camara=${encodeURIComponent(selectedCamera.id)}`} className="inline-flex items-center gap-1 text-sm font-medium text-brand hover:text-brand-soft">
                         Ver ficha de cámara <ChevronRight className="h-4 w-4" aria-hidden="true" />
                       </Link>

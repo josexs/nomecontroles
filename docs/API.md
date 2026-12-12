@@ -62,6 +62,11 @@ Every time-sensitive object should expose:
 - `observedAt`: when Nomecontroles last observed this record in a successful feed fetch/parse (or null). **Not** the DGT's own modification timestamp.
 - `freshness`: `live | stale | unavailable | demo` = age of Nomecontroles' last observation (`observedAt`) vs stale threshold. It is **not** independent confirmation that the incident is still active/valid on the road.
 
+Stale thresholds are per source and follow the source publication cadence (configurable per environment):
+- Incidents (`DGT_INCIDENTS_STALE_AFTER_SECONDS`, default `300`): the SituationPublication feed refreshes roughly every minute.
+- Cameras (`DGT_CAMERAS_STALE_AFTER_SECONDS`, default `7200` = 2h): the DevicePublication catalogue refreshes roughly hourly. Freshness here describes catalogue observation age — **not** whether an individual camera is operational (the feed provides no operational status; camera `status` stays `unknown`).
+- A failed ingestion never refreshes `observedAt`: the previous successful observation (and its `lastSuccessAt`) is preserved, so records age into `stale` honestly instead of appearing freshly confirmed.
+
 Source status uses:
 - `lastSuccessAt`: last successful feed download+parse by Nomecontroles.
 - `lastErrorAt`/`lastError`: last failed attempt (sanitized).
@@ -152,48 +157,48 @@ Returns one incident or `404`.
 `GET /api/v1/cameras`
 
 Query params:
-- `q` (text search: road/name/province)
-- `road`
-- `province`
-- `status` (`available|unavailable|unknown`)
-- `bbox` / `near` + `radiusKm`
-- `limit`, `offset`
+- `road` (exact, case-insensitive)
+- `province` (exact, case-insensitive)
+- `limit` (1–100, default 20), `offset` (default 0)
 
-Response item:
+Response item (metadata only — no image fields are exposed):
 ```json
 {
-  "id": "dgt:camera:176130",
-  "name": "A-62 · km 25.3 (Burgos)",
+  "id": "dgtcam:176130",
+  "sourceId": "176130",
+  "name": "A-62 · BURGOS",
   "road": "A-62",
+  "roadDestination": "BURGOS",
+  "kilometerPoint": 25.3,
   "province": "BURGOS",
-  "region": null,
-  "km": "25.3",
-  "direction": "BURGOS (negative)",
+  "direction": "negative",
   "status": "unknown",
-  "image": {
-    "mode": "link",
-    "url": "https://etraffic.dgt.es/camarasEtraffic/176130.jpg",
-    "lastModified": null
-  },
-  "updatedAt": "2025-10-28T14:19:42+01:00",
   "geometry": { "type": "Point", "coordinates": [-3.9403, 42.2624] },
   "source": {
     "name": "DGT (NAP DATEX2 v3.7 cameras)",
     "kind": "official",
     "url": "https://nap.dgt.es/en/dataset/camaras-dgt-datex2-v3-7"
   },
-  "observedAt": "2026-12-11T20:00:01Z",
-  "freshness": "stale"
+  "observedAt": "2026-12-12T10:00:00Z",
+  "lastUpdateAt": "2025-10-28T14:19:42+01:00",
+  "freshness": "live"
 }
 ```
 
 Notes:
-- `image.mode` is policy-driven. Default safe value is `none` or `link` until reuse/hotlinking is confirmed.
-- Backend must never claim image is live if source/update is stale/unknown.
+- `direction` is the raw DATEX2 value (`positive|negative|both|unknown`); the frontend maps it to display labels.
+- `status` is always `unknown`: the DevicePublication feed carries no per-device operational status. It is **not** inferred from image availability.
+- No image URL is stored or returned. The feed's `fse:deviceUrl` is deliberately ignored (see docs/DATA-SOURCES.md §2.2): hotlinking/caching/redistributing camera images is not validated.
+- `lastUpdateAt` is the source timestamp; `observedAt` is Nomecontroles' observation time (freshness basis). They must not be confused.
+- A missing camera in a later fetch is never deleted (same conservative integrity policy as incidents).
 
 `GET /api/v1/cameras/{id}`
 
-Returns one camera.
+Returns one camera (`404` with `not_found` when absent).
+
+`POST /api/v1/admin/ingest/dgt-cameras`
+
+Manual trigger (same auth/disabled-by-default rules as the incidents trigger). Runs the camera ingestion inside the API process.
 
 ### 4. Radars
 

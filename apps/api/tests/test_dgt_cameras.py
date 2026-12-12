@@ -1,0 +1,92 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from nomecontroles_api.adapters.dgt_cameras import DGTCameraAdapter
+
+
+SAMPLE = open("tests/fixtures/dgt_cameras_sample.xml", "rb").read()
+OBSERVED = datetime(2026, 12, 12, 10, 0, tzinfo=timezone.utc)
+
+
+def _adapter() -> DGTCameraAdapter:
+    return DGTCameraAdapter(url="https://example.test/camaras.xml")
+
+
+def test_parse_sample_cameras():
+    adapter = _adapter()
+    cameras = adapter.parse(SAMPLE, observed_at=OBSERVED)
+
+    assert len(cameras) == 3
+
+    first = cameras[0]
+    assert first.sourceId == "176130"
+    assert first.id == "dgtcam:176130"
+    assert first.road == "A-62"
+    assert first.province == "BURGOS"
+    assert first.kilometerPoint == 25.3
+    assert first.direction == "negative"
+    assert first.status == "unknown"
+    assert first.geometry is not None
+    assert first.geometry.type == "Point"
+    assert first.geometry.coordinates == [-3.9403, 42.2624]
+    assert first.observedAt == OBSERVED
+    assert first.source.name.startswith("DGT")
+    assert first.source.kind == "official"
+
+    # No image URLs are stored (hotlinking/redistribution not validated).
+    for cam in cameras:
+        assert "http" not in (cam.raw.get("imageUrl") or "")
+        assert cam.model_dump_json().find("etraffic") == -1
+
+
+def test_parse_skips_invalid_coordinates():
+    adapter = _adapter()
+    xml = SAMPLE.decode("utf-8").replace(
+        "<loc:latitude>42.2624</loc:latitude>", "<loc:latitude>999.0</loc:latitude>", 1
+    )
+    cameras = adapter.parse(xml.encode("utf-8"), observed_at=OBSERVED)
+    # One device skipped, the other two parsed.
+    assert len(cameras) == 2
+    assert {c.sourceId for c in cameras} == {"176131", "167979"}
+
+
+def test_parse_skips_non_camera_devices():
+    adapter = _adapter()
+    xml = SAMPLE.decode("utf-8").replace(
+        "<ns2:typeOfDevice>camera</ns2:typeOfDevice>",
+        "<ns2:typeOfDevice>trafficLight</ns2:typeOfDevice>",
+        1,
+    )
+    cameras = adapter.parse(xml.encode("utf-8"), observed_at=OBSERVED)
+    assert len(cameras) == 2
+
+
+def test_parse_dedupes_repeated_device_ids():
+    adapter = _adapter()
+    xml = SAMPLE.decode("utf-8")
+    first_block_end = xml.index("</ns2:device>") + len("</ns2:device>")
+    first_block = xml[xml.index("<ns2:device") : first_block_end]
+    doubled = xml.replace("</d2:payload>", first_block + "\n</d2:payload>")
+    cameras = adapter.parse(doubled.encode("utf-8"), observed_at=OBSERVED)
+    assert len(cameras) == 3
+    assert len({c.sourceId for c in cameras}) == 3
+
+
+def test_parse_empty_feed_raises():
+    adapter = _adapter()
+    xml = b"""<?xml version='1.0' encoding='UTF-8'?>
+    <d2:payload xmlns:d2='http://levelC/schema/3/d2Payload' xmlns:ns2='http://levelC/schema/3/faultAndStatus' xmlns:com='http://levelC/schema/3/common' xmlns:loc='http://levelC/schema/3/locationReferencing' xmlns:lse='http://levelC/schema/3/locationReferencingSpanishExtension' xmlns:fse='http://levelC/schema/3/faultAndStatusSpanishExtension' xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance' xsi:type='ns2:DevicePublication'>
+    </d2:payload>"""
+    import pytest
+
+    with pytest.raises(ValueError):
+        adapter.parse(xml, observed_at=OBSERVED)
+
+
+def test_parse_malformed_xml_raises():
+    adapter = _adapter()
+    import pytest
+
+    with pytest.raises(ValueError):
+        adapter.parse(b"<not-xml", observed_at=OBSERVED)

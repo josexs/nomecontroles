@@ -5,7 +5,7 @@ from typing import Any, Generic, Optional, TypeVar
 
 from pydantic import BaseModel, Field
 
-from nomecontroles_api.domain.models import Freshness, Incident, SourceStatus
+from nomecontroles_api.domain.models import Camera, Freshness, Incident, SourceStatus
 
 T = TypeVar("T")
 
@@ -94,4 +94,42 @@ def incident_to_out(incident: Incident) -> IncidentOut:
         source=incident.source.model_dump(),
         observedAt=incident.observedAt,
         freshness=incident.freshness,
+    )
+
+
+class CameraOut(BaseModel):
+    """API response model for traffic cameras (metadata only, no images)."""
+
+    id: str
+    sourceId: str
+    name: str
+    road: str
+    roadDestination: Optional[str] = None
+    kilometerPoint: Optional[float] = None
+    province: Optional[str] = None
+    direction: Optional[str] = None
+    status: str
+    geometry: Optional[dict[str, Any]] = None
+    source: dict[str, Any]
+    observedAt: Optional[datetime] = None
+    lastUpdateAt: Optional[datetime] = None
+    freshness: Freshness
+
+
+def camera_to_out(camera: Camera) -> CameraOut:
+    return CameraOut(
+        id=camera.id,
+        sourceId=camera.sourceId,
+        name=camera.name,
+        road=camera.road,
+        roadDestination=camera.roadDestination,
+        kilometerPoint=camera.kilometerPoint,
+        province=camera.province,
+        direction=camera.direction,
+        status=camera.status,
+        geometry=camera.geometry.model_dump() if camera.geometry else None,
+        source=camera.source.model_dump(),
+        observedAt=camera.observedAt,
+        lastUpdateAt=camera.lastUpdateAt,
+        freshness=camera.freshness,
     )

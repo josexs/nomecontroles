@@ -55,6 +55,7 @@ Implemented in `apps/api/` (no deployment):
 
 - FastAPI app (`nomecontroles_api.api.app:create_app`)
 - DGT DATEX2 v3.7 incidents adapter (`DGTDatex2IncidentAdapter`) with HTTP timeout, max-size guard, defused XML parsing (XXE-safe) and conservative normalization.
+- DGT DATEX2 v3.7 cameras adapter (`DGTCameraAdapter`) with the same guards; metadata only (deviceUrl ignored, never stored/exposed).
 - Domain model for incidents + source status/freshness.
 - Repositories:
   - In-memory (default when `MONGODB_URI` is empty; used by tests/local dev).
@@ -73,9 +74,16 @@ Implemented in `apps/api/` (no deployment):
   - `GET /api/v1/status`
   - `GET /api/v1/incidents`
   - `GET /api/v1/incidents/{id}`
-  - `POST /api/v1/admin/ingest/dgt-incidents` (manual/dev trigger)
+- API endpoints (cameras, Phase 5):
+  - `GET /api/v1/cameras` (filters: `road`, `province`; `limit` 1–100, `offset`)
+  - `GET /api/v1/cameras/{id}`
+  - `POST /api/v1/admin/ingest/dgt-cameras` (manual/dev trigger)
+- Camera ingestion (`CameraIngestionService`, independent from incidents):
+  - one-shot (`python -m nomecontroles_api.ingest --once --cameras`) / loop (`--loop --cameras`) — disabled by default (`DGT_CAMERAS_POLL_INTERVAL_SECONDS=0`)
+  - same conservative integrity policy: cameras missing from a fetch are never deleted; only observed devices are upserted idempotently by `(source.name, sourceId)`
+  - images never fetched, stored, proxied or exposed (metadata only)
 
-Not implemented: cameras, radars, routes, Nome AI, auth, deployment, real-data publication.
+Not implemented: radars, routes, Nome AI, auth, deployment, real-data publication.
 
 ## Phase 2 — proposed (backend, not implemented)
 

@@ -50,6 +50,9 @@ Observed fields in sample:
 
 Implication: good for camera catalogue (id, name/road, coords, km, direction, province, last update, image URL reference). Missing fields vs frontend: region name, explicit availability state (must be inferred/checked).
 
+**Status (Phase 5, implemented 2026-12-12):** camera catalogue integrated for local/dev (`apps/api` adapter `DGTCameraAdapter` + `Camera` model + `CameraIngestionService` + REST `GET /api/v1/cameras`, `GET /api/v1/cameras/{id}`, status entry `dgt_cameras_v37`; frontend `/camaras` + map layer wired to live metadata). Verified live: 1983 devices, all `camera`, unique ids, zero missing coords/road/province/url/km, directions mostly positive/negative.
+- **Images explicitly excluded:** `fse:deviceUrl` is parsed but never stored nor exposed by the API and never rendered/hotlinked by the frontend. Rationale: HTTP 200 proves existence, not redistribution rights; the DGT aviso legal (checked again 2026-12-12) states that unauthorized reproduction/distribution/commercialization of the portal's works (outside personal/private use) infringes IP rights, while NAP declares CC-BY with the aviso as condition of use. This tension is unresolved → metadata only, no commercial-publication claim, no image caching/proxying.
+
 ### 2.3 DGT Fixed radars (sample)
 
 Observed fields in sample:

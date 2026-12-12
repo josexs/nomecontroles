@@ -134,7 +134,7 @@ Si un cambio afecta a varias capas o contratos compartidos, ejecutar validación
 
 - **Server Components por defecto.** Los componentes cliente se usan solo donde hay interacción real (mapa, chat de Nome AI).
 - **SEO desde el inicio.** Metadata por página, Open Graph, canonical, `sitemap.ts`, `robots.ts`, HTML semántico y contenido principal renderizado en servidor.
-- **Frontend + backend local (sin despliegue).** `apps/web` consume la API cuando está disponible y usa fallback demo etiquetado si falla. `apps/api` expone incidencias normalizadas desde DGT DATEX2 v3.7 (desarrollo local, probado con fixtures).
+- **Frontend + backend local (sin despliegue).** `apps/web` consume la API cuando está disponible y usa fallback demo etiquetado si falla. `apps/api` expone incidencias y cámaras normalizadas desde DGT DATEX2 v3.7 (desarrollo local, probado con fixtures y con ingestas puntuales controladas).
 - **Mapa sin API key.** La página `/mapa` usa MapLibre GL JS con el estilo oscuro de OpenFreeMap (instancia pública gratuita, sin clave; atribución visible en el mapa). Se puede sustituir con `NEXT_PUBLIC_MAP_STYLE_URL` (p. ej. CARTO con clave propia o tiles autoalojados). El proveedor definitivo debe validarse antes de producción (límites, SLA y licencia).
 - **Datos y frescura etiquetados.** Los datos demo nunca se presentan como reales. La frescura indica antigüedad de observación por Nomecontroles (`observedAt`), no confirmación independiente de vigencia.
 
@@ -158,8 +158,8 @@ Ver `.env.example` en la raíz. Solo placeholders, sin secretos.
 - Backend FastAPI de incidencias implementado para desarrollo local (`apps/api`), sin despliegue. La API no se inicia con ingesta automática por defecto.
 - MongoDB Atlas no está configurado en esta fase; por defecto usa repositorio en memoria.
 - Sin publicación de datos reales como producto. Reutilización/redistribución de datos DGT pendiente de validación legal (no autorización comercial confirmada).
-- Cámaras, radares, rutas y Nome AI todavía no están integrados como servicios reales (demo/preparado).
-- No hay imágenes reales de cámaras ni cálculo real de rutas/geocodificación.
+- Cámaras con metadatos reales DGT (catálogo; imágenes desactivadas: su redistribución no está validada). Radares, rutas y Nome AI todavía no están integrados como servicios reales (demo/preparado).
+- No hay visualización de imágenes de cámaras ni cálculo real de rutas/geocodificación.
 - El mapa usa por defecto el estilo oscuro de OpenFreeMap (gratuito, sin clave, con atribución en el mapa); puede sustituirse con un estilo propio. La licencia/límites/SLA del proveedor definitivo deben revisarse antes de producción.
 - Cuando el backend no está disponible, el frontend usa fallback demo etiquetado; los datos demo son ficticios.
 
@@ -175,7 +175,7 @@ No incluir secretos, tokens, credenciales, claves privadas, dominios/IPs privada
 - [docs/SECURITY.md](docs/SECURITY.md)
 - [docs/DATA-SOURCES.md](docs/DATA-SOURCES.md)
 - [docs/API.md](docs/API.md) (contrato API; endpoints de incidencias implementados en local)
-- [docs/DATA-MODEL.md](docs/DATA-MODEL.md) (modelo implementado para incidencias; cámaras/radares/rutas pendientes)
+- [docs/DATA-MODEL.md](docs/DATA-MODEL.md) (modelo implementado para incidencias y cámaras; radares/rutas pendientes)
 
 ## Licencia
 
