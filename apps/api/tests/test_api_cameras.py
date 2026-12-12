@@ -78,7 +78,7 @@ def test_list_cameras_filters_and_pagination():
 
         item = body["data"][0]
         assert item["geometry"]["type"] == "Point"
-        assert "imageUrl" not in item
+        assert item["imageUrl"] is None  # seeded cameras carry no feed URL
         assert "etraffic" not in res.text
 
 
@@ -96,6 +96,37 @@ def test_get_camera_detail_and_404():
         res = client.get("/api/v1/cameras/dgtcam:missing")
         assert res.status_code == 404
         assert res.json()["error"]["code"] == "not_found"
+
+
+def test_camera_image_url_is_exposed_as_hotlink_metadata():
+    app = make_app()
+    now = datetime(2026, 12, 12, 10, 0, tzinfo=timezone.utc)
+    with TestClient(app) as client:
+        app.state.services.camera_repo.upsert_cameras(
+            SOURCE_KEY,
+            [
+                Camera(
+                    id="dgtcam:176130",
+                    sourceId="176130",
+                    name="A-62 · test",
+                    road="A-62",
+                    province="BURGOS",
+                    direction="negative",
+                    status="unknown",
+                    geometry=GeoJSONGeometry(type="Point", coordinates=[-3.9, 42.2]),
+                    source=SourceRef(name="DGT (NAP DATEX2 v3.7 cameras)", kind="official"),
+                    observedAt=now,
+                    lastUpdateAt=now,
+                    imageUrl="https://etraffic.dgt.es/camarasEtraffic/176130.jpg",
+                    freshness="live",
+                    raw={},
+                )
+            ],
+        )
+        item = client.get("/api/v1/cameras").json()["data"][0]
+        assert item["imageUrl"] == "https://etraffic.dgt.es/camarasEtraffic/176130.jpg"
+        detail = client.get("/api/v1/cameras/dgtcam:176130").json()["data"]
+        assert detail["imageUrl"] == "https://etraffic.dgt.es/camarasEtraffic/176130.jpg"
 
 
 def test_status_includes_camera_source_after_ingest_seed():

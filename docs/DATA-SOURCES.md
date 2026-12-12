@@ -51,7 +51,7 @@ Observed fields in sample:
 Implication: good for camera catalogue (id, name/road, coords, km, direction, province, last update, image URL reference). Missing fields vs frontend: region name, explicit availability state (must be inferred/checked).
 
 **Status (Phase 5, implemented 2026-12-12):** camera catalogue integrated for local/dev (`apps/api` adapter `DGTCameraAdapter` + `Camera` model + `CameraIngestionService` + REST `GET /api/v1/cameras`, `GET /api/v1/cameras/{id}`, status entry `dgt_cameras_v37`; frontend `/camaras` + map layer wired to live metadata). Verified live: 1983 devices, all `camera`, unique ids, zero missing coords/road/province/url/km, directions mostly positive/negative.
-- **Images explicitly excluded:** `fse:deviceUrl` is parsed but never stored nor exposed by the API and never rendered/hotlinked by the frontend. Rationale: HTTP 200 proves existence, not redistribution rights; the DGT aviso legal (checked again 2026-12-12) states that unauthorized reproduction/distribution/commercialization of the portal's works (outside personal/private use) infringes IP rights, while NAP declares CC-BY with the aviso as condition of use. This tension is unresolved → metadata only, no commercial-publication claim, no image caching/proxying.
+- **Images (decision by product owner, 2026-12-12):** `fse:deviceUrl` is exposed as `imageUrl` metadata and rendered by the frontend as a direct hotlink (`<img src>` to `etraffic.dgt.es`, loaded by the user's browser). Nothing is downloaded, stored, cached or proxied by Nomecontroles — MongoDB keeps only the URL string; no image bytes ever touch the backend or disk. The earlier caution (NAP CC-BY vs DGT aviso legal tension) is superseded by the owner's explicit decision to show the images; attribution to DGT/NAP remains required in app/docs.
 
 ### 2.3 DGT Fixed radars (sample)
 
@@ -94,7 +94,7 @@ Implication: usable as static geometry reference, but schema is older (v1.0) and
 ## 6. Recommendation (Phase 2)
 
 1. **Primary candidate:** DGT Incidents DATEX2 v3.7 (NAP) — verified, structured, real-time, no auth, free.
-2. **Secondary:** DGT Cameras DATEX2 v3.7 catalogue — verified; image display deferred pending legal/technical decision.
+2. **Secondary:** DGT Cameras DATEX2 v3.7 catalogue — verified; images shown as direct DGT hotlink (no storage/proxy) per product-owner decision 2026-12-12.
 3. **Tertiary:** DGT Fixed radars DATEX2 — verified feed exists but older schema; use only for officially published locations after mapping/legal review.
 4. **Defer:** routing/geocoding integrations (public free endpoints not dependable), regional gap-filling sources, image proxying/caching.
 
@@ -102,7 +102,7 @@ Implication: usable as static geometry reference, but schema is older (v1.0) and
 
 - Confirm DGT/NAP reuse rights for CC-BY + aviso-legal condition (especially redistribution and commercial/public-app use).
 - Define attribution text placement in app/docs.
-- Confirm camera image embedding/hotlinking/caching policy.
+- Confirm camera image embedding/hotlinking/caching policy (product-owner decision 2026-12-12: direct hotlink, no caching/proxying/storage).
 - Define polling intervals (respect source freshness; incidents 1-2 min, cameras/radars slower).
 - Add source health/staleness handling.
 - Do not store camera images in MongoDB.

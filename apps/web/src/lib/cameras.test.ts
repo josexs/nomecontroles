@@ -23,7 +23,7 @@ vi.mock("@/data/demo", () => ({
 }));
 
 import { getCameras } from "./api";
-import { loadCameras } from "./cameras";
+import { loadAllCameras, loadCameras } from "./cameras";
 
 const mockedGetCameras = vi.mocked(getCameras);
 
@@ -98,5 +98,80 @@ describe("loadCameras", () => {
     const res = await loadCameras({ road: "M-30" });
     expect(res.cameras).toHaveLength(0);
     expect(res.isEmpty).toBe(true);
+  });
+
+  it("preserves the feed imageUrl for hotlink display", async () => {
+    mockedGetCameras.mockResolvedValue({
+      items: [
+        {
+          ...liveCamera("dgtcam:1"),
+          imageUrl: "https://etraffic.dgt.es/camarasEtraffic/176130.jpg",
+        },
+      ],
+      total: 1,
+      limit: 50,
+      offset: 0,
+      mode: "live",
+    });
+    const res = await loadCameras({});
+    expect(res.cameras[0].imageUrl).toBe("https://etraffic.dgt.es/camarasEtraffic/176130.jpg");
+  });
+});
+
+describe("loadAllCameras", () => {
+  it("fetches remaining pages in parallel batches and preserves order", async () => {
+    const page = (from: number, n: number) =>
+      Array.from({ length: n }, (_, i) => liveCamera(`dgtcam:${from + i}`));
+    mockedGetCameras
+      .mockResolvedValueOnce({ items: page(0, 100), total: 250, limit: 100, offset: 0, mode: "live" })
+      .mockResolvedValueOnce({ items: page(100, 100), total: 250, limit: 100, offset: 100, mode: "live" })
+      .mockResolvedValueOnce({ items: page(200, 50), total: 250, limit: 100, offset: 200, mode: "live" });
+
+    const res = await loadAllCameras();
+
+    expect(res.cameras).toHaveLength(250);
+    expect(res.cameras[0].id).toBe("dgtcam:0");
+    expect(res.cameras[100].id).toBe("dgtcam:100");
+    expect(res.cameras[249].id).toBe("dgtcam:249");
+    expect(res.total).toBe(250);
+    expect(res.isTruncated).toBe(false);
+    expect(mockedGetCameras).toHaveBeenCalledTimes(3);
+  });
+
+  it("marks the catalog as truncated when the safety cap is reached", async () => {
+    mockedGetCameras.mockResolvedValue({
+      items: [liveCamera("dgtcam:0")],
+      total: 250,
+      limit: 100,
+      offset: 0,
+      mode: "live",
+    });
+
+    const res = await loadAllCameras(1);
+
+    expect(res.cameras).toHaveLength(1);
+    expect(res.total).toBe(250);
+    expect(res.isTruncated).toBe(true);
+    expect(mockedGetCameras).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns a partial catalog with the original error when a page fails", async () => {
+    const page = Array.from({ length: 100 }, (_, i) => liveCamera(`dgtcam:${i}`));
+    mockedGetCameras
+      .mockResolvedValueOnce({ items: page, total: 150, limit: 100, offset: 0, mode: "live" })
+      .mockResolvedValueOnce({
+        items: [],
+        total: 150,
+        limit: 50,
+        offset: 100,
+        mode: "demo-fallback",
+        error: "boom",
+      });
+
+    const res = await loadAllCameras();
+
+    expect(res.cameras).toHaveLength(100);
+    expect(res.apiError).toBe("boom");
+    expect(res.isTruncated).toBe(true);
   });
 });
