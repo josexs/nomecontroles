@@ -37,6 +37,8 @@ export interface IncidentsQuery {
   status?: string;
   limit?: number;
   offset?: number;
+  /** Cancels the underlying HTTP request (never reported as API outage). */
+  signal?: AbortSignal;
 }
 
 export interface IncidentsResult {
@@ -71,9 +73,23 @@ export class ApiHttpError extends Error {
   }
 }
 
-async function fetchJson<T>(path: string, timeoutMs = 4000): Promise<T> {
+/** True for DOMException abort errors (user cancellation, never API outage). */
+export function isAbortError(err: unknown): boolean {
+  return (
+    err instanceof DOMException && err.name === "AbortError" ||
+    (typeof err === "object" && err !== null && (err as { name?: unknown }).name === "AbortError")
+  );
+}
+
+async function fetchJson<T>(path: string, timeoutMs = 4000, signal?: AbortSignal): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onExternalAbort = () => controller.abort();
+  if (signal) {
+    // Fail fast on an already-aborted signal; otherwise propagate.
+    signal.throwIfAborted();
+    signal.addEventListener("abort", onExternalAbort, { once: true });
+  }
   try {
     const res = await fetch(`${getApiBaseUrl()}${path}`, {
       signal: controller.signal,
@@ -86,6 +102,7 @@ async function fetchJson<T>(path: string, timeoutMs = 4000): Promise<T> {
     return (await res.json()) as T;
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener("abort", onExternalAbort);
   }
 }
 
@@ -101,7 +118,7 @@ export async function getIncidents(query: IncidentsQuery = {}): Promise<Incident
   const qs = params.toString();
 
   try {
-    const json = await fetchJson<ApiEnvelope<Incident[]>>(`/api/v1/incidents?${qs}`);
+    const json = await fetchJson<ApiEnvelope<Incident[]>>(`/api/v1/incidents?${qs}`, 4000, query.signal);
     const items = Array.isArray(json.data) ? json.data : [];
     return {
       items,
@@ -111,6 +128,9 @@ export async function getIncidents(query: IncidentsQuery = {}): Promise<Incident
       mode: "live",
     };
   } catch (err) {
+    // User cancellation (external signal aborted) is intent, not an outage:
+    // rethrow, never demo-fallback. Internal timeout aborts fall through.
+    if (isAbortError(err) && query.signal?.aborted) throw err;
     return {
       items: [],
       total: 0,
@@ -122,11 +142,15 @@ export async function getIncidents(query: IncidentsQuery = {}): Promise<Incident
   }
 }
 
-export async function getIncidentById(id: string): Promise<{ item: Incident | null; mode: DataMode; error?: string }> {
+export async function getIncidentById(
+  id: string,
+  signal?: AbortSignal,
+): Promise<{ item: Incident | null; mode: DataMode; error?: string }> {
   try {
-    const json = await fetchJson<ApiEnvelope<Incident>>(`/api/v1/incidents/${encodeURIComponent(id)}`);
+    const json = await fetchJson<ApiEnvelope<Incident>>(`/api/v1/incidents/${encodeURIComponent(id)}`, 4000, signal);
     return { item: json.data ?? null, mode: "live" };
   } catch (err) {
+    if (isAbortError(err) && signal?.aborted) throw err;
     // A 404 means the API is up and answered "this incident does not exist".
     // It must NOT trigger the demo fallback: callers render notFound().
     if (err instanceof ApiHttpError && err.status === 404) {
@@ -140,12 +164,13 @@ export async function getIncidentById(id: string): Promise<{ item: Incident | nu
   }
 }
 
-export async function getSourceStatus(): Promise<StatusResult> {
+export async function getSourceStatus(signal?: AbortSignal): Promise<StatusResult> {
   try {
-    const json = await fetchJson<ApiEnvelope<{ sources: SourceStatus[] }>>("/api/v1/status");
+    const json = await fetchJson<ApiEnvelope<{ sources: SourceStatus[] }>>("/api/v1/status", 4000, signal);
     const sources = Array.isArray(json.data?.sources) ? json.data.sources : [];
     return { sources, mode: "live" };
   } catch (err) {
+    if (isAbortError(err) && signal?.aborted) throw err;
     return {
       sources: [],
       mode: "demo-fallback",
@@ -159,6 +184,8 @@ export interface CamerasQuery {
   province?: string;
   limit?: number;
   offset?: number;
+  /** Cancels the underlying HTTP request (never reported as API outage). */
+  signal?: AbortSignal;
 }
 
 export interface CamerasResult {
@@ -179,7 +206,7 @@ export async function getCameras(query: CamerasQuery = {}): Promise<CamerasResul
   const qs = params.toString();
 
   try {
-    const json = await fetchJson<ApiEnvelope<Camera[]>>(`/api/v1/cameras?${qs}`);
+    const json = await fetchJson<ApiEnvelope<Camera[]>>(`/api/v1/cameras?${qs}`, 4000, query.signal);
     const items = Array.isArray(json.data) ? json.data : [];
     return {
       items,
@@ -189,6 +216,7 @@ export async function getCameras(query: CamerasQuery = {}): Promise<CamerasResul
       mode: "live",
     };
   } catch (err) {
+    if (isAbortError(err) && query.signal?.aborted) throw err;
     return {
       items: [],
       total: 0,
@@ -200,11 +228,15 @@ export async function getCameras(query: CamerasQuery = {}): Promise<CamerasResul
   }
 }
 
-export async function getCameraById(id: string): Promise<{ item: Camera | null; mode: DataMode; error?: string }> {
+export async function getCameraById(
+  id: string,
+  signal?: AbortSignal,
+): Promise<{ item: Camera | null; mode: DataMode; error?: string }> {
   try {
-    const json = await fetchJson<ApiEnvelope<Camera>>(`/api/v1/cameras/${encodeURIComponent(id)}`);
+    const json = await fetchJson<ApiEnvelope<Camera>>(`/api/v1/cameras/${encodeURIComponent(id)}`, 4000, signal);
     return { item: json.data ?? null, mode: "live" };
   } catch (err) {
+    if (isAbortError(err) && signal?.aborted) throw err;
     // A 404 means the API is up and answered "this camera does not exist".
     // It must NOT trigger the demo fallback.
     if (err instanceof ApiHttpError && err.status === 404) {

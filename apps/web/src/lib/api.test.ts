@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { getIncidents, getSourceStatus, getIncidentById } from "./api";
+import { getCameras, getIncidents, getSourceStatus, getIncidentById } from "./api";
 
 const originalFetch = global.fetch;
 const originalEnv = process.env.API_BASE_URL;
@@ -126,5 +126,48 @@ describe("getSourceStatus", () => {
     const res = await getSourceStatus();
     expect(res.mode).toBe("demo-fallback");
     expect(res.sources).toEqual([]);
+  });
+});
+
+function hangingFetch(): ReturnType<typeof vi.fn> {
+  return vi.fn().mockImplementation(
+    (_url: unknown, init?: { signal?: AbortSignal }) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () =>
+          reject(new DOMException("The operation was aborted.", "AbortError")),
+        );
+      }),
+  );
+}
+
+describe("AbortSignal support", () => {
+  it("getIncidents rethrows user abort instead of demo-fallback", async () => {
+    global.fetch = hangingFetch() as unknown as typeof fetch;
+    const ctrl = new AbortController();
+    const pending = getIncidents({ limit: 10, offset: 0, signal: ctrl.signal });
+    ctrl.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("getIncidents rejects immediately on a pre-aborted signal without fetching", async () => {
+    const fetchMock = (global.fetch = vi.fn() as unknown as typeof fetch);
+    await expect(getIncidents({ signal: AbortSignal.abort() })).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("getSourceStatus rethrows user abort instead of demo-fallback", async () => {
+    global.fetch = hangingFetch() as unknown as typeof fetch;
+    const ctrl = new AbortController();
+    const pending = getSourceStatus(ctrl.signal);
+    ctrl.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("getCameras rethrows user abort instead of demo-fallback", async () => {
+    global.fetch = hangingFetch() as unknown as typeof fetch;
+    const ctrl = new AbortController();
+    const pending = getCameras({ limit: 10, offset: 0, signal: ctrl.signal });
+    ctrl.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
   });
 });

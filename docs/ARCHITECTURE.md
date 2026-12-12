@@ -47,7 +47,13 @@ apps/web/src/
 - Style URL comes from `NEXT_PUBLIC_MAP_STYLE_URL` when configured.
 - Fallback: OpenFreeMap "dark" style (`https://tiles.openfreemap.org/styles/dark`) with no API key and on-map attribution (© OpenStreetMap contributors © OpenMapTiles © OpenFreeMap); overridable via `NEXT_PUBLIC_MAP_STYLE_URL`.
 - The final tile/style provider must be reviewed for terms/licence/cost before production use.
-- Markers are synthetic demo data.
+
+### Operational map with real data (`/mapa`)
+
+- SSR seeds the page with the live catalogue (`loadAllIncidentsForMap`, `loadAllCameras`); the client keeps it fresh with `useLiveMapData` (single status poll every 90 s, per-source reload only when `lastSuccessAt` moves; cameras effectively hourly). No new backend endpoints; no direct MongoDB access from the browser.
+- Points render through clustered GeoJSON sources (MapLibre `cluster: true`); the map instance is created once and refreshed via `setData`, never rebuilt. Incidents color by severity (unknown → gray), stale incidents dimmed; cameras info-blue. No images load until a camera is selected (lazy `CameraImage` with placeholder/error fallback; direct DGT hotlink, never proxied or stored).
+- Filters (incident type/province/road/freshness, camera province/road) apply to markers and counts; records without geometry stay available via `/incidencias`.
+- Selection survives refreshes while the record exists; network errors keep last-good data with an explicit warning.
 
 ## Phase 3 — implemented (backend incidents, local dev)
 

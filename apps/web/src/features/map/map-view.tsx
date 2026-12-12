@@ -4,33 +4,30 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { Layers, AlertTriangle, Camera, Radar, MapPin, Info, ChevronRight, LocateFixed } from "lucide-react";
+import { Layers, AlertTriangle, Camera, Radar, MapPin, Info, ChevronRight, LocateFixed, RefreshCw, Filter } from "lucide-react";
 import { Panel } from "@/components/ui/panel";
-import { DemoDataBanner, SeverityBadge, CameraStatusBadge } from "@/components/ui/status";
+import { DemoDataBanner, SeverityBadge, CameraStatusBadge, FreshnessLabel } from "@/components/ui/status";
 import { CameraImage } from "@/components/ui/camera-image";
 import { cn, formatCategory, formatStatus, formatCameraDirection, formatKilometerPoint } from "@/lib/utils";
-import { cameras, radars } from "@/data/demo";
-import type { Incident, Camera as CameraType } from "@/types/traffic";
-import type { DataMode, SourceStatus } from "@/lib/api";
-import { getIncidentMarkerPoint } from "@/lib/incident-geo";
-import { getCameraMarkerPoint } from "@/lib/camera-geo";
+import { radars } from "@/data/demo";
+import type { Incident } from "@/types/traffic";
+import { useLiveMapData, type LiveMapSnapshot } from "@/lib/use-live-map-data";
+import {
+  buildCameraCollection,
+  buildIncidentCollection,
+  cameraFilterOptions,
+  filterCameras,
+  filterIncidents,
+  incidentFilterOptions,
+  type CameraMapFilter,
+  type IncidentMapFilter,
+} from "@/lib/map-data";
 
 type LayerKey = "incidents" | "cameras" | "radars";
 
 type MapViewProps = {
   initialLayer?: string;
-  incidents: Incident[];
-  total: number;
-  isTruncated: boolean;
-  mode: DataMode;
-  error?: string;
-  cameras: CameraType[];
-  camerasTotal: number;
-  camerasTruncated: boolean;
-  camerasMode: DataMode;
-  camerasError?: string;
-  sourceStatus: SourceStatus[];
-};
+} & LiveMapSnapshot;
 
 type RoadContrastOverride = {
   layer: string;
@@ -74,66 +71,27 @@ function enhanceDefaultRoadContrast(map: maplibregl.Map): void {
   }
 }
 
-type MarkerItem =
-  | { kind: "incident"; id: string; lng: number; lat: number; label: string; sublabel: string; severity: Incident["severity"]; incident: Incident }
-  | { kind: "camera"; id: string; lng: number; lat: number; label: string; sublabel: string; status: CameraType["status"]; camera: CameraType }
-  | { kind: "radar"; id: string; lng: number; lat: number; label: string; sublabel: string; radar: (typeof radars)[number] };
-
 // Default cartography: OpenFreeMap "dark" style (OpenMapTiles schema, OSM data).
 // Free public instance, no registration or API key. Attribution is required
 // (OpenStreetMap contributors + OpenMapTiles + OpenFreeMap) and is shown via
 // the map attribution control. Override with NEXT_PUBLIC_MAP_STYLE_URL.
 const DEFAULT_STYLE = "https://tiles.openfreemap.org/styles/dark";
 
-const cameraMarkers: Array<MarkerItem & { kind: "camera" }> = [
-  { kind: "camera", id: "cam-001", lng: -3.88, lat: 40.49, label: "A-6 · Las Rozas", sublabel: "Madrid", status: "available", camera: cameras[0] },
-  { kind: "camera", id: "cam-002", lng: -3.66, lat: 40.43, label: "M-30 · Ventas", sublabel: "Madrid", status: "available", camera: cameras[1] },
-  { kind: "camera", id: "cam-003", lng: 1.25, lat: 41.11, label: "AP-7 · Tarragona norte", sublabel: "Tarragona", status: "available", camera: cameras[2] },
-  { kind: "camera", id: "cam-004", lng: -3.58, lat: 41.14, label: "A-1 · Somosierra", sublabel: "Segovia", status: "unavailable", camera: cameras[3] },
-  { kind: "camera", id: "cam-005", lng: -3.73, lat: 40.30, label: "A-42 · Getafe", sublabel: "Madrid", status: "available", camera: cameras[4] },
-  { kind: "camera", id: "cam-006", lng: -0.40, lat: 39.49, label: "A-7 · Valencia oeste", sublabel: "Valencia", status: "available", camera: cameras[5] },
-];
+const INCIDENTS_SOURCE = "incidents-src";
+const CAMERAS_SOURCE = "cameras-src";
+const SELECTED_SOURCE = "selected-src";
 
-const radarMarkers: Array<MarkerItem & { kind: "radar" }> = [
-  { kind: "radar", id: "rad-001", lng: -3.62, lat: 41.16, label: "Ejemplo: radar A-1", sublabel: "Ubicación de ejemplo", radar: radars[0] },
-  { kind: "radar", id: "rad-002", lng: -3.76, lat: 40.36, label: "Ejemplo: tramo M-40", sublabel: "Ubicación de ejemplo", radar: radars[1] },
-  { kind: "radar", id: "rad-003", lng: -0.05, lat: 39.95, label: "Ejemplo: radar AP-7", sublabel: "Ubicación de ejemplo", radar: radars[2] },
-];
-
-function markerFromIncident(incident: Incident): (MarkerItem & { kind: "incident" }) | null {
-  const p = getIncidentMarkerPoint(incident);
-  if (!p) return null;
-  return {
-    kind: "incident",
-    id: incident.id,
-    lng: p.lng,
-    lat: p.lat,
-    label: `${incident.road} · ${formatCategory(incident.category)}`,
-    sublabel: incident.location || incident.province || "Ubicación no disponible",
-    severity: incident.severity,
-    incident,
+function laneLabel(laneInfo: string | null | undefined): string | null {
+  if (!laneInfo) return null;
+  const known: Record<string, string> = {
+    leftLane: "Carril izquierdo",
+    rightLane: "Carril derecho",
+    centreLane: "Carril central",
+    middleLanes: "Carriles centrales",
+    allLanes: "Todos los carriles",
+    hardShoulder: "Arcén",
   };
-}
-
-function markerColor(item: MarkerItem): string {
-  if (item.kind === "incident") {
-    if (item.severity === "critical") return "#EF4444";
-    if (item.severity === "moderate") return "#FF6B35";
-    if (item.severity === "minor") return "#F59E0B";
-    if (item.severity === "unknown") return "#9CA3AF";
-    return "#38BDF8";
-  }
-  if (item.kind === "camera") {
-    if (item.status === "available") return "#38BDF8";
-    if (item.status === "unavailable") return "#9CA3AF";
-    return "#9CA3AF";
-  }
-  return "#A78BFA";
-}
-
-function markerBorder(item: MarkerItem): string {
-  if (item.kind === "radar") return "#C4B5FD";
-  return "rgba(11,14,18,0.8)";
+  return known[laneInfo] ?? laneInfo;
 }
 
 function formatDate(value: string | null | undefined): string {
@@ -143,10 +101,39 @@ function formatDate(value: string | null | undefined): string {
   return d.toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" });
 }
 
-export function MapView({ initialLayer, incidents, total, isTruncated, mode, error, cameras, camerasTotal, camerasTruncated, camerasMode, camerasError, sourceStatus }: MapViewProps) {
+function formatAgo(iso: string | null): string {
+  if (!iso) return "sin datos";
+  const ms = Date.now() - new Date(iso).getTime();
+  if (Number.isNaN(ms) || ms < 0) return "ahora mismo";
+  const s = Math.floor(ms / 1000);
+  if (s < 60) return `hace ${s} s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `hace ${m} min`;
+  return `hace ${Math.floor(m / 60)} h`;
+}
+
+function markerColorForIncident(severity: Incident["severity"]): string {
+  if (severity === "critical") return "#EF4444";
+  if (severity === "moderate") return "#FF6B35";
+  if (severity === "minor") return "#F59E0B";
+  if (severity === "unknown") return "#9CA3AF";
+  return "#38BDF8";
+}
+
+export function MapView(initial: MapViewProps) {
+  const { initialLayer, ...snapshot } = initial;
+  const live = useLiveMapData(snapshot);
+  const {
+    incidents, total, isTruncated, mode, error,
+    cameras, camerasTotal, camerasTruncated, camerasMode, camerasError,
+    sourceStatus, lastUpdated, refreshing, refreshNow,
+    statusError,
+  } = live;
+
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
-  const markersRef = useRef<maplibregl.Marker[]>([]);
+  const radarMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const layersReadyRef = useRef(false);
   const hasFitRef = useRef(false);
   const [mapReady, setMapReady] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
@@ -155,66 +142,50 @@ export function MapView({ initialLayer, incidents, total, isTruncated, mode, err
     cameras: initialLayer !== "radares",
     radars: initialLayer === "radares",
   });
-  const [selected, setSelected] = useState<MarkerItem | null>(null);
+  const [incidentFilter, setIncidentFilter] = useState<IncidentMapFilter>({});
+  const [cameraFilter, setCameraFilter] = useState<CameraMapFilter>({});
+  const [selected, setSelected] = useState<{ kind: "incident" | "camera" | "radar"; id: string } | null>(null);
 
   const styleUrl = process.env.NEXT_PUBLIC_MAP_STYLE_URL || DEFAULT_STYLE;
   const usingDefaultStyle = !process.env.NEXT_PUBLIC_MAP_STYLE_URL;
   const isDemo = mode === "demo-fallback";
   const primary = sourceStatus.find((s) => s.sourceKey === "dgt_incidents_v37") ?? sourceStatus[0];
 
-  const incidentMarkers = useMemo(() => {
-    const seen = new Set<string>();
-    const out: Array<MarkerItem & { kind: "incident" }> = [];
-    for (const incident of incidents) {
-      if (seen.has(incident.id)) continue;
-      seen.add(incident.id);
-      const m = markerFromIncident(incident);
-      if (m) out.push(m);
-    }
-    return out;
-  }, [incidents]);
+  const incidentOptions = useMemo(() => incidentFilterOptions(incidents), [incidents]);
+  const cameraOptions = useMemo(() => cameraFilterOptions(cameras), [cameras]);
 
+  const filteredIncidents = useMemo(() => filterIncidents(incidents, incidentFilter), [incidents, incidentFilter]);
+  const filteredCameras = useMemo(() => filterCameras(cameras, cameraFilter), [cameras, cameraFilter]);
+
+  const incidentCollection = useMemo(() => buildIncidentCollection(filteredIncidents), [filteredIncidents]);
+  const cameraCollection = useMemo(() => buildCameraCollection(filteredCameras), [filteredCameras]);
+
+  const incidentById = useMemo(() => new Map(filteredIncidents.map((i) => [i.id, i])), [filteredIncidents]);
+  const cameraById = useMemo(() => new Map(filteredCameras.map((c) => [c.id, c])), [filteredCameras]);
+  const radarById = useMemo(() => new Map(radars.map((r, idx) => [`rad-${idx + 1}`, r])), []);
+
+  // Preserve the selection across data refreshes while the record exists.
   useEffect(() => {
-    // Select first incident marker by default when available.
-    if (!selected && incidentMarkers.length > 0) {
-      setSelected(incidentMarkers[0]);
-    }
-  }, [incidentMarkers, selected]);
+    if (!selected) return;
+    if (selected.kind === "incident" && !incidentById.has(selected.id)) setSelected(null);
+    if (selected.kind === "camera" && !cameraById.has(selected.id)) setSelected(null);
+  }, [incidentById, cameraById, selected]);
 
-  const visibleCameraMarkers: Array<MarkerItem & { kind: "camera" }> = useMemo(() => {
-    if (camerasMode !== "demo-fallback") {
-      const seen = new Set<string>();
-      const out: Array<MarkerItem & { kind: "camera" }> = [];
-      for (const camera of cameras) {
-        if (seen.has(camera.id)) continue;
-        seen.add(camera.id);
-        const p = getCameraMarkerPoint(camera);
-        if (!p) continue;
-        const km = formatKilometerPoint(camera.kilometerPoint);
-        out.push({
-          kind: "camera",
-          id: camera.id,
-          lng: p.lng,
-          lat: p.lat,
-          label: camera.name,
-          sublabel: [camera.road, camera.province, km].filter(Boolean).join(" · ") || "Ubicación no disponible",
-          status: camera.status,
-          camera,
-        });
-      }
-      return out;
-    }
-    return cameraMarkers;
-  }, [cameras, camerasMode]);
+  const selectedIncident = selected?.kind === "incident" ? (incidentById.get(selected.id) ?? null) : null;
+  const selectedCamera = selected?.kind === "camera" ? (cameraById.get(selected.id) ?? null) : null;
+  const selectedRadar = selected?.kind === "radar" ? (radarById.get(selected.id) ?? null) : null;
 
-  const visibleMarkers = useMemo(() => {
-    const items: MarkerItem[] = [];
-    if (layers.incidents) items.push(...incidentMarkers);
-    if (layers.cameras) items.push(...visibleCameraMarkers);
-    if (layers.radars) items.push(...radarMarkers);
-    return items;
-  }, [layers, incidentMarkers, visibleCameraMarkers]);
+  const filtersActive =
+    !!incidentFilter.category || !!incidentFilter.province || !!incidentFilter.road || !!incidentFilter.freshness ||
+    !!cameraFilter.province || !!cameraFilter.road;
 
+  const clearFilters = () => {
+    setIncidentFilter({});
+    setCameraFilter({});
+  };
+
+  // Create the map once. Data flows through GeoJSON sources (setData), so
+  // refreshes never rebuild the map, the style or the controls.
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
     try {
@@ -240,6 +211,100 @@ export function MapView({ initialLayer, incidents, total, isTruncated, mode, err
         // Boost major-road presence on the bundled default style only; a
         // custom NEXT_PUBLIC_MAP_STYLE_URL keeps its own cartography intact.
         if (usingDefaultStyle) enhanceDefaultRoadContrast(map);
+
+        const empty = { type: "FeatureCollection", features: [] } as unknown as GeoJSON.FeatureCollection;
+        map.addSource(INCIDENTS_SOURCE, { type: "geojson", data: empty, cluster: true, clusterRadius: 48, clusterMaxZoom: 13 });
+        map.addSource(CAMERAS_SOURCE, { type: "geojson", data: empty, cluster: true, clusterRadius: 60, clusterMaxZoom: 14 });
+        map.addSource(SELECTED_SOURCE, { type: "geojson", data: empty });
+
+        map.addLayer({
+          id: "inc-clusters", type: "circle", source: INCIDENTS_SOURCE, filter: ["has", "point_count"],
+          paint: {
+            "circle-color": "#1A2230", "circle-stroke-color": "#FF6B35", "circle-stroke-width": 2,
+            "circle-radius": ["step", ["get", "point_count"], 16, 50, 20, 200, 26],
+          },
+        });
+        map.addLayer({
+          id: "inc-cluster-count", type: "symbol", source: INCIDENTS_SOURCE, filter: ["has", "point_count"],
+          layout: { "text-field": ["get", "point_count_abbreviated"], "text-size": 11 },
+          paint: { "text-color": "#F1F5F9" },
+        });
+        map.addLayer({
+          id: "inc-points", type: "circle", source: INCIDENTS_SOURCE, filter: ["!", ["has", "point_count"]],
+          paint: {
+            "circle-color": ["get", "color"], "circle-opacity": ["get", "opacity"],
+            "circle-radius": 7, "circle-stroke-color": "#0B0E12", "circle-stroke-width": 2,
+          },
+        });
+        map.addLayer({
+          id: "cam-clusters", type: "circle", source: CAMERAS_SOURCE, filter: ["has", "point_count"],
+          paint: {
+            "circle-color": "#14202E", "circle-stroke-color": "#38BDF8", "circle-stroke-width": 2,
+            "circle-radius": ["step", ["get", "point_count"], 15, 100, 19, 400, 24],
+          },
+        });
+        map.addLayer({
+          id: "cam-cluster-count", type: "symbol", source: CAMERAS_SOURCE, filter: ["has", "point_count"],
+          layout: { "text-field": ["get", "point_count_abbreviated"], "text-size": 11 },
+          paint: { "text-color": "#F1F5F9" },
+        });
+        map.addLayer({
+          id: "cam-points", type: "circle", source: CAMERAS_SOURCE, filter: ["!", ["has", "point_count"]],
+          paint: {
+            "circle-color": "#38BDF8", "circle-radius": 6,
+            "circle-stroke-color": "#0B0E12", "circle-stroke-width": 2,
+          },
+        });
+        map.addLayer({
+          id: "selected-ring", type: "circle", source: SELECTED_SOURCE,
+          paint: {
+            "circle-color": "rgba(255,107,53,0.15)", "circle-stroke-color": "#FF6B35",
+            "circle-stroke-width": 3, "circle-radius": 16,
+          },
+        });
+
+        const zoomToCluster = (sourceId: string, e: maplibregl.MapMouseEvent) => {
+          const features = map.queryRenderedFeatures(e.point, {
+            layers: [sourceId === INCIDENTS_SOURCE ? "inc-clusters" : "cam-clusters"],
+          });
+          const feature = features[0];
+          if (!feature?.properties) return;
+          const clusterId = feature.properties["cluster_id"] as number;
+          const source = map.getSource(sourceId) as maplibregl.GeoJSONSource;
+          source.getClusterExpansionZoom(clusterId).then(
+            (zoom) => {
+              if (zoom == null) return;
+              const geom = feature.geometry as GeoJSON.Point;
+              map.easeTo({ center: geom.coordinates as [number, number], zoom, duration: 450 });
+            },
+            () => {},
+          );
+        };
+
+        map.on("click", "inc-clusters", (e) => zoomToCluster(INCIDENTS_SOURCE, e));
+        map.on("click", "cam-clusters", (e) => zoomToCluster(CAMERAS_SOURCE, e));
+        map.on("click", "inc-points", (e) => {
+          const feature = e.features?.[0];
+          const id = feature?.properties?.["id"] as string | undefined;
+          if (!id) return;
+          setSelected({ kind: "incident", id });
+          const geom = feature?.geometry as GeoJSON.Point | undefined;
+          if (geom) map.easeTo({ center: geom.coordinates as [number, number], zoom: Math.max(map.getZoom(), 7), duration: 450 });
+        });
+        map.on("click", "cam-points", (e) => {
+          const feature = e.features?.[0];
+          const id = feature?.properties?.["id"] as string | undefined;
+          if (!id) return;
+          setSelected({ kind: "camera", id });
+          const geom = feature?.geometry as GeoJSON.Point | undefined;
+          if (geom) map.easeTo({ center: geom.coordinates as [number, number], zoom: Math.max(map.getZoom(), 7), duration: 450 });
+        });
+        for (const layer of ["inc-clusters", "cam-clusters", "inc-points", "cam-points"]) {
+          map.on("mouseenter", layer, () => { map.getCanvas().style.cursor = "pointer"; });
+          map.on("mouseleave", layer, () => { map.getCanvas().style.cursor = ""; });
+        }
+
+        layersReadyRef.current = true;
         setMapReady(true);
       });
       map.on("error", () => {
@@ -250,60 +315,121 @@ export function MapView({ initialLayer, incidents, total, isTruncated, mode, err
       setMapError(err instanceof Error ? err.message : "No se pudo inicializar el mapa.");
     }
     return () => {
-      markersRef.current.forEach((m) => m.remove());
-      markersRef.current = [];
+      radarMarkersRef.current.forEach((m) => m.remove());
+      radarMarkersRef.current = [];
       mapRef.current?.remove();
       mapRef.current = null;
+      layersReadyRef.current = false;
     };
   }, [styleUrl, usingDefaultStyle]);
 
+  // Push data into the clustered sources without touching the map itself.
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
-    markersRef.current.forEach((m) => m.remove());
-    markersRef.current = [];
+    if (!map || !mapReady || !layersReadyRef.current) return;
+    try {
+      (map.getSource(INCIDENTS_SOURCE) as maplibregl.GeoJSONSource)?.setData(
+        incidentCollection as unknown as GeoJSON.FeatureCollection,
+      );
+      (map.getSource(CAMERAS_SOURCE) as maplibregl.GeoJSONSource)?.setData(
+        cameraCollection as unknown as GeoJSON.FeatureCollection,
+      );
+    } catch {
+      // Style reload raced the update; the next tick re-applies the data.
+    }
+  }, [incidentCollection, cameraCollection, mapReady]);
 
-    visibleMarkers.forEach((item) => {
+  // Layer visibility follows the toggles (no source rebuild).
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady || !layersReadyRef.current) return;
+    const apply = (ids: string[], on: boolean) => {
+      for (const id of ids) {
+        if (!map.getLayer(id)) continue;
+        map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
+      }
+    };
+    apply(["inc-clusters", "inc-cluster-count", "inc-points"], layers.incidents);
+    apply(["cam-clusters", "cam-cluster-count", "cam-points"], layers.cameras);
+  }, [layers, mapReady]);
+
+  // Selection ring follows the selected record's coordinates.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady || !layersReadyRef.current) return;
+    const source = map.getSource(SELECTED_SOURCE) as maplibregl.GeoJSONSource | undefined;
+    if (!source) return;
+    let coords: [number, number] | null = null;
+    if (selected?.kind === "incident") {
+      const f = incidentCollection.features.find((x) => x.properties.id === selected.id);
+      if (f) coords = f.geometry.coordinates;
+    } else if (selected?.kind === "camera") {
+      const f = cameraCollection.features.find((x) => x.properties.id === selected?.id);
+      if (f) coords = f.geometry.coordinates;
+    }
+    try {
+      source.setData({
+        type: "FeatureCollection",
+        features: coords ? [{ type: "Feature", geometry: { type: "Point", coordinates: coords }, properties: {} }] : [],
+      } as unknown as GeoJSON.FeatureCollection);
+    } catch {
+      // Ignore transient style states; the next update re-applies.
+    }
+  }, [selected, incidentCollection, cameraCollection, incidentById, mapReady]);
+
+  // Demo radar markers (no real source yet): a handful of DOM markers.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    radarMarkersRef.current.forEach((m) => m.remove());
+    radarMarkersRef.current = [];
+    if (!layers.radars) return;
+    const defs = [
+      { id: "rad-1", lng: -3.62, lat: 41.16 },
+      { id: "rad-2", lng: -3.76, lat: 40.36 },
+      { id: "rad-3", lng: -0.05, lat: 39.95 },
+    ];
+    for (const d of defs) {
       const el = document.createElement("button");
       el.type = "button";
       el.className = "map-marker";
-      el.setAttribute("aria-label", item.label);
-      el.style.width = "18px";
-      el.style.height = "18px";
+      el.setAttribute("aria-label", d.id);
+      el.style.width = "16px";
+      el.style.height = "16px";
       el.style.borderRadius = "999px";
-      el.style.background = markerColor(item);
-      el.style.border = `2px solid ${markerBorder(item)}`;
-      el.style.boxShadow = "0 0 0 4px rgba(0,0,0,0.18)";
+      el.style.background = "#A78BFA";
+      el.style.border = "2px solid #C4B5FD";
       el.style.cursor = "pointer";
       el.style.padding = "0";
       el.addEventListener("click", () => {
-        setSelected(item);
-        map.easeTo({ center: [item.lng, item.lat], zoom: Math.max(map.getZoom(), 7), duration: 450 });
+        setSelected({ kind: "radar", id: d.id });
+        map.easeTo({ center: [d.lng, d.lat], zoom: Math.max(map.getZoom(), 7), duration: 450 });
       });
-      const marker = new maplibregl.Marker({ element: el, anchor: "center" }).setLngLat([item.lng, item.lat]).addTo(map);
-      markersRef.current.push(marker);
-    });
-  }, [visibleMarkers, mapReady]);
+      const marker = new maplibregl.Marker({ element: el, anchor: "center" }).setLngLat([d.lng, d.lat]).addTo(map);
+      radarMarkersRef.current.push(marker);
+    }
+  }, [layers.radars, mapReady]);
 
-  // Fit bounds once when real incident markers are available.
+  // Fit bounds once when incident points are available.
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady || hasFitRef.current) return;
-    if (incidentMarkers.length === 0) return;
+    if (incidentCollection.features.length === 0) return;
     hasFitRef.current = true;
-    if (incidentMarkers.length === 1) {
-      map.easeTo({ center: [incidentMarkers[0].lng, incidentMarkers[0].lat], zoom: 7, duration: 400 });
+    if (incidentCollection.features.length === 1) {
+      map.easeTo({ center: incidentCollection.features[0].geometry.coordinates, zoom: 7, duration: 400 });
       return;
     }
     const bounds = new maplibregl.LngLatBounds();
-    for (const m of incidentMarkers) bounds.extend([m.lng, m.lat]);
+    for (const f of incidentCollection.features) bounds.extend(f.geometry.coordinates);
     map.fitBounds(bounds, { padding: 50, maxZoom: 8, duration: 400 });
-  }, [incidentMarkers, mapReady]);
+  }, [incidentCollection, mapReady]);
 
   const toggleLayer = (key: LayerKey) => setLayers((prev) => ({ ...prev, [key]: !prev[key] }));
-  const selectedIncident = selected?.kind === "incident" ? selected.incident : null;
-  const selectedCamera = selected?.kind === "camera" ? selected.camera : null;
-  const selectedRadar = selected?.kind === "radar" ? selected.radar : null;
+
+  const incidentsWithoutGeometry = filteredIncidents.length - incidentCollection.features.length;
+
+  const selectClass = "h-9 w-full rounded-lg border border-border bg-background/50 px-2 text-xs text-text-primary focus:border-brand/60 focus:outline-none";
 
   return (
     <div className="mx-auto max-w-[1800px] space-y-5 px-4 py-5 sm:px-6 sm:py-6">
@@ -318,8 +444,23 @@ export function MapView({ initialLayer, incidents, total, isTruncated, mode, err
         <div className="flex items-center gap-2 text-xs text-text-secondary">
           <LocateFixed className="h-3.5 w-3.5" aria-hidden="true" />
           <span>{isDemo ? "Fallback demo" : "Fuente DGT (dev)"}{primary?.lastSuccessAt ? ` · Actualizada ${formatDate(primary.lastSuccessAt)}` : ""}</span>
+          <button
+            type="button"
+            onClick={refreshNow}
+            disabled={refreshing}
+            className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border px-2.5 text-xs font-medium text-text-secondary transition-colors hover:bg-surface-raised hover:text-text-primary disabled:opacity-50"
+          >
+            <RefreshCw className={cn("h-3 w-3", refreshing && "animate-spin")} aria-hidden="true" />
+            {refreshing ? "Actualizando…" : "Actualizar"}
+          </button>
         </div>
       </div>
+
+      <p className="text-xs text-text-secondary" role="status">
+        Datos {lastUpdated ? `actualizados ${formatAgo(lastUpdated)}` : "pendientes de primera carga"}
+        {refreshing ? " · actualizando…" : ""}.
+        {statusError && !isDemo ? ` Aviso: ${statusError}` : ""}
+      </p>
 
       {isDemo ? (
         <DemoDataBanner message="Backend no disponible: las incidencias del mapa son de demostración. Cámaras y radares también son demo." />
@@ -327,10 +468,12 @@ export function MapView({ initialLayer, incidents, total, isTruncated, mode, err
         <div className="flex items-start gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm text-text-secondary">
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-information" aria-hidden="true" />
           <span>
-            Incidencias cargadas desde backend ({incidents.length} de {total} registros, {incidentMarkers.length} con geometría).
-            {incidents.length > incidentMarkers.length && ` ${incidents.length - incidentMarkers.length} sin geometría aparecen solo en listado.`}
-            {" "}Cámaras: {camerasMode === "demo-fallback" ? "demo" : `backend (${visibleCameraMarkers.length} de ${camerasTotal} en catálogo)`}. Radares: demo.
-            {isTruncated && <span className="text-warning"> El mapa muestra una carga parcial por el límite de seguridad; quedan {Math.max(0, total - incidents.length)} incidencias fuera del mapa.</span>}
+            Incidencias cargadas desde backend ({filteredIncidents.length} en vista de {total} registros, {incidentCollection.features.length} con geometría).
+            {incidentsWithoutGeometry > 0 && (
+              <> {incidentsWithoutGeometry} sin geometría solo en <Link href="/incidencias" className="font-medium text-brand hover:text-brand-soft">listado</Link>.</>
+            )}
+            {" "}Cámaras: {camerasMode === "demo-fallback" ? "demo" : `backend (${cameraCollection.features.length} en vista de ${camerasTotal} en catálogo)`}. Radares: demo.
+            {isTruncated && <span className="text-warning"> El mapa muestra una carga parcial por el límite de seguridad; quedan {Math.max(0, total - filteredIncidents.length)} incidencias fuera del mapa.</span>}
             {camerasTruncated && <span className="text-warning"> Carga parcial de cámaras por el límite de seguridad.</span>}
           </span>
         </div>
@@ -349,7 +492,7 @@ export function MapView({ initialLayer, incidents, total, isTruncated, mode, err
       )}
 
       <div className="grid gap-5 xl:grid-cols-12">
-        <div className="space-y-5 xl:col-span-4">
+        <div className="order-2 space-y-5 xl:order-1 xl:col-span-4">
           <Panel>
             <div className="border-b border-border px-4 py-4 sm:px-5">
               <div className="flex items-center gap-2">
@@ -360,9 +503,9 @@ export function MapView({ initialLayer, incidents, total, isTruncated, mode, err
             </div>
             <div className="space-y-2 p-4 sm:p-5">
               {[
-                { key: "incidents" as const, label: "Incidencias", count: incidentMarkers.length, icon: AlertTriangle, color: "text-brand", note: isDemo ? "demo" : "backend" },
-                { key: "cameras" as const, label: "Cámaras", count: visibleCameraMarkers.length, icon: Camera, color: "text-information", note: camerasMode === "demo-fallback" ? "demo" : "backend" },
-                { key: "radars" as const, label: "Radares (ejemplo)", count: radarMarkers.length, icon: Radar, color: "text-[#A78BFA]", note: "demo" },
+                { key: "incidents" as const, label: "Incidencias", count: incidentCollection.features.length, icon: AlertTriangle, color: "text-brand", note: isDemo ? "demo" : "backend" },
+                { key: "cameras" as const, label: "Cámaras", count: cameraCollection.features.length, icon: Camera, color: "text-information", note: camerasMode === "demo-fallback" ? "demo" : "backend" },
+                { key: "radars" as const, label: "Radares (ejemplo)", count: radars.length, icon: Radar, color: "text-[#A78BFA]", note: "demo" },
               ].map((layer) => {
                 const Icon = layer.icon;
                 const active = layers[layer.key];
@@ -385,76 +528,163 @@ export function MapView({ initialLayer, incidents, total, isTruncated, mode, err
             </div>
           </Panel>
 
+          <Panel>
+            <div className="border-b border-border px-4 py-4 sm:px-5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Filter className="h-4 w-4 text-brand" aria-hidden="true" />
+                  <h2 className="font-display text-base font-semibold text-text-primary">Filtros</h2>
+                </div>
+                {filtersActive && (
+                  <button type="button" onClick={clearFilters} className="text-xs font-medium text-brand hover:text-brand-soft">
+                    Limpiar
+                  </button>
+                )}
+              </div>
+              <p className="mt-1 text-sm text-text-secondary">Afectan a marcadores y recuentos.</p>
+            </div>
+            <div className="space-y-3 p-4 sm:p-5">
+              <div>
+                <p className="mb-1.5 text-xs font-semibold uppercase tracking-[0.1em] text-text-secondary">Incidencias</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] text-text-secondary">Tipo</span>
+                    <select className={selectClass} value={incidentFilter.category ?? ""} onChange={(e) => setIncidentFilter((f) => ({ ...f, category: e.target.value || undefined }))}>
+                      <option value="">Todos</option>
+                      {incidentOptions.categories.map((c) => <option key={c} value={c}>{c}</option>)}
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] text-text-secondary">Estado</span>
+                    <select className={selectClass} value={incidentFilter.freshness ?? ""} onChange={(e) => setIncidentFilter((f) => ({ ...f, freshness: (e.target.value || undefined) as IncidentMapFilter["freshness"] }))}>
+                      <option value="">Live + stale</option>
+                      <option value="live">Live</option>
+                      <option value="stale">Stale</option>
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] text-text-secondary">Provincia</span>
+                    <select className={selectClass} value={incidentFilter.province ?? ""} onChange={(e) => setIncidentFilter((f) => ({ ...f, province: e.target.value || undefined }))}>
+                      <option value="">Todas</option>
+                      {incidentOptions.provinces.map((p) => <option key={p} value={p}>{p}</option>)}
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] text-text-secondary">Carretera</span>
+                    <select className={selectClass} value={incidentFilter.road ?? ""} onChange={(e) => setIncidentFilter((f) => ({ ...f, road: e.target.value || undefined }))}>
+                      <option value="">Todas</option>
+                      {incidentOptions.roads.map((r) => <option key={r} value={r}>{r}</option>)}
+                    </select>
+                  </label>
+                </div>
+              </div>
+              <div>
+                <p className="mb-1.5 text-xs font-semibold uppercase tracking-[0.1em] text-text-secondary">Cámaras</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] text-text-secondary">Provincia</span>
+                    <select className={selectClass} value={cameraFilter.province ?? ""} onChange={(e) => setCameraFilter((f) => ({ ...f, province: e.target.value || undefined }))}>
+                      <option value="">Todas</option>
+                      {cameraOptions.provinces.map((p) => <option key={p} value={p}>{p}</option>)}
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] text-text-secondary">Carretera</span>
+                    <select className={selectClass} value={cameraFilter.road ?? ""} onChange={(e) => setCameraFilter((f) => ({ ...f, road: e.target.value || undefined }))}>
+                      <option value="">Todas</option>
+                      {cameraOptions.roads.map((r) => <option key={r} value={r}>{r}</option>)}
+                    </select>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </Panel>
+
           <Panel className="min-h-[220px]">
             <div className="border-b border-border px-4 py-4 sm:px-5">
               <h2 className="font-display text-base font-semibold text-text-primary">Elemento seleccionado</h2>
-              <p className="mt-1 text-sm text-text-secondary">Haz clic en un marcador para ver el detalle.</p>
+              <p className="mt-1 text-sm text-text-secondary">Haz clic en un marcador o grupo para ver el detalle.</p>
             </div>
             <div className="p-4 sm:p-5">
               {!selected && <p className="text-sm text-text-secondary">No hay ningún elemento seleccionado.</p>}
-              {selected && (
+              {selected && !(selectedIncident || selectedCamera || selectedRadar) && (
+                <p className="text-sm text-text-secondary">El elemento ya no está visible con los filtros o datos actuales.</p>
+              )}
+              {selectedIncident && (
                 <div className="space-y-3">
                   <div className="flex items-center gap-2">
-                    <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: markerColor(selected) }} aria-hidden="true" />
-                    <p className="text-sm font-medium text-text-primary">{selected.label}</p>
+                    <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: markerColorForIncident(selectedIncident.severity) }} aria-hidden="true" />
+                    <p className="text-sm font-medium text-text-primary">{selectedIncident.road} · {formatCategory(selectedIncident.category)}</p>
                   </div>
-                  <p className="text-sm text-text-secondary">{selected.sublabel}</p>
-
-                  {selectedIncident && (
-                    <div className="space-y-2 rounded-lg border border-border-subtle bg-background/40 p-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs text-text-secondary">{formatCategory(selectedIncident.category)} · {formatStatus(selectedIncident.status)}</span>
-                        <SeverityBadge severity={selectedIncident.severity} />
-                      </div>
-                      <p className="text-sm text-text-primary">{selectedIncident.title}</p>
-                      <p className="text-xs leading-relaxed text-text-secondary">{selectedIncident.description || "Sin descripción adicional."}</p>
-                      <p className="text-[11px] text-text-secondary">Actualización: {formatDate(selectedIncident.updatedAt)} · {isDemo ? "Demo" : "DGT"}</p>
-                      <Link href={`/incidencias/${encodeURIComponent(selectedIncident.id)}`} className="inline-flex items-center gap-1 text-sm font-medium text-brand hover:text-brand-soft">
-                        Ver detalle <ChevronRight className="h-4 w-4" aria-hidden="true" />
-                      </Link>
-                    </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-text-secondary">{formatStatus(selectedIncident.status)} · {selectedIncident.freshness === "live" ? "Live" : "Stale"}</span>
+                    <SeverityBadge severity={selectedIncident.severity} />
+                  </div>
+                  <p className="text-sm text-text-primary">{selectedIncident.title}</p>
+                  {selectedIncident.description && (
+                    <p className="text-xs leading-relaxed text-text-secondary">{selectedIncident.description}</p>
                   )}
+                  <dl className="space-y-1.5 text-xs">
+                    <div className="flex justify-between gap-2"><dt className="text-text-secondary">Provincia</dt><dd className="text-right text-text-primary">{selectedIncident.province || "—"}</dd></div>
+                    {selectedIncident.municipality && <div className="flex justify-between gap-2"><dt className="text-text-secondary">Municipio</dt><dd className="text-right text-text-primary">{selectedIncident.municipality}</dd></div>}
+                    {selectedIncident.direction && <div className="flex justify-between gap-2"><dt className="text-text-secondary">Sentido</dt><dd className="text-right text-text-primary">{formatCameraDirection(selectedIncident.direction)}</dd></div>}
+                    {laneLabel(selectedIncident.laneInfo) && <div className="flex justify-between gap-2"><dt className="text-text-secondary">Carriles</dt><dd className="text-right text-text-primary">{laneLabel(selectedIncident.laneInfo)}</dd></div>}
+                    <div className="flex justify-between gap-2"><dt className="text-text-secondary">Publicación origen</dt><dd className="text-right text-text-primary">{formatDate(selectedIncident.reportedAt)}</dd></div>
+                    <div className="flex justify-between gap-2"><dt className="text-text-secondary">Actualización origen</dt><dd className="text-right text-text-primary">{formatDate(selectedIncident.updatedAt)}</dd></div>
+                    <div className="flex justify-between gap-2"><dt className="text-text-secondary">Observada por Nomecontroles</dt><dd className="text-right text-text-primary">{formatDate(selectedIncident.observedAt)}</dd></div>
+                  </dl>
+                  <FreshnessLabel freshness={selectedIncident.freshness} updatedAt={selectedIncident.updatedAt ?? selectedIncident.observedAt ?? ""} sourceName={selectedIncident.source.name} />
+                  <Link href={`/incidencias/${encodeURIComponent(selectedIncident.id)}`} className="inline-flex items-center gap-1 text-sm font-medium text-brand hover:text-brand-soft">
+                    Ver detalle <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                  </Link>
+                </div>
+              )}
 
-                  {selectedCamera && (
-                    <div className="space-y-2 rounded-lg border border-border-subtle bg-background/40 p-3">
-                      <CameraImage
-                        src={selectedCamera.imageUrl}
-                        alt={`Vista de la cámara ${selectedCamera.name}`}
-                        live={camerasMode !== "demo-fallback"}
-                        className="aspect-video w-full rounded-md"
-                      />
-                      <CameraStatusBadge status={selectedCamera.status} />
-                      <p className="text-xs text-text-secondary">{formatCameraDirection(selectedCamera.direction)}</p>
-                      <p className="text-[11px] text-text-secondary">Actualización: {formatDate(selectedCamera.updatedAt)} · {camerasMode === "demo-fallback" ? "Demo" : "DGT"}</p>
-                      <Link href={`/camaras?camara=${encodeURIComponent(selectedCamera.id)}`} className="inline-flex items-center gap-1 text-sm font-medium text-brand hover:text-brand-soft">
-                        Ver ficha de cámara <ChevronRight className="h-4 w-4" aria-hidden="true" />
-                      </Link>
-                    </div>
-                  )}
+              {selectedCamera && (
+                <div className="space-y-2 rounded-lg border border-border-subtle bg-background/40 p-3">
+                  <CameraImage
+                    src={selectedCamera.imageUrl}
+                    alt={`Vista de la cámara ${selectedCamera.name}`}
+                    live={camerasMode !== "demo-fallback"}
+                    className="aspect-video w-full rounded-md"
+                  />
+                  <CameraStatusBadge status={selectedCamera.status} />
+                  <dl className="space-y-1.5 text-xs">
+                    <div className="flex justify-between gap-2"><dt className="text-text-secondary">Carretera</dt><dd className="text-right text-text-primary">{selectedCamera.road}</dd></div>
+                    <div className="flex justify-between gap-2"><dt className="text-text-secondary">Provincia</dt><dd className="text-right text-text-primary">{selectedCamera.province || "—"}</dd></div>
+                    {selectedCamera.kilometerPoint != null && <div className="flex justify-between gap-2"><dt className="text-text-secondary">Punto kilométrico</dt><dd className="text-right text-text-primary">{formatKilometerPoint(selectedCamera.kilometerPoint) ?? selectedCamera.kilometerPoint}</dd></div>}
+                    {selectedCamera.direction && <div className="flex justify-between gap-2"><dt className="text-text-secondary">Sentido</dt><dd className="text-right text-text-primary">{formatCameraDirection(selectedCamera.direction)}</dd></div>}
+                    <div className="flex justify-between gap-2"><dt className="text-text-secondary">Observada por Nomecontroles</dt><dd className="text-right text-text-primary">{formatDate(selectedCamera.observedAt)}</dd></div>
+                  </dl>
+                  <p className="text-[11px] text-text-secondary">Actualización: {formatDate(selectedCamera.updatedAt)} · {camerasMode === "demo-fallback" ? "Demo" : "DGT"}</p>
+                  <Link href={`/camaras?camara=${encodeURIComponent(selectedCamera.id)}`} className="inline-flex items-center gap-1 text-sm font-medium text-brand hover:text-brand-soft">
+                    Ver ficha de cámara <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                  </Link>
+                </div>
+              )}
 
-                  {selectedRadar && (
-                    <div className="space-y-2 rounded-lg border border-border-subtle bg-background/40 p-3">
-                      <p className="text-xs text-text-secondary">{selectedRadar.location}</p>
-                      <p className="text-[11px] text-warning">Ejemplo de interfaz. No es una ubicación real verificada.</p>
-                    </div>
-                  )}
+              {selectedRadar && (
+                <div className="space-y-2 rounded-lg border border-border-subtle bg-background/40 p-3">
+                  <p className="text-xs text-text-secondary">{selectedRadar.location}</p>
+                  <p className="text-[11px] text-warning">Ejemplo de interfaz. No es una ubicación real verificada.</p>
                 </div>
               )}
             </div>
           </Panel>
         </div>
 
-        <div className="xl:col-span-8">
+        <div className="order-1 xl:order-2 xl:col-span-8">
           <Panel className="overflow-hidden">
             <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-5">
               <div className="flex items-center gap-2 text-sm text-text-secondary">
                 <MapPin className="h-4 w-4" aria-hidden="true" />
-                <span>España · {visibleMarkers.length} marcadores visibles · {incidents.length}/{total} incidencias cargadas</span>
+                <span>España · {incidentCollection.features.length + cameraCollection.features.length} puntos visibles{filtersActive ? " (filtrado)" : ""} · {filteredIncidents.length}/{total} incidencias cargadas</span>
               </div>
               <div className="flex flex-wrap gap-2 text-[11px]">
                 <span className="inline-flex items-center gap-1.5 text-text-secondary"><span className="h-2 w-2 rounded-full bg-critical" />Crítica</span>
                 <span className="inline-flex items-center gap-1.5 text-text-secondary"><span className="h-2 w-2 rounded-full bg-brand" />Moderada</span>
                 <span className="inline-flex items-center gap-1.5 text-text-secondary"><span className="h-2 w-2 rounded-full bg-information" />Cámara</span>
+                <span className="inline-flex items-center gap-1.5 text-text-secondary"><span className="h-2 w-2 rounded-full bg-text-secondary opacity-50" />Stale</span>
               </div>
             </div>
             <div className="relative">

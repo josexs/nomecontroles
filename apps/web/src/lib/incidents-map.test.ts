@@ -63,4 +63,28 @@ describe("loadAllIncidentsForMap", () => {
     expect(result.isTruncated).toBe(true);
     expect(mockedGetIncidents).toHaveBeenCalledTimes(1);
   });
+
+  it("rejects on a pre-aborted signal without fetching", async () => {
+    await expect(loadAllIncidentsForMap(5000, AbortSignal.abort())).rejects.toMatchObject({ name: "AbortError" });
+    expect(mockedGetIncidents).not.toHaveBeenCalled();
+  });
+
+  it("aborts mid-pagination without demo-fallback", async () => {
+    const ctrl = new AbortController();
+    const firstPage = Array.from({ length: 100 }, (_, i) => incident(String(i)));
+    mockedGetIncidents
+      .mockResolvedValueOnce({ items: firstPage, total: 150, limit: 100, offset: 0, mode: "live" })
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            ctrl.signal.addEventListener(
+              "abort",
+              () => reject(new DOMException("The operation was aborted.", "AbortError")),
+              { once: true },
+            );
+            queueMicrotask(() => ctrl.abort());
+          }),
+      );
+    await expect(loadAllIncidentsForMap(5000, ctrl.signal)).rejects.toMatchObject({ name: "AbortError" });
+  });
 });

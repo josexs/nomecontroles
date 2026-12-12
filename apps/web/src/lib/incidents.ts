@@ -86,12 +86,14 @@ export function pickPrimarySource(sources: SourceStatus[]): SourceStatus | undef
  *
  * Pages are fetched in parallel batches: the backend caps `limit` at 100,
  * so throughput comes from concurrency, not page size. Order is preserved
- * (Promise.all resolves in input order per batch).
+ * (Promise.all resolves in input order per batch). An aborted signal rejects
+ * immediately without demo-fallback: cancellation is user intent, not outage.
  */
-export async function loadAllIncidentsForMap(maxItems = 5000): Promise<IncidentsViewData & { isTruncated: boolean }> {
+export async function loadAllIncidentsForMap(maxItems = 5000, signal?: AbortSignal): Promise<IncidentsViewData & { isTruncated: boolean }> {
   const pageSize = 100;
   const concurrency = 5;
-  const first = await getIncidents({ limit: pageSize, offset: 0 });
+  signal?.throwIfAborted();
+  const first = await getIncidents({ limit: pageSize, offset: 0, signal });
 
   if (first.mode === "demo-fallback") {
     const demo = await loadIncidents({ limit: maxItems, offset: 0 });
@@ -107,9 +109,10 @@ export async function loadAllIncidentsForMap(maxItems = 5000): Promise<Incidents
 
   let done = false;
   for (let i = 0; i < offsets.length && !done; i += concurrency) {
+    signal?.throwIfAborted();
     const batch = offsets.slice(i, i + concurrency);
     const pages = await Promise.all(
-      batch.map((offset) => getIncidents({ limit: Math.min(pageSize, maxItems - offset), offset })),
+      batch.map((offset) => getIncidents({ limit: Math.min(pageSize, maxItems - offset), offset, signal })),
     );
     for (const next of pages) {
       if (next.mode !== "live") {
