@@ -45,7 +45,7 @@ apps/web/src/
 
 - Uses `maplibre-gl` directly.
 - Style URL comes from `NEXT_PUBLIC_MAP_STYLE_URL` when configured.
-- Fallback: MapLibre public demo tiles (`https://demotiles.maplibre.org/style.json`) with no API key, clearly labeled as demo in the UI.
+- Fallback: OpenFreeMap "dark" style (`https://tiles.openfreemap.org/styles/dark`) with no API key and on-map attribution (© OpenStreetMap contributors © OpenMapTiles © OpenFreeMap); overridable via `NEXT_PUBLIC_MAP_STYLE_URL`.
 - The final tile/style provider must be reviewed for terms/licence/cost before production use.
 - Markers are synthetic demo data.
 

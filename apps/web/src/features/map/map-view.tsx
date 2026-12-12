@@ -25,12 +25,58 @@ type MapViewProps = {
   sourceStatus: SourceStatus[];
 };
 
+type RoadContrastOverride = {
+  layer: string;
+  paint: Record<string, unknown>;
+};
+
+/**
+ * Slightly raise the presence of major corridors (motorways, trunks) at low
+ * zooms on the default style so the network reads through the incident
+ * markers. Hues stay neutral grays (no rainbow); labels and hierarchy come
+ * from the style itself. Every override is guarded: unknown layers or style
+ * updates simply no-op instead of throwing.
+ */
+const DEFAULT_ROAD_CONTRAST: RoadContrastOverride[] = [
+  {
+    layer: "highway_motorway_subtle",
+    paint: {
+      "line-opacity": 1,
+      "line-width": ["interpolate", ["linear"], ["zoom"], 4, 1.5, 6, 2, 8, 2.5],
+    },
+  },
+  {
+    layer: "highway_major_subtle",
+    paint: {
+      "line-opacity": 1,
+      "line-width": ["interpolate", ["linear"], ["zoom"], 6, 1, 8, 2.5],
+    },
+  },
+];
+
+function enhanceDefaultRoadContrast(map: maplibregl.Map): void {
+  for (const { layer, paint } of DEFAULT_ROAD_CONTRAST) {
+    try {
+      if (!map.getLayer(layer)) continue;
+      for (const [prop, value] of Object.entries(paint)) {
+        map.setPaintProperty(layer, prop, value);
+      }
+    } catch {
+      // A style update renamed/restyled the layer: skip it, keep the map working.
+    }
+  }
+}
+
 type MarkerItem =
   | { kind: "incident"; id: string; lng: number; lat: number; label: string; sublabel: string; severity: Incident["severity"]; incident: Incident }
   | { kind: "camera"; id: string; lng: number; lat: number; label: string; sublabel: string; status: CameraType["status"]; camera: CameraType }
   | { kind: "radar"; id: string; lng: number; lat: number; label: string; sublabel: string; radar: (typeof radars)[number] };
 
-const DEMO_STYLE = "https://demotiles.maplibre.org/style.json";
+// Default cartography: OpenFreeMap "dark" style (OpenMapTiles schema, OSM data).
+// Free public instance, no registration or API key. Attribution is required
+// (OpenStreetMap contributors + OpenMapTiles + OpenFreeMap) and is shown via
+// the map attribution control. Override with NEXT_PUBLIC_MAP_STYLE_URL.
+const DEFAULT_STYLE = "https://tiles.openfreemap.org/styles/dark";
 
 const cameraMarkers: Array<MarkerItem & { kind: "camera" }> = [
   { kind: "camera", id: "cam-001", lng: -3.88, lat: 40.49, label: "A-6 · Las Rozas", sublabel: "Madrid", status: "available", camera: cameras[0] },
@@ -104,8 +150,8 @@ export function MapView({ initialLayer, incidents, total, isTruncated, mode, err
   });
   const [selected, setSelected] = useState<MarkerItem | null>(null);
 
-  const styleUrl = process.env.NEXT_PUBLIC_MAP_STYLE_URL || DEMO_STYLE;
-  const usingDemoTiles = !process.env.NEXT_PUBLIC_MAP_STYLE_URL;
+  const styleUrl = process.env.NEXT_PUBLIC_MAP_STYLE_URL || DEFAULT_STYLE;
+  const usingDefaultStyle = !process.env.NEXT_PUBLIC_MAP_STYLE_URL;
   const isDemo = mode === "demo-fallback";
   const primary = sourceStatus.find((s) => s.sourceKey === "dgt_incidents_v37") ?? sourceStatus[0];
 
@@ -147,8 +193,22 @@ export function MapView({ initialLayer, incidents, total, isTruncated, mode, err
         attributionControl: false,
       });
       map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
-      map.addControl(new maplibregl.AttributionControl({ compact: true }), "bottom-right");
-      map.on("load", () => setMapReady(true));
+      // The style sources carry no embedded attribution, so it is declared
+      // explicitly (required by OpenFreeMap / OpenMapTiles / OSM terms).
+      map.addControl(
+        new maplibregl.AttributionControl({
+          compact: true,
+          customAttribution:
+            '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors © <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> © <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a>',
+        }),
+        "bottom-right",
+      );
+      map.on("load", () => {
+        // Boost major-road presence on the bundled default style only; a
+        // custom NEXT_PUBLIC_MAP_STYLE_URL keeps its own cartography intact.
+        if (usingDefaultStyle) enhanceDefaultRoadContrast(map);
+        setMapReady(true);
+      });
       map.on("error", () => {
         setMapError("No se ha podido cargar el mapa base por completo. Comprueba la conexión o configura un estilo propio.");
       });
@@ -162,7 +222,7 @@ export function MapView({ initialLayer, incidents, total, isTruncated, mode, err
       mapRef.current?.remove();
       mapRef.current = null;
     };
-  }, [styleUrl]);
+  }, [styleUrl, usingDefaultStyle]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -368,8 +428,8 @@ export function MapView({ initialLayer, incidents, total, isTruncated, mode, err
               )}
             </div>
             <div className="border-t border-border px-4 py-3 text-[11px] leading-relaxed text-text-secondary sm:px-5">
-              {usingDemoTiles ? (
-                <span>Mapa base: tiles públicos de demostración de MapLibre (sin clave). Para producción, configurar <code className="rounded bg-surface-raised px-1 py-0.5 text-text-primary">NEXT_PUBLIC_MAP_STYLE_URL</code> con un proveedor/estilo validado.</span>
+              {usingDefaultStyle ? (
+                <span>Mapa base: estilo oscuro <span className="text-text-primary">OpenFreeMap</span> (datos OpenStreetMap, sin clave; atribución visible en el mapa). Para usar otro proveedor (p. ej. CARTO con clave o autoalojado), configurar <code className="rounded bg-surface-raised px-1 py-0.5 text-text-primary">NEXT_PUBLIC_MAP_STYLE_URL</code>.</span>
               ) : (
                 <span>Mapa base configurado por entorno mediante <code className="rounded bg-surface-raised px-1 py-0.5 text-text-primary">NEXT_PUBLIC_MAP_STYLE_URL</code>.</span>
               )}

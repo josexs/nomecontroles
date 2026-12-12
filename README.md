@@ -135,7 +135,7 @@ Si un cambio afecta a varias capas o contratos compartidos, ejecutar validación
 - **Server Components por defecto.** Los componentes cliente se usan solo donde hay interacción real (mapa, chat de Nome AI).
 - **SEO desde el inicio.** Metadata por página, Open Graph, canonical, `sitemap.ts`, `robots.ts`, HTML semántico y contenido principal renderizado en servidor.
 - **Frontend + backend local (sin despliegue).** `apps/web` consume la API cuando está disponible y usa fallback demo etiquetado si falla. `apps/api` expone incidencias normalizadas desde DGT DATEX2 v3.7 (desarrollo local, probado con fixtures).
-- **Mapa sin API key.** La página `/mapa` usa MapLibre GL JS. Si no se define `NEXT_PUBLIC_MAP_STYLE_URL`, carga tiles públicos de demostración de MapLibre (sin clave) y lo indica en la interfaz. El estilo/tiles definitivos deben validarse antes de producción.
+- **Mapa sin API key.** La página `/mapa` usa MapLibre GL JS con el estilo oscuro de OpenFreeMap (instancia pública gratuita, sin clave; atribución visible en el mapa). Se puede sustituir con `NEXT_PUBLIC_MAP_STYLE_URL` (p. ej. CARTO con clave propia o tiles autoalojados). El proveedor definitivo debe validarse antes de producción (límites, SLA y licencia).
 - **Datos y frescura etiquetados.** Los datos demo nunca se presentan como reales. La frescura indica antigüedad de observación por Nomecontroles (`observedAt`), no confirmación independiente de vigencia.
 
 ## Estrategia de costes (coste cero por defecto)
@@ -151,7 +151,7 @@ Si un cambio afecta a varias capas o contratos compartidos, ejecutar validación
 Ver `.env.example` en la raíz. Solo placeholders, sin secretos.
 
 - `APP_PUBLIC_BASE_URL`: URL base pública para metadata/canonical/sitemap.
-- `NEXT_PUBLIC_MAP_STYLE_URL` (opcional): URL de estilo MapLibre validado. Si falta, `/mapa` usa tiles de demostración de MapLibre.
+- `NEXT_PUBLIC_MAP_STYLE_URL` (opcional): URL de estilo MapLibre validado. Si falta, `/mapa` usa el estilo oscuro de OpenFreeMap (gratuito, sin clave, con atribución).
 
 ## Limitaciones actuales
 
@@ -160,7 +160,7 @@ Ver `.env.example` en la raíz. Solo placeholders, sin secretos.
 - Sin publicación de datos reales como producto. Reutilización/redistribución de datos DGT pendiente de validación legal (no autorización comercial confirmada).
 - Cámaras, radares, rutas y Nome AI todavía no están integrados como servicios reales (demo/preparado).
 - No hay imágenes reales de cámaras ni cálculo real de rutas/geocodificación.
-- El mapa usa tiles de demostración de MapLibre si no se configura un estilo propio; la licencia/condiciones del proveedor final deben revisarse antes de producción.
+- El mapa usa por defecto el estilo oscuro de OpenFreeMap (gratuito, sin clave, con atribución en el mapa); puede sustituirse con un estilo propio. La licencia/límites/SLA del proveedor definitivo deben revisarse antes de producción.
 - Cuando el backend no está disponible, el frontend usa fallback demo etiquetado; los datos demo son ficticios.
 
 ## Seguridad
