@@ -379,6 +379,50 @@ def test_partial_construction_closes_client_once_and_reraises(mongo_client, monk
         assert spy_close.call_count == 1
 
 
+def test_adapter_construction_failure_closes_client_once_and_reraises(mongo_client, monkeypatch, caplog):
+    """A failure while building adapters/services (after wiring) must close the
+    single shared client exactly once and propagate the original error."""
+    import logging
+
+    import nomecontroles_api.api.app as app_module
+
+    real_factory = mongo_module.create_mongo_client
+    created = []
+
+    def factory(uri):
+        client = real_factory(uri)
+        created.append(client)
+        return client
+
+    monkeypatch.setattr(mongo_module, "create_mongo_client", factory)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("adapter init exploded")
+
+    monkeypatch.setattr(app_module, "DGTCameraAdapter", boom)
+
+    app = create_app(
+        _settings(
+            MONGODB_URI="mongodb://user:S3cr3t@example.mongo.test:27017/db",
+            MONGODB_DATABASE="testdb",
+        )
+    )
+    assert created == []
+    with mock.patch.object(mongomock.MongoClient, "close", autospec=True) as spy_close:
+        with caplog.at_level(logging.WARNING):
+            with pytest.raises(RuntimeError, match="adapter init exploded") as exc_info:
+                with TestClient(app):
+                    pass
+        # One client was created at startup and closed exactly once.
+        assert len(created) == 1
+        assert spy_close.call_count == 1
+    # The original error propagates unmasked (not converted to unreachable).
+    assert "Cannot reach MongoDB" not in str(exc_info.value)
+    for rec in caplog.records:
+        assert "S3cr3t" not in rec.getMessage()
+        assert "mongodb://" not in rec.getMessage()
+
+
 def test_shutdown_without_mongo_is_noop():
     app = create_app(_settings())
     assert app.state.services is None

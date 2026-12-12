@@ -43,6 +43,21 @@ from nomecontroles_api.services.ingestion import IngestionService
 logger = logging.getLogger(__name__)
 
 
+def _close_quietly(client) -> None:
+    """Close the single shared MongoDB client without masking the original error.
+
+    A failing ``close()`` is logged and swallowed on purpose: it must never
+    replace the exception that triggered the shutdown path. Accepts ``None``
+    (memory backend, nothing to close).
+    """
+    if client is None:
+        return
+    try:
+        client.close()
+    except Exception:
+        logger.warning("mongo.close_failed")
+
+
 def _mongo_host_for_log(uri: str) -> str:
     """Return only the hostname for diagnostics (never credentials or full URI)."""
     try:
@@ -149,10 +164,7 @@ def build_services(app_settings: Settings) -> Services:
         except Exception as exc:
             # Connection itself failed: close the just-created client and fail
             # with a sanitized error (host only, never URI or credentials).
-            try:
-                client.close()
-            except Exception:
-                logger.warning("mongo.close_failed")
+            _close_quietly(client)
             host = _mongo_host_for_log(app_settings.mongodb_uri)
             raise RuntimeError(
                 f"Cannot reach MongoDB at {host}: check MONGODB_URI, network "
@@ -172,10 +184,7 @@ def build_services(app_settings: Settings) -> Services:
             # The connection worked but wiring failed afterwards: still close
             # the single shared client exactly once, then propagate the
             # original error unmodified (never masked as unreachable).
-            try:
-                client.close()
-            except Exception:
-                logger.warning("mongo.close_failed")
+            _close_quietly(client)
             raise
     else:
         incident_repo = InMemoryIncidentRepository()
@@ -184,36 +193,43 @@ def build_services(app_settings: Settings) -> Services:
         logger.info("storage.backend=memory")
         mongo_client = None
 
-    adapter = DGTDatex2IncidentAdapter(
-        url=app_settings.dgt_incidents_url,
-        timeout_seconds=app_settings.dgt_incidents_timeout_seconds,
-        max_bytes=app_settings.dgt_incidents_max_bytes,
-    )
-    ingestion = IngestionService(
-        incident_repo=incident_repo,
-        source_status_repo=source_status_repo,
-        adapter=adapter,
-        stale_after_seconds=app_settings.dgt_incidents_stale_after_seconds,
-    )
-    camera_adapter = DGTCameraAdapter(
-        url=app_settings.dgt_cameras_url,
-        timeout_seconds=app_settings.dgt_cameras_timeout_seconds,
-        max_bytes=app_settings.dgt_cameras_max_bytes,
-    )
-    camera_ingestion = CameraIngestionService(
-        camera_repo=camera_repo,
-        source_status_repo=source_status_repo,
-        adapter=camera_adapter,
-        stale_after_seconds=app_settings.dgt_cameras_stale_after_seconds,
-    )
-    return Services(
-        incident_repo=incident_repo,
-        camera_repo=camera_repo,
-        source_status_repo=source_status_repo,
-        ingestion=ingestion,
-        camera_ingestion=camera_ingestion,
-        mongo_client=mongo_client,
-    )
+    # Everything below runs with a live connection (or no client at all).
+    # Any failure here must still close the single shared client exactly
+    # once before propagating the original error.
+    try:
+        adapter = DGTDatex2IncidentAdapter(
+            url=app_settings.dgt_incidents_url,
+            timeout_seconds=app_settings.dgt_incidents_timeout_seconds,
+            max_bytes=app_settings.dgt_incidents_max_bytes,
+        )
+        ingestion = IngestionService(
+            incident_repo=incident_repo,
+            source_status_repo=source_status_repo,
+            adapter=adapter,
+            stale_after_seconds=app_settings.dgt_incidents_stale_after_seconds,
+        )
+        camera_adapter = DGTCameraAdapter(
+            url=app_settings.dgt_cameras_url,
+            timeout_seconds=app_settings.dgt_cameras_timeout_seconds,
+            max_bytes=app_settings.dgt_cameras_max_bytes,
+        )
+        camera_ingestion = CameraIngestionService(
+            camera_repo=camera_repo,
+            source_status_repo=source_status_repo,
+            adapter=camera_adapter,
+            stale_after_seconds=app_settings.dgt_cameras_stale_after_seconds,
+        )
+        return Services(
+            incident_repo=incident_repo,
+            camera_repo=camera_repo,
+            source_status_repo=source_status_repo,
+            ingestion=ingestion,
+            camera_ingestion=camera_ingestion,
+            mongo_client=mongo_client,
+        )
+    except Exception:
+        _close_quietly(mongo_client)
+        raise
 
 
 def _services(request: Request) -> Services:
@@ -287,12 +303,7 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         finally:
             # Always close the shared MongoDB client on shutdown, including
             # when startup fails after the client was created. No-op for memory.
-            client = services.mongo_client
-            if client is not None:
-                try:
-                    client.close()
-                except Exception:
-                    logger.warning("mongo.close_failed")
+            _close_quietly(services.mongo_client)
 
     app = FastAPI(
         title="Nomecontroles API",
