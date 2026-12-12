@@ -55,6 +55,15 @@ apps/web/src/
 - Filters (incident type/province/road/freshness, camera province/road) apply to markers and counts; records without geometry stay available via `/incidencias`.
 - Selection survives refreshes while the record exists; network errors keep last-good data with an explicit warning.
 
+### Geolocation and nearby ("Cerca de mí")
+
+- On-demand browser Geolocation only (never on entry, no tracking): a floating control requests the position, centers the map (zoom ≥ 12) and shows a distinct user dot + accuracy disc. Re-tapping recenters. States: idle/requesting/available/denied/unavailable.
+- Radius selector (1/5/10/25/50 km) + proximity toggle: narrows markers, counts and a distance-sorted nearby list (incident/camera rows reuse the existing selection + detail panel). Combines with all active filters. Incidents without valid geometry are never assigned a distance.
+- Distances use Haversine on real coordinates; incident LineStrings use the representative midpoint from `incident-geo.ts`.
+- "Mi zona" fallback without GPS permission: pick a province; the center is the mean of that province's real camera positions, explicitly labeled approximate — no geocoding service, no invented localities.
+- Privacy by design: coordinates live only in browser memory for the session. Never sent to the backend, never stored in MongoDB/localStorage/cookies, never logged, never placed in URLs. The map instance is created once; position updates flow through GeoJSON `setData`.
+- Limitations: browser permission model (HTTPS/localhost), GPS accuracy varies indoors, zone centers are data-derived approximations.
+
 ## Phase 3 — implemented (backend incidents, local dev)
 
 Implemented in `apps/api/` (no deployment):
