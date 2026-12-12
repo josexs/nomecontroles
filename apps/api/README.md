@@ -29,7 +29,7 @@ Por defecto, si `MONGODB_URI` está vacío, la API usa un repositorio en memoria
 ```bash
 cd apps/api
 source .venv/bin/activate
-uvicorn nomecontroles_api.api.app:app --reload --port 8000
+uvicorn --factory nomecontroles_api.api.app:create_app --reload --port 8000
 ```
 
 API: `http://localhost:8000`  

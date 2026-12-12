@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from unittest import mock
+from unittest import mock
 
 import mongomock
 import pytest
@@ -47,6 +49,34 @@ def mongo_client(monkeypatch):
     return client
 
 
+def _seed_cameras(repo, n: int = 3):
+    from nomecontroles_api.adapters.dgt_cameras import SOURCE_KEY
+
+    now = datetime(2026, 12, 12, 10, 0, tzinfo=timezone.utc)
+    roads = ["A-62", "A-62", "AP-6"]
+    for i in range(n):
+        repo.upsert_cameras(
+            SOURCE_KEY,
+            [
+                Camera(
+                    id=f"dgtcam:{i}",
+                    sourceId=str(i),
+                    name=f"{roads[i]} · test",
+                    road=roads[i],
+                    province="BURGOS",
+                    direction="negative",
+                    status="unknown",
+                    geometry=GeoJSONGeometry(type="Point", coordinates=[-3.9, 42.2 + i * 0.01]),
+                    source=SourceRef(name="DGT (NAP DATEX2 v3.7 cameras)", kind="official"),
+                    observedAt=now,
+                    lastUpdateAt=now,
+                    freshness="live",
+                    raw={},
+                )
+            ],
+        )
+
+
 def _seed_incidents(repo):
     from nomecontroles_api.adapters.dgt_datex2 import SOURCE_KEY
 
@@ -81,10 +111,11 @@ def _seed_incidents(repo):
 
 def test_memory_selected_when_no_uri():
     app = create_app(_settings())
-    assert isinstance(app.state.incident_repo, InMemoryIncidentRepository)
-    assert isinstance(app.state.camera_repo, InMemoryCameraRepository)
-    assert isinstance(app.state.source_status_repo, InMemorySourceStatusRepository)
-    assert app.state.mongo_client is None
+    with TestClient(app):
+        assert isinstance(app.state.services.incident_repo, InMemoryIncidentRepository)
+        assert isinstance(app.state.services.camera_repo, InMemoryCameraRepository)
+        assert isinstance(app.state.services.source_status_repo, InMemorySourceStatusRepository)
+        assert app.state.services.mongo_client is None
 
 
 def test_mongo_selected_when_uri_configured(mongo_client, monkeypatch):
@@ -102,17 +133,20 @@ def test_mongo_selected_when_uri_configured(mongo_client, monkeypatch):
     # build_services imports create_mongo_client inside repositories.mongo,
     # so patching the mongo module attribute is enough.
     app = create_app(_settings(MONGODB_URI="mongodb://testhost:27017/db"))
-    assert seen["uri"] == "mongodb://testhost:27017/db"
-    assert isinstance(app.state.incident_repo, MongoIncidentRepository)
-    assert isinstance(app.state.camera_repo, MongoCameraRepository)
-    assert isinstance(app.state.source_status_repo, MongoSourceStatusRepository)
-    assert app.state.mongo_client is not None
+    with TestClient(app):
+        assert seen["uri"] == "mongodb://testhost:27017/db"
+        assert isinstance(app.state.services.incident_repo, MongoIncidentRepository)
+        assert isinstance(app.state.services.camera_repo, MongoCameraRepository)
+        assert isinstance(app.state.services.source_status_repo, MongoSourceStatusRepository)
+        assert app.state.services.mongo_client is not None
 
 
 # 3. No silent fallback ------------------------------------------------------
 
 
 class _FailingClient:
+    closed = 0
+
     def __init__(self, *args, **kwargs):
         pass
 
@@ -127,139 +161,121 @@ class _FailingClient:
         raise AssertionError("must fail before touching any database")
 
     def close(self):
-        pass
+        type(self).closed += 1
 
 
 def test_unreachable_mongo_fails_fast_without_secrets(monkeypatch):
     monkeypatch.setattr(mongo_module, "create_mongo_client", _FailingClient)
     uri = "mongodb://secretuser:S3cr3t@example.mongo.test:27017/db"
+    app = create_app(_settings(MONGODB_URI=uri))
     with pytest.raises(RuntimeError) as exc:
-        create_app(_settings(MONGODB_URI=uri))
+        with TestClient(app):
+            pass
     message = str(exc.value)
     assert "example.mongo.test" in message  # host only, for diagnostics
     assert "secretuser" not in message
     assert "S3cr3t" not in message
     assert "mongodb://" not in message
+    # The partially created client was closed during startup failure.
+    assert _FailingClient.closed >= 1
 
 
 def test_production_without_uri_refuses_memory():
+    app = create_app(_settings(APP_ENV="production", MONGODB_URI=""))
     with pytest.raises(RuntimeError, match="MONGODB_URI is required"):
-        create_app(_settings(APP_ENV="production", MONGODB_URI=""))
+        with TestClient(app):
+            pass
 
 
-# 4. Indexes -----------------------------------------------------------------
+# 4. Indexes ------------------------------------------------------------------
 
 
 def test_mongo_indexes_created(mongo_client):
     app = create_app(_settings(MONGODB_URI="mongodb://testhost:27017/db"))
-    db = app.state.mongo_client[TEST_DB]
+    with TestClient(app):
+        db = app.state.services.mongo_client[TEST_DB]
 
-    cam_indexes = db["cameras"].index_information()
-    assert any(
-        info.get("unique") and ("source.name", 1) in info["key"] and ("sourceId", 1) in info["key"]
-        for info in cam_indexes.values()
-    ), cam_indexes
-    assert any(("geometry", "2dsphere") in info["key"] for info in cam_indexes.values()), cam_indexes
+        cam_indexes = db["cameras"].index_information()
+        assert any(info.get("unique") and ("source.name", 1) in info["key"] and ("sourceId", 1) in info["key"] for info in cam_indexes.values()), cam_indexes
+        assert any(("geometry", "2dsphere") in info["key"] for info in cam_indexes.values()), cam_indexes
 
-    inc_indexes = db["incidents"].index_information()
-    assert any(info.get("unique") for info in inc_indexes.values()), inc_indexes
-    assert any(("geometry", "2dsphere") in info["key"] for info in inc_indexes.values()), inc_indexes
+        inc_indexes = db["incidents"].index_information()
+        assert any(info.get("unique") for info in inc_indexes.values()), inc_indexes
+        assert any(("geometry", "2dsphere") in info["key"] for info in inc_indexes.values()), inc_indexes
 
-    status_indexes = db["source_status"].index_information()
-    assert any(info.get("unique") for info in status_indexes.values()), status_indexes
+        status_indexes = db["source_status"].index_information()
+        assert any(info.get("unique") for info in status_indexes.values()), status_indexes
 
 
-# 5-6. Idempotent upserts ----------------------------------------------------
+# 5-6. Idempotent upserts -----------------------------------------------------
 
 
 def test_camera_upsert_idempotent_on_mongo(mongo_client):
     app = create_app(_settings(MONGODB_URI="mongodb://testhost:27017/db"))
-    repo = app.state.camera_repo
-    _seed_cameras_memory(repo)
-    _seed_cameras_memory(repo)
-    _items, total = repo.list_cameras(limit=10, offset=0)
-    assert total == 3
-
-
-def _seed_cameras_memory(repo):
-    now = datetime(2026, 12, 12, 10, 0, tzinfo=timezone.utc)
-    roads = ["A-62", "A-62", "AP-6"]
-    for i in range(3):
-        repo.upsert_cameras(
-            CAM_SOURCE_KEY,
-            [
-                Camera(
-                    id=f"dgtcam:{i}",
-                    sourceId=str(i),
-                    name=f"{roads[i]} · test",
-                    road=roads[i],
-                    province="BURGOS",
-                    direction="negative",
-                    status="unknown",
-                    geometry=GeoJSONGeometry(type="Point", coordinates=[-3.9, 42.2 + i * 0.01]),
-                    source=SourceRef(name="DGT (NAP DATEX2 v3.7 cameras)", kind="official"),
-                    observedAt=now,
-                    lastUpdateAt=now,
-                    freshness="live",
-                    raw={},
-                )
-            ],
-        )
+    with TestClient(app):
+        repo = app.state.services.camera_repo
+        _seed_cameras(repo)
+        _seed_cameras(repo)
+        _items, total = repo.list_cameras(limit=10, offset=0)
+        assert total == 3
 
 
 def test_incident_upsert_idempotent_on_mongo(mongo_client):
     app = create_app(_settings(MONGODB_URI="mongodb://testhost:27017/db"))
-    repo = app.state.incident_repo
-    _seed_incidents(repo)
-    _seed_incidents(repo)
-    _items, total = repo.list_incidents(limit=10, offset=0)
-    assert total == 1
+    with TestClient(app):
+        repo = app.state.services.incident_repo
+        _seed_incidents(repo)
+        _seed_incidents(repo)
+        _items, total = repo.list_incidents(limit=10, offset=0)
+        assert total == 1
 
 
-# 7. Source status persistence -----------------------------------------------
+# 7. Source status persistence -------------------------------------------------
 
 
 def test_source_status_persists(mongo_client):
     from nomecontroles_api.domain.models import SourceStatus
 
     app = create_app(_settings(MONGODB_URI="mongodb://testhost:27017/db"))
-    now = datetime(2026, 12, 12, 10, 0, tzinfo=timezone.utc)
-    app.state.source_status_repo.upsert(
-        SourceStatus(
-            sourceKey=CAM_SOURCE_KEY,
-            name="DGT (NAP DATEX2 v3.7 cameras)",
-            kind="official",
-            url="https://nap.dgt.es/en/dataset/camaras-dgt-datex2-v3-7",
-            enabled=True,
-            lastAttemptAt=now,
-            lastSuccessAt=now,
-            lastRunStatus="ok",
-            freshness="live",
-            staleAfterSeconds=7200,
+    with TestClient(app):
+        now = datetime(2026, 12, 12, 10, 0, tzinfo=timezone.utc)
+        app.state.services.source_status_repo.upsert(
+            SourceStatus(
+                sourceKey=CAM_SOURCE_KEY,
+                name="DGT (NAP DATEX2 v3.7 cameras)",
+                kind="official",
+                url="https://nap.dgt.es/en/dataset/camaras-dgt-datex2-v3-7",
+                enabled=True,
+                lastAttemptAt=now,
+                lastSuccessAt=now,
+                lastRunStatus="ok",
+                freshness="live",
+                staleAfterSeconds=7200,
+            )
         )
-    )
-    stored = app.state.source_status_repo.get(CAM_SOURCE_KEY)
-    assert stored is not None
-    assert stored.lastRunStatus == "ok"
-    assert stored.lastSuccessAt == now
-    assert [s.sourceKey for s in app.state.source_status_repo.list()] == [CAM_SOURCE_KEY]
+        stored = app.state.services.source_status_repo.get(CAM_SOURCE_KEY)
+        assert stored is not None
+        assert stored.lastRunStatus == "ok"
+        assert stored.lastSuccessAt == now
+        assert [s.sourceKey for s in app.state.services.source_status_repo.list()] == [CAM_SOURCE_KEY]
 
 
-# 8. Pagination and filters ---------------------------------------------------
+# 8. Pagination and filters ----------------------------------------------------
 
 
 def test_pagination_and_filters_on_mongo(mongo_client):
     app = create_app(_settings(MONGODB_URI="mongodb://testhost:27017/db"))
-    _seed_cameras_memory(app.state.camera_repo)
-
-    _items, total = app.state.camera_repo.list_cameras(road="A-62")
-    assert total == 2
-    _items, total = app.state.camera_repo.list_cameras(road="a-62", province="burgos")
-    assert total == 2
-    page1, total = app.state.camera_repo.list_cameras(limit=2, offset=0)
-    page2, _total2 = app.state.camera_repo.list_cameras(limit=2, offset=2)
-    assert total == 3
-    assert {c.sourceId for c in page1} | {c.sourceId for c in page2} == {"0", "1", "2"}
+    with TestClient(app):
+        repo = app.state.services.camera_repo
+        _seed_cameras(repo)
+        _items, total = repo.list_cameras(road="A-62")
+        assert total == 2
+        _items, total = repo.list_cameras(road="a-62", province="burgos")
+        assert total == 2
+        page1, total = repo.list_cameras(limit=2, offset=0)
+        page2, _total2 = repo.list_cameras(limit=2, offset=2)
+        assert total == 3
+        assert {c.sourceId for c in page1} | {c.sourceId for c in page2} == {"0", "1", "2"}
 
 
 # 9. GeoJSON storage ------------------------------------------------------------
@@ -267,68 +283,65 @@ def test_pagination_and_filters_on_mongo(mongo_client):
 
 def test_geometries_stored_as_valid_geojson(mongo_client):
     app = create_app(_settings(MONGODB_URI="mongodb://testhost:27017/db"))
-    _seed_cameras_memory(app.state.camera_repo)
-    db = app.state.mongo_client[TEST_DB]
-    docs = list(db["cameras"].find({}))
-    assert len(docs) == 3
-    for doc in docs:
-        geom = doc["geometry"]
-        assert geom["type"] == "Point"
-        lng, lat = geom["coordinates"]
-        assert -180 <= lng <= 180 and -90 <= lat <= 90
-    # Full $near execution requires a real server; the 2dsphere index
-    # declaration above is the contract a real Atlas cluster enforces.
+    with TestClient(app):
+        _seed_cameras(app.state.services.camera_repo)
+        db = app.state.services.mongo_client[TEST_DB]
+        docs = list(db["cameras"].find({}))
+        assert len(docs) == 3
+        for doc in docs:
+            geom = doc["geometry"]
+            assert geom["type"] == "Point"
+            lng, lat = geom["coordinates"]
+            assert -180 <= lng <= 180 and -90 <= lat <= 90
+        # Full $near execution requires a real server; the 2dsphere index
+        # declaration above is the contract a real Atlas cluster enforces.
 
 
-# 10. Shutdown closes the client ----------------------------------------------
+# 10. Shutdown closes the client -------------------------------------------------
 
 
 def test_shutdown_closes_mongo_client(mongo_client):
     app = create_app(_settings(MONGODB_URI="mongodb://testhost:27017/db"))
-    calls: list = []
-    real_close = app.state.mongo_client.close
-    import unittest.mock as _mock
-
-    with _mock.patch.object(app.state.mongo_client, "close", autospec=True) as spy_close:
-        # close() is invoked with no arguments.
-        with TestClient(app):
+    with TestClient(app):
+        real_client = app.state.services.mongo_client
+        assert real_client is not None
+    with mock.patch.object(type(real_client), "close", autospec=True) as spy_close:
+        app2 = create_app(_settings(MONGODB_URI="mongodb://testhost:27017/db"))
+        with TestClient(app2):
             pass
-    spy_close.assert_called_once_with()
-    # Sanity: the spied object really is the shared client.
-    assert app.state.mongo_client is not None
+        # One client was created for app2's lifespan and closed on shutdown.
+        assert spy_close.call_count == 1
 
 
 def test_shutdown_without_mongo_is_noop():
     app = create_app(_settings())
-    assert app.state.mongo_client is None
-    with TestClient(app):
-        res = TestClient(app).get("/health")
+    assert app.state.services is None
+    with TestClient(app) as client:
+        res = client.get("/health")
         assert res.status_code == 200
 
 
-# 11. Recovery across restarts -------------------------------------------------
+# 11. Recovery across restarts ---------------------------------------------------
 
 
 def test_data_survives_app_restart(mongo_client):
-    from nomecontroles_api.api.app import Services
-
     app1 = create_app(_settings(MONGODB_URI="mongodb://testhost:27017/db"))
-    _seed_cameras_memory(app1.state.camera_repo)
-    assert isinstance(app1.state, object)
+    with TestClient(app1):
+        _seed_cameras(app1.state.services.camera_repo)
 
     # A second app instance over the same database (simulates a restart).
     app2 = create_app(_settings(MONGODB_URI="mongodb://testhost:27017/db"))
-    items, total = app2.state.camera_repo.list_cameras(limit=10, offset=0)
-    assert total == 3
-    assert {c.id for c in items} == {"dgtcam:0", "dgtcam:1", "dgtcam:2"}
+    with TestClient(app2):
+        items, total = app2.state.services.camera_repo.list_cameras(limit=10, offset=0)
+        assert total == 3
+        assert {c.id for c in items} == {"dgtcam:0", "dgtcam:1", "dgtcam:2"}
 
 
-# 12. Ingestion guarantees hold on the mongo backend ---------------------------
+# 12. Ingestion guarantees hold on the mongo backend ------------------------------
 
 
 def test_ingestion_guarantees_on_mongo(mongo_client):
     from nomecontroles_api.adapters.dgt_cameras import DGTCameraAdapter
-    from nomecontroles_api.services.camera_ingestion import CameraIngestionService
 
     sample = open("tests/fixtures/dgt_cameras_sample.xml", "rb").read()
 

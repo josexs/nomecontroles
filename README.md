@@ -90,7 +90,7 @@ Backend (`apps/api/`):
 cp .env.example .env
 uv venv --python python3 .venv && source .venv/bin/activate
 uv pip install -e ".[dev]"
-uvicorn nomecontroles_api.api.app:app --reload --port 8000
+uvicorn --factory nomecontroles_api.api.app:create_app --reload --port 8000
 python -m nomecontroles_api.ingest --once
 pytest -v
 ```

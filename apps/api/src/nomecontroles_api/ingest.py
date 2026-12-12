@@ -94,19 +94,29 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--interval must be >= 10 seconds when using --loop (safety minimum to avoid aggressive polling)")
 
     setup_logging(settings.log_level)
+    # build_services() opens connections (MongoDB ping); it is only called
+    # here, never at import time. The single shared client is always closed.
     services = build_services(settings)
-    ingestion = services.ingestion
-    camera_ingestion = services.camera_ingestion
-    svc = camera_ingestion if args.cameras else ingestion
-    run_once = svc.run_dgt_cameras_once if args.cameras else svc.run_dgt_incidents_once
+    try:
+        ingestion = services.ingestion
+        camera_ingestion = services.camera_ingestion
+        svc = camera_ingestion if args.cameras else ingestion
+        run_once = svc.run_dgt_cameras_once if args.cameras else svc.run_dgt_incidents_once
 
-    if args.once:
-        status = run_once()
-        print(status.model_dump_json(indent=2))
+        if args.once:
+            status = run_once()
+            print(status.model_dump_json(indent=2))
+            return 0
+
+        asyncio.run(svc.run_periodic(args.interval))
         return 0
-
-    asyncio.run(svc.run_periodic(args.interval))
-    return 0
+    finally:
+        client = services.mongo_client
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
 
 
 if __name__ == "__main__":
