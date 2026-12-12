@@ -124,7 +124,14 @@ def test_status_endpoint_does_not_expose_sensitive_last_error(monkeypatch):
     from nomecontroles_api.api.app import create_app
     from nomecontroles_api.core.config import Settings
 
-    app = create_app(Settings(APP_ENV="test", DGT_INCIDENTS_POLL_INTERVAL_SECONDS=0, MONGODB_URI=""))
+    app = create_app(
+        Settings(
+            APP_ENV="test",
+            DGT_INCIDENTS_POLL_INTERVAL_SECONDS=0,
+            DGT_CAMERAS_POLL_INTERVAL_SECONDS=0,
+            MONGODB_URI="",
+        )
+    )
     with TestClient(app) as client:
         # Replace ingestion adapter with one that raises sensitive error
         svc = app.state.services.ingestion
@@ -135,7 +142,8 @@ def test_status_endpoint_does_not_expose_sensitive_last_error(monkeypatch):
         res = client.get("/api/v1/status")
         assert res.status_code == 200
         body = res.json()
-        source = body["data"]["sources"][0]
+        sources = {s["sourceKey"]: s for s in body["data"]["sources"]}
+        source = sources["dgt_incidents_v37"]
         _assert_no_sensitive(source.get("lastError"))
         assert source["lastError"] == "http_error:503"
         # also ensure no sensitive URL in whole payload

@@ -151,7 +151,9 @@ class CameraIngestionService:
         interval = max(10, int(interval_seconds))
         logger.info("ingestion.loop.start source=%s interval_seconds=%s", SOURCE_KEY, interval)
         while True:
-            self.run_dgt_cameras_once()
+            # Off the event loop: a catalogue fetch with retries/backoff can
+            # take ~1 minute and must never stall serving requests.
+            await asyncio.to_thread(self.run_dgt_cameras_once)
             if stop_event is not None:
                 try:
                     await asyncio.wait_for(stop_event.wait(), timeout=interval)
