@@ -27,6 +27,11 @@ from nomecontroles_api.api.schemas import (
 from nomecontroles_api.core.config import Settings, settings as default_settings
 from nomecontroles_api.core.logging import setup_logging
 from nomecontroles_api.domain.models import compute_freshness
+from nomecontroles_api.repositories.base import (
+    CameraRepository,
+    IncidentRepository,
+    SourceStatusRepository,
+)
 from nomecontroles_api.repositories.memory import (
     InMemoryCameraRepository,
     InMemoryIncidentRepository,
@@ -34,6 +39,43 @@ from nomecontroles_api.repositories.memory import (
 )
 from nomecontroles_api.services.camera_ingestion import CameraIngestionService
 from nomecontroles_api.services.ingestion import IngestionService
+
+logger = logging.getLogger(__name__)
+
+
+def _mongo_host_for_log(uri: str) -> str:
+    """Return only the hostname for diagnostics (never credentials or full URI)."""
+    try:
+        from urllib.parse import urlparse
+
+        return urlparse(uri).hostname or "configured host"
+    except Exception:  # pragma: no cover - defensive
+        return "configured host"
+
+
+class Services:
+    """Repositories, ingestion services and (optionally) the shared Mongo client.
+
+    The client is created once per process and closed on shutdown (see the
+    lifespan handler). It is ``None`` when the in-memory backend is selected.
+    """
+
+    def __init__(
+        self,
+        *,
+        incident_repo: IncidentRepository,
+        camera_repo: CameraRepository,
+        source_status_repo: SourceStatusRepository,
+        ingestion: IngestionService,
+        camera_ingestion: CameraIngestionService,
+        mongo_client=None,
+    ) -> None:
+        self.incident_repo = incident_repo
+        self.camera_repo = camera_repo
+        self.source_status_repo = source_status_repo
+        self.ingestion = ingestion
+        self.camera_ingestion = camera_ingestion
+        self.mongo_client = mongo_client
 
 logger = logging.getLogger(__name__)
 
@@ -82,8 +124,17 @@ def _normalise_endpoint_token(value: object) -> str:
     return normalised[:200] or "unmatched_endpoint"
 
 
-def build_services(app_settings: Settings):
+def build_services(app_settings: Settings) -> Services:
     # Repositories: Mongo if configured, otherwise in-memory for local dev/tests.
+    # There is intentionally NO silent fallback: if MongoDB is configured but
+    # unreachable, startup fails explicitly instead of serving an empty
+    # in-memory store. Production additionally requires MONGODB_URI so a
+    # deploy can never look healthy while persisting nothing.
+    if app_settings.app_env == "production" and not app_settings.mongodb_uri:
+        raise RuntimeError(
+            "MONGODB_URI is required when APP_ENV=production: refusing to run "
+            "with the in-memory repository in production."
+        )
     if app_settings.mongodb_uri:
         from nomecontroles_api.repositories.mongo import (
             MongoCameraRepository,
@@ -93,6 +144,14 @@ def build_services(app_settings: Settings):
         )
 
         client = create_mongo_client(app_settings.mongodb_uri)
+        try:
+            client.admin.command("ping")
+        except Exception as exc:
+            host = _mongo_host_for_log(app_settings.mongodb_uri)
+            raise RuntimeError(
+                f"Cannot reach MongoDB at {host}: check MONGODB_URI, network "
+                "access and credentials. Refusing to fall back to memory."
+            ) from exc
         db = client[app_settings.mongodb_db]
         incident_repo = MongoIncidentRepository(db)
         camera_repo = MongoCameraRepository(db)
@@ -101,11 +160,13 @@ def build_services(app_settings: Settings):
         camera_repo.ensure_indexes()
         source_status_repo.ensure_indexes()
         logger.info("storage.backend=mongodb db=%s", app_settings.mongodb_db)
+        mongo_client = client
     else:
         incident_repo = InMemoryIncidentRepository()
         camera_repo = InMemoryCameraRepository()
         source_status_repo = InMemorySourceStatusRepository()
         logger.info("storage.backend=memory")
+        mongo_client = None
 
     adapter = DGTDatex2IncidentAdapter(
         url=app_settings.dgt_incidents_url,
@@ -129,14 +190,26 @@ def build_services(app_settings: Settings):
         adapter=camera_adapter,
         stale_after_seconds=app_settings.dgt_cameras_stale_after_seconds,
     )
-    return incident_repo, source_status_repo, ingestion, camera_repo, camera_ingestion
+    return Services(
+        incident_repo=incident_repo,
+        camera_repo=camera_repo,
+        source_status_repo=source_status_repo,
+        ingestion=ingestion,
+        camera_ingestion=camera_ingestion,
+        mongo_client=mongo_client,
+    )
 
 
 def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
     app_settings = app_settings or default_settings
     setup_logging(app_settings.log_level)
 
-    incident_repo, source_status_repo, ingestion, camera_repo, camera_ingestion = build_services(app_settings)
+    services = build_services(app_settings)
+    incident_repo = services.incident_repo
+    camera_repo = services.camera_repo
+    source_status_repo = services.source_status_repo
+    ingestion = services.ingestion
+    camera_ingestion = services.camera_ingestion
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -161,6 +234,7 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         app.state.source_status_repo = source_status_repo
         app.state.ingestion = ingestion
         app.state.camera_ingestion = camera_ingestion
+        app.state.mongo_client = services.mongo_client
         try:
             yield
         finally:
@@ -171,6 +245,13 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
                     await task
                 except Exception:
                     pass
+            # Close the shared MongoDB client on shutdown (no-op for memory).
+            client = app.state.mongo_client
+            if client is not None:
+                try:
+                    client.close()
+                except Exception:
+                    logger.warning("mongo.close_failed")
 
     app = FastAPI(
         title="Nomecontroles API",
@@ -186,6 +267,7 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
     app.state.source_status_repo = source_status_repo
     app.state.ingestion = ingestion
     app.state.camera_ingestion = camera_ingestion
+    app.state.mongo_client = services.mongo_client
 
     app.add_middleware(
         CORSMiddleware,

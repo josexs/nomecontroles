@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from pydantic import Field
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -18,7 +18,12 @@ class Settings(BaseSettings):
     )
 
     mongodb_uri: str = Field(default="", alias="MONGODB_URI")
-    mongodb_db: str = Field(default="nomecontroles", alias="MONGODB_DB")
+    # Canonical database name variable is MONGODB_DATABASE; MONGODB_DB is
+    # accepted as a legacy fallback.
+    mongodb_db: str = Field(
+        default="nomecontroles",
+        validation_alias=AliasChoices("MONGODB_DATABASE", "MONGODB_DB"),
+    )
 
     dgt_incidents_url: str = Field(
         default="https://nap.dgt.es/datex2/v3/dgt/SituationPublication/datex2_v37.xml",
