@@ -52,14 +52,6 @@ const DEFAULT_ROAD_CONTRAST: RoadContrastOverride[] = [
       "line-width": ["interpolate", ["linear"], ["zoom"], 6, 1, 8, 2.5],
     },
   },
-  {
-    layer: "highway_motorway_inner",
-    paint: {
-      // Same ramp as the style, but fully opaque at the low-zoom stop so
-      // motorways register as light traces over the dark background.
-      "line-color": ["interpolate", ["linear"], ["zoom"], 5.8, "hsla(0,0%,85%,0.95)", 6, "#000"],
-    },
-  },
 ];
 
 function enhanceDefaultRoadContrast(map: maplibregl.Map): void {
