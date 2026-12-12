@@ -47,6 +47,15 @@ describe("getIncidents", () => {
     expect(res.mode).toBe("demo-fallback");
     expect(res.error).toContain("500");
   });
+
+  it("returns demo-fallback on timeout (aborted request)", async () => {
+    global.fetch = vi
+      .fn()
+      .mockRejectedValue(new DOMException("The operation was aborted.", "AbortError")) as unknown as typeof fetch;
+    const res = await getIncidents({ limit: 10, offset: 0 });
+    expect(res.mode).toBe("demo-fallback");
+    expect(res.items).toEqual([]);
+  });
 });
 
 describe("getIncidentById", () => {
@@ -62,6 +71,23 @@ describe("getIncidentById", () => {
 
   it("falls back on connection error", async () => {
     global.fetch = vi.fn().mockRejectedValue(new Error("timeout")) as unknown as typeof fetch;
+    const res = await getIncidentById("abc");
+    expect(res.mode).toBe("demo-fallback");
+    expect(res.item).toBeNull();
+  });
+
+  it("falls back on refused connection (fetch failed)", async () => {
+    global.fetch = vi.fn().mockRejectedValue(new TypeError("fetch failed")) as unknown as typeof fetch;
+    const res = await getIncidentById("abc");
+    expect(res.mode).toBe("demo-fallback");
+    expect(res.item).toBeNull();
+    expect(res.error).toContain("fetch failed");
+  });
+
+  it("falls back on timeout (aborted request)", async () => {
+    global.fetch = vi
+      .fn()
+      .mockRejectedValue(new DOMException("The operation was aborted.", "AbortError")) as unknown as typeof fetch;
     const res = await getIncidentById("abc");
     expect(res.mode).toBe("demo-fallback");
     expect(res.item).toBeNull();
