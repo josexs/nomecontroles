@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getSourceStatus, type DataMode, type SourceStatus } from "./api";
 import { loadAllCameras } from "./cameras";
 import { loadAllIncidentsForMap } from "./incidents";
-import { MAP_REFRESH_INTERVALS } from "./map-data";
+import { MAP_REFRESH_INTERVALS, lastSuccessOf, runRefreshCycle, INCIDENTS_SOURCE_KEY, CAMERAS_SOURCE_KEY } from "./live-refresh";
 import type { Camera, Incident } from "@/types/traffic";
 
 export interface LiveMapSnapshot {
@@ -29,22 +29,15 @@ export interface LiveMapState extends LiveMapSnapshot {
   refreshing: boolean;
 }
 
-function successOf(sources: SourceStatus[], key: string): string | null {
-  return sources.find((s) => s.sourceKey === key)?.lastSuccessAt ?? null;
-}
-
 /**
  * Keeps the SSR-loaded map data fresh from the browser.
  *
- * Strategy (compatible with the existing API, no new endpoints):
- * every `statusMs` the hook fetches `/status` (one cheap request) and only
- * reloads a source whose `lastSuccessAt` moved since the last load. This
- * yields ~90 s incident refresh and hourly camera refresh without
- * re-downloading the catalogues on every tick.
- *
- * Guarantees: never overlapping cycles, no updates after unmount, paused
- * while the tab is hidden (immediate refresh on return), last-good data
- * kept on network errors, selection-agnostic (callers re-match by id).
+ * Delegates each tick to `runRefreshCycle` (single `/status` request, then
+ * per-source reload only when `lastSuccessAt` moved). The hook only owns
+ * React state, the overlap guard, the interval, the visibility listener and
+ * the per-tick AbortController — all decision logic is unit-tested in
+ * `live-refresh.ts`. Unmount aborts the in-flight cycle; late results are
+ * never applied and never reported as an outage.
  */
 export function useLiveMapData(initial: LiveMapSnapshot): LiveMapState & { refreshNow: () => void } {
   const [state, setState] = useState<LiveMapState>(() => ({
@@ -54,9 +47,10 @@ export function useLiveMapData(initial: LiveMapSnapshot): LiveMapState & { refre
   }));
   const aliveRef = useRef(true);
   const busyRef = useRef(false);
+  const ctrlRef = useRef<AbortController | null>(null);
   const knownRef = useRef({
-    incidents: successOf(initial.sourceStatus, "dgt_incidents_v37"),
-    cameras: successOf(initial.sourceStatus, "dgt_cameras_v37"),
+    incidents: lastSuccessOf(initial.sourceStatus, INCIDENTS_SOURCE_KEY),
+    cameras: lastSuccessOf(initial.sourceStatus, CAMERAS_SOURCE_KEY),
   });
 
   const tick = useCallback(async () => {
@@ -66,49 +60,31 @@ export function useLiveMapData(initial: LiveMapSnapshot): LiveMapState & { refre
     if (aliveRef.current) {
       setState((s) => ({ ...s, refreshing: true }));
     }
+    const ctrl = new AbortController();
+    ctrlRef.current = ctrl;
     try {
-      const status = await getSourceStatus();
-      if (!aliveRef.current) return;
-      const nextInc = status.mode === "live" ? successOf(status.sources, "dgt_incidents_v37") : null;
-      const nextCam = status.mode === "live" ? successOf(status.sources, "dgt_cameras_v37") : null;
-      const wantIncidents = nextInc !== null && nextInc !== knownRef.current.incidents;
-      const wantCameras = nextCam !== null && nextCam !== knownRef.current.cameras;
-
-      let patch: Partial<LiveMapState> = { statusError: status.error };
-      if (status.mode === "live") {
-        patch = { ...patch, sourceStatus: status.sources };
-      }
-      if (wantIncidents || wantCameras) {
-        const [inc, cam] = await Promise.all([
-          wantIncidents ? loadAllIncidentsForMap() : Promise.resolve(null),
-          wantCameras ? loadAllCameras() : Promise.resolve(null),
-        ]);
-        if (!aliveRef.current) return;
-        const now = new Date().toISOString();
-        if (inc && inc.mode !== "demo-fallback") {
-          knownRef.current.incidents = nextInc;
-          patch = { ...patch, incidents: inc.incidents, total: inc.total, isTruncated: inc.isTruncated, mode: inc.mode, error: inc.apiError, lastUpdated: now };
-        } else if (inc) {
-          patch = { ...patch, error: inc.apiError ?? "Backend no disponible; se conservan los últimos datos." };
-        }
-        if (cam && cam.mode !== "demo-fallback") {
-          knownRef.current.cameras = nextCam;
-          patch = { ...patch, cameras: cam.cameras, camerasTotal: cam.total, camerasTruncated: cam.isTruncated, camerasMode: cam.mode, camerasError: cam.apiError, lastUpdated: now };
-        } else if (cam) {
-          patch = { ...patch, camerasError: cam.apiError ?? "Backend no disponible; se conservan los últimos datos." };
-        }
-      } else if (status.mode !== "live" && aliveRef.current) {
-        patch = { ...patch, statusError: status.error ?? "No se pudo contactar con la API; se conservan los últimos datos." };
-      }
-      if (aliveRef.current) {
-        setState((s) => ({ ...s, ...patch, refreshing: false }));
-      }
+      await runRefreshCycle({
+        signal: ctrl.signal,
+        isAlive: () => aliveRef.current,
+        tryAcquire: () => true,
+        release: () => {
+          busyRef.current = false;
+        },
+        known: knownRef.current,
+        getStatus: (signal) => getSourceStatus(signal),
+        loadIncidents: (signal) => loadAllIncidentsForMap(5000, signal),
+        loadCameras: (signal) => loadAllCameras(2000, signal),
+        onPatch: (patch) => {
+          if (aliveRef.current) setState((s) => ({ ...s, ...patch, refreshing: false }));
+        },
+      });
     } catch {
       if (aliveRef.current) {
         setState((s) => ({ ...s, refreshing: false, statusError: "Error de red; se conservan los últimos datos." }));
       }
     } finally {
       busyRef.current = false;
+      if (ctrlRef.current === ctrl) ctrlRef.current = null;
     }
   }, []);
 
@@ -123,6 +99,8 @@ export function useLiveMapData(initial: LiveMapSnapshot): LiveMapState & { refre
       aliveRef.current = false;
       clearInterval(id);
       document.removeEventListener("visibilitychange", onVisible);
+      ctrlRef.current?.abort();
+      ctrlRef.current = null;
     };
   }, [tick]);
 

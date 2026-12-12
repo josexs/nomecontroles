@@ -174,4 +174,29 @@ describe("loadAllCameras", () => {
     expect(res.apiError).toBe("boom");
     expect(res.isTruncated).toBe(true);
   });
+
+  it("rejects on a pre-aborted signal without fetching", async () => {
+    await expect(loadAllCameras(2000, AbortSignal.abort())).rejects.toMatchObject({ name: "AbortError" });
+    expect(mockedGetCameras).not.toHaveBeenCalled();
+  });
+
+  it("aborts mid-pagination without demo-fallback", async () => {
+    const ctrl = new AbortController();
+    const page = (from: number, n: number) =>
+      Array.from({ length: n }, (_, i) => liveCamera(`dgtcam:${from + i}`));
+    mockedGetCameras
+      .mockResolvedValueOnce({ items: page(0, 100), total: 250, limit: 100, offset: 0, mode: "live" })
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            ctrl.signal.addEventListener(
+              "abort",
+              () => reject(new DOMException("The operation was aborted.", "AbortError")),
+              { once: true },
+            );
+            queueMicrotask(() => ctrl.abort());
+          }),
+      );
+    await expect(loadAllCameras(2000, ctrl.signal)).rejects.toMatchObject({ name: "AbortError" });
+  });
 });

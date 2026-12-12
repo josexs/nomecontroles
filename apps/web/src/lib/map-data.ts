@@ -2,18 +2,6 @@ import type { Camera, FreshnessState, Incident } from "@/types/traffic";
 import { dedupeCameraMarkers } from "./camera-geo";
 import { dedupeIncidentMarkers } from "./incident-geo";
 
-/**
- * Central refresh cadence for the live map (single source of truth).
- * Mirrors the backend polling loops: incidents every ~90 s, cameras hourly.
- * The hook only reloads a source when its `lastSuccessAt` changed, so the
- * 90 s tick costs a single /status request when nothing is new.
- */
-export const MAP_REFRESH_INTERVALS = {
-  incidentsMs: 90_000,
-  camerasMs: 3_600_000,
-  statusMs: 90_000,
-} as const;
-
 export interface IncidentMapFilter {
   category?: string;
   province?: string;

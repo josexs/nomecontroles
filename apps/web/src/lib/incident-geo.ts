@@ -11,6 +11,56 @@ function isFiniteNumber(v: unknown): v is number {
   return typeof v === "number" && Number.isFinite(v);
 }
 
+type LonLat = [number, number];
+
+/**
+ * Representative point of a LineString: the point at half of the total
+ * length, interpolating inside the segment that contains it.
+ *
+ * Distances use an equirectangular approximation (dx scaled by cos(mean
+ * latitude)). For short road segments in Spain (lat 36–44°) the absolute
+ * error is negligible, and only *relative* segment lengths matter to locate
+ * the midpoint — no projection library needed. Segments are never assumed
+ * uniformly spaced. A fully degenerate line (all vertices identical) yields
+ * that vertex; an empty line yields null (never invent a position).
+ */
+export function midpointOfLineString(coords: unknown): LonLat | null {
+  if (!Array.isArray(coords) || coords.length === 0) return null;
+  const pts: LonLat[] = [];
+  for (const c of coords) {
+    if (!Array.isArray(c) || c.length < 2 || !isFiniteNumber(c[0]) || !isFiniteNumber(c[1])) return null;
+    if (c[0] < -180 || c[0] > 180 || c[1] < -90 || c[1] > 90) return null;
+    pts.push([c[0], c[1]]);
+  }
+  if (pts.length === 1) return pts[0];
+
+  const rad = Math.PI / 180;
+  const segLen: number[] = [];
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const [x1, y1] = pts[i - 1];
+    const [x2, y2] = pts[i];
+    const dx = (x2 - x1) * Math.cos((((y1 + y2) / 2) * rad));
+    const dy = y2 - y1;
+    const len = Math.hypot(dx, dy);
+    segLen.push(len);
+    total += len;
+  }
+  if (!(total > 0)) return pts[0];
+
+  let target = total / 2;
+  for (let i = 0; i < segLen.length; i++) {
+    if (target <= segLen[i]) {
+      const t = segLen[i] === 0 ? 0 : target / segLen[i];
+      const [x1, y1] = pts[i];
+      const [x2, y2] = pts[i + 1];
+      return [x1 + t * (x2 - x1), y1 + t * (y2 - y1)];
+    }
+    target -= segLen[i];
+  }
+  return pts[pts.length - 1];
+}
+
 export function getIncidentMarkerPoint(incident: Incident): IncidentMarkerPoint | null {
   const g = incident.geometry;
   if (!g) return null;
@@ -24,16 +74,10 @@ export function getIncidentMarkerPoint(incident: Incident): IncidentMarkerPoint 
       lat = coords[1];
     }
   } else if (g.type === "LineString") {
-    const coords = g.coordinates as unknown;
-    if (Array.isArray(coords) && coords.length > 0) {
-      const pts = coords.filter(
-        (p): p is [number, number] => Array.isArray(p) && p.length >= 2 && isFiniteNumber(p[0]) && isFiniteNumber(p[1]),
-      );
-      if (pts.length > 0) {
-        const mid = pts[Math.floor(pts.length / 2)];
-        lng = mid[0];
-        lat = mid[1];
-      }
+    const mid = midpointOfLineString(g.coordinates);
+    if (mid) {
+      lng = mid[0];
+      lat = mid[1];
     }
   }
 

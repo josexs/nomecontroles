@@ -90,7 +90,7 @@ describe("buildIncidentCollection/buildCameraCollection", () => {
     expect(col.features.map((f) => f.properties.id).sort()).toEqual(["1", "2"]);
     expect(col.features.find((f) => f.properties.id === "1")?.properties.color).toBe("#EF4444");
     expect(col.features.find((f) => f.properties.id === "2")?.properties.opacity).toBe(0.45);
-    expect(col.features.find((f) => f.properties.id === "2")?.geometry.coordinates).toEqual([5, 6]);
+    expect(col.features.find((f) => f.properties.id === "2")?.geometry.coordinates).toEqual([4, 5]);
 
     const cameras = [
       { id: "c1", name: "A-1", status: "unknown", geometry: { type: "Point", coordinates: [0, 1] } },
@@ -144,8 +144,10 @@ describe("map pipeline on live-shaped records", () => {
     const visible = filterIncidents(items, { freshness: "live" });
     expect(visible.map((i) => i.id)).toEqual(["1"]);
     const col = buildIncidentCollection(items);
-    // midpoint of the segment, gray for unknown severity, stale dimmed
-    expect(col.features.find((f) => f.properties.id === "1")?.geometry.coordinates).toEqual([-1.11, 41.75]);
+    // midpoint of the segment by length, gray for unknown severity, stale dimmed
+    const mid = col.features.find((f) => f.properties.id === "1")?.geometry.coordinates;
+    expect(mid?.[0]).toBeCloseTo(-1.105, 9);
+    expect(mid?.[1]).toBeCloseTo(41.725, 9);
     expect(col.features.find((f) => f.properties.id === "1")?.properties.color).toBe("#9CA3AF");
     expect(col.features.find((f) => f.properties.id === "2")?.properties.opacity).toBe(0.45);
   });
