@@ -1,0 +1,158 @@
+import type { Camera, FreshnessState, Incident } from "@/types/traffic";
+import { dedupeCameraMarkers } from "./camera-geo";
+import { dedupeIncidentMarkers } from "./incident-geo";
+
+/**
+ * Central refresh cadence for the live map (single source of truth).
+ * Mirrors the backend polling loops: incidents every ~90 s, cameras hourly.
+ * The hook only reloads a source when its `lastSuccessAt` changed, so the
+ * 90 s tick costs a single /status request when nothing is new.
+ */
+export const MAP_REFRESH_INTERVALS = {
+  incidentsMs: 90_000,
+  camerasMs: 3_600_000,
+  statusMs: 90_000,
+} as const;
+
+export interface IncidentMapFilter {
+  category?: string;
+  province?: string;
+  road?: string;
+  /** Freshness as computed by the API on read (live | stale). */
+  freshness?: Extract<FreshnessState, "live" | "stale">;
+}
+
+export interface CameraMapFilter {
+  province?: string;
+  road?: string;
+}
+
+function equalsIgnoreCase(a: string | null | undefined, b: string): boolean {
+  return (a ?? "").toLowerCase() === b.toLowerCase();
+}
+
+export function filterIncidents(incidents: Incident[], filter: IncidentMapFilter): Incident[] {
+  return incidents.filter((i) => {
+    if (filter.category && i.category !== filter.category) return false;
+    if (filter.province && !equalsIgnoreCase(i.province, filter.province)) return false;
+    if (filter.road && !equalsIgnoreCase(i.road, filter.road)) return false;
+    if (filter.freshness && i.freshness !== filter.freshness) return false;
+    return true;
+  });
+}
+
+export function filterCameras(cameras: Camera[], filter: CameraMapFilter): Camera[] {
+  return cameras.filter((c) => {
+    if (filter.province && !equalsIgnoreCase(c.province, filter.province)) return false;
+    if (filter.road && !equalsIgnoreCase(c.road, filter.road)) return false;
+    return true;
+  });
+}
+
+function sortedUnique(values: Array<string | null | undefined>): string[] {
+  return Array.from(new Set(values.filter((v): v is string => !!v && v.trim().length > 0))).sort((a, b) =>
+    a.localeCompare(b, "es"),
+  );
+}
+
+export function incidentFilterOptions(incidents: Incident[]): {
+  categories: string[];
+  provinces: string[];
+  roads: string[];
+} {
+  return {
+    categories: sortedUnique(incidents.map((i) => i.category)),
+    provinces: sortedUnique(incidents.map((i) => i.province)),
+    roads: sortedUnique(incidents.map((i) => i.road)),
+  };
+}
+
+export function cameraFilterOptions(cameras: Camera[]): { provinces: string[]; roads: string[] } {
+  return {
+    provinces: sortedUnique(cameras.map((c) => c.province)),
+    roads: sortedUnique(cameras.map((c) => c.road)),
+  };
+}
+
+export type MapFeatureProperties = {
+  id: string;
+  kind: "incident" | "camera";
+  label: string;
+  /** Precomputed paint color (severity for incidents, info-blue for cameras). */
+  color: string;
+  /** 1 = live, 0.45 = stale/unavailable (drives circle-opacity). */
+  opacity: number;
+  severity?: string;
+  status?: string;
+};
+
+export interface MapFeatureCollection {
+  type: "FeatureCollection";
+  features: Array<{
+    type: "Feature";
+    geometry: { type: "Point"; coordinates: [number, number] };
+    properties: MapFeatureProperties;
+  }>;
+}
+
+export function incidentSeverityColor(severity: Incident["severity"]): string {
+  switch (severity) {
+    case "critical":
+      return "#EF4444";
+    case "moderate":
+      return "#FF6B35";
+    case "minor":
+      return "#F59E0B";
+    case "unknown":
+      return "#9CA3AF";
+    default:
+      return "#38BDF8";
+  }
+}
+
+/** Incidents with valid coordinates, deduplicated, as a clustered-source-ready collection. */
+export function buildIncidentCollection(incidents: Incident[]): MapFeatureCollection {
+  return {
+    type: "FeatureCollection",
+    features: dedupeIncidentMarkers(incidents).map((p) => ({
+      type: "Feature",
+      geometry: { type: "Point", coordinates: [p.lng, p.lat] },
+      properties: {
+        id: p.id,
+        kind: "incident",
+        label: p.incident.road,
+        color: incidentSeverityColor(p.incident.severity),
+        opacity: p.incident.freshness === "stale" ? 0.45 : 1,
+        severity: p.incident.severity,
+        status: p.incident.status,
+      },
+    })),
+  };
+}
+
+export function buildCameraCollection(cameras: Camera[]): MapFeatureCollection {
+  return {
+    type: "FeatureCollection",
+    features: dedupeCameraMarkers(cameras).map((p) => ({
+      type: "Feature",
+      geometry: { type: "Point", coordinates: [p.lng, p.lat] },
+      properties: {
+        id: p.id,
+        kind: "camera",
+        label: p.camera.name,
+        color: "#38BDF8",
+        opacity: 1,
+        status: p.camera.status,
+      },
+    })),
+  };
+}
+
+/**
+ * Re-match the selected record after a data refresh. Returns the same id
+ * when it still exists (selection preserved), otherwise null (clear it).
+ */
+export function reselectAfterRefresh<T extends { id: string }>(items: T[], selectedId: string | null): string | null {
+  if (!selectedId) return null;
+  return items.some((i) => i.id === selectedId) ? selectedId : null;
+}
