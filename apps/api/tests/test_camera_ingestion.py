@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import httpx
 
 from nomecontroles_api.adapters.dgt_cameras import DGTCameraAdapter
@@ -86,3 +88,33 @@ def test_camera_ingestion_failure_keeps_previous_and_reports_safe_error():
     stored = status_repo.get("dgt_cameras_v37")
     assert stored is not None
     assert stored.lastRunStatus == "error"
+
+
+def test_fresh_camera_is_live_and_ages_past_threshold():
+    from datetime import timedelta
+
+    from nomecontroles_api.domain.models import compute_freshness
+
+    now = datetime(2026, 12, 12, 12, 0, tzinfo=timezone.utc)
+    assert compute_freshness(last_success_at=now, stale_after_seconds=7200, now=now) == "live"
+    within = now - timedelta(hours=1, minutes=59)
+    assert compute_freshness(last_success_at=within, stale_after_seconds=7200, now=now) == "live"
+    over = now - timedelta(hours=2, minutes=1)
+    assert compute_freshness(last_success_at=over, stale_after_seconds=7200, now=now) == "stale"
+    assert compute_freshness(last_success_at=None, stale_after_seconds=7200, now=now) == "unavailable"
+
+
+def test_failed_ingest_preserves_last_successful_observation():
+    svc, _repo, status_repo, _adapter = make_service([SAMPLE, TimeoutError("boom"), TimeoutError("boom"), TimeoutError("boom")])
+    ok_status = svc.run_dgt_cameras_once()
+    assert ok_status.lastRunStatus == "ok"
+    assert ok_status.lastSuccessAt is not None
+    assert ok_status.freshness == "live"
+
+    err_status = svc.run_dgt_cameras_once()
+    assert err_status.lastRunStatus == "error"
+    # observedAt must NOT be refreshed by the failed run.
+    assert err_status.lastSuccessAt == ok_status.lastSuccessAt
+    stored = status_repo.get("dgt_cameras_v37")
+    assert stored is not None
+    assert stored.lastSuccessAt == ok_status.lastSuccessAt

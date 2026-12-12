@@ -142,3 +142,56 @@ def test_admin_camera_ingest_rejects_missing_key():
     client = TestClient(make_app(ADMIN_INGEST_ENABLED=True, ADMIN_INGEST_KEY="secret"))
     res = client.post("/api/v1/admin/ingest/dgt-cameras")
     assert res.status_code == 403
+
+
+def _seed_camera_with_observed_at(app, camera_id: str, observed_at):
+    repo = app.state.camera_repo
+    now = datetime(2026, 12, 12, 12, 0, tzinfo=timezone.utc)
+    repo.upsert_cameras(
+        "dgt_cameras_v37",
+        [
+            Camera(
+                id=camera_id,
+                sourceId=camera_id,
+                name="A-62 \u00b7 test",
+                road="A-62",
+                province="BURGOS",
+                direction="negative",
+                status="unknown",
+                geometry=GeoJSONGeometry(type="Point", coordinates=[-3.9, 42.2]),
+                source=SourceRef(name="DGT (NAP DATEX2 v3.7 cameras)", kind="official"),
+                observedAt=observed_at,
+                lastUpdateAt=now,
+                freshness="live",
+                raw={},
+            )
+        ],
+    )
+
+
+def test_default_threshold_matches_hourly_feed_cadence():
+    # Default DGT_CAMERAS_STALE_AFTER_SECONDS is 7200 (2h).
+    assert Settings().dgt_cameras_stale_after_seconds == 7200
+    app = make_app()
+    from datetime import timedelta
+
+    # Anchor to the real clock: freshness is computed on read with now().
+    now = datetime.now(timezone.utc)
+    _seed_camera_with_observed_at(app, "dgtcam:fresh", now - timedelta(minutes=10))
+    _seed_camera_with_observed_at(app, "dgtcam:within", now - timedelta(hours=1, minutes=59))
+    _seed_camera_with_observed_at(app, "dgtcam:over", now - timedelta(hours=2, minutes=1))
+    client = TestClient(app)
+
+    assert client.get("/api/v1/cameras/dgtcam:fresh").json()["data"]["freshness"] == "live"
+    assert client.get("/api/v1/cameras/dgtcam:within").json()["data"]["freshness"] == "live"
+    assert client.get("/api/v1/cameras/dgtcam:over").json()["data"]["freshness"] == "stale"
+
+
+def test_explicit_threshold_is_honored():
+    app = make_app(DGT_CAMERAS_STALE_AFTER_SECONDS=60)
+    from datetime import timedelta
+
+    now = datetime.now(timezone.utc)
+    _seed_camera_with_observed_at(app, "dgtcam:old", now - timedelta(minutes=5))
+    client = TestClient(app)
+    assert client.get("/api/v1/cameras/dgtcam:old").json()["data"]["freshness"] == "stale"

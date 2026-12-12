@@ -55,6 +55,8 @@ Ejecución única de cámaras (catálogo independiente, metadatos sin imágenes)
 python -m nomecontroles_api.ingest --once --cameras
 ```
 
+La ingesta de cámaras es independiente de la de incidencias (misma política conservadora; sin ingesta automática por defecto). Las imágenes no se descargan ni se exponen nunca. La frescura del catálogo usa un umbral acorde a su cadencia horaria (`DGT_CAMERAS_STALE_AFTER_SECONDS`, `7200` por defecto = 2 h, configurable por entorno): antigüedad de observación, no disponibilidad operativa.
+
 Bucle periódico (solo si lo habilitas explícitamente, ejemplo 90s; mínimo 10s por seguridad):
 
 ```bash

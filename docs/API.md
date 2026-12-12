@@ -62,6 +62,11 @@ Every time-sensitive object should expose:
 - `observedAt`: when Nomecontroles last observed this record in a successful feed fetch/parse (or null). **Not** the DGT's own modification timestamp.
 - `freshness`: `live | stale | unavailable | demo` = age of Nomecontroles' last observation (`observedAt`) vs stale threshold. It is **not** independent confirmation that the incident is still active/valid on the road.
 
+Stale thresholds are per source and follow the source publication cadence (configurable per environment):
+- Incidents (`DGT_INCIDENTS_STALE_AFTER_SECONDS`, default `300`): the SituationPublication feed refreshes roughly every minute.
+- Cameras (`DGT_CAMERAS_STALE_AFTER_SECONDS`, default `7200` = 2h): the DevicePublication catalogue refreshes roughly hourly. Freshness here describes catalogue observation age — **not** whether an individual camera is operational (the feed provides no operational status; camera `status` stays `unknown`).
+- A failed ingestion never refreshes `observedAt`: the previous successful observation (and its `lastSuccessAt`) is preserved, so records age into `stale` honestly instead of appearing freshly confirmed.
+
 Source status uses:
 - `lastSuccessAt`: last successful feed download+parse by Nomecontroles.
 - `lastErrorAt`/`lastError`: last failed attempt (sanitized).

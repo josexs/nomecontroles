@@ -13,7 +13,6 @@ class InMemoryIncidentRepository:
 
     def _key(self, source_name: str, source_id: str) -> str:
         return f"{source_name}|{source_id}"
-
     def upsert_incidents(self, source_key: str, incidents: list[Incident]) -> dict[str, int]:
         inserted = 0
         updated = 0
@@ -97,7 +96,6 @@ class InMemoryCameraRepository:
 
     def _key(self, source_name: str, source_id: str) -> str:
         return f"{source_name}|{source_id}"
-
     def upsert_cameras(self, source_key: str, cameras: list[Camera]) -> dict[str, int]:
         inserted = 0
         updated = 0
@@ -122,7 +120,7 @@ class InMemoryCameraRepository:
         items = list(self._items.values())
         if road:
             r = road.lower()
-            items = [i for i in items if i.road.lower() == r or r in i.road.lower()]
+            items = [i for i in items if i.road.lower() == r]
         if province:
             p = province.lower()
             items = [i for i in items if (i.province or "").lower() == p]

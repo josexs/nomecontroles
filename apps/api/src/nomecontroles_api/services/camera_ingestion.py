@@ -30,7 +30,7 @@ class CameraIngestionService:
         camera_repo: CameraRepository,
         source_status_repo: SourceStatusRepository,
         adapter: DGTCameraAdapter,
-        stale_after_seconds: int = 300,
+        stale_after_seconds: int = 7200,
     ) -> None:
         self.camera_repo = camera_repo
         self.source_status_repo = source_status_repo

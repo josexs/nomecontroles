@@ -78,6 +78,12 @@ def _valid_point(lat: Optional[float], lon: Optional[float]) -> bool:
 class DGTCameraAdapter:
     """Fetch and normalize the DGT DATEX2 v3.7 camera catalog (metadata only).
 
+    Download hardening: the HTTP body is read in bounded chunks and rejected
+    as soon as it exceeds ``max_bytes`` (no unbounded buffering). Parsing
+    itself is whole-document (``ET.fromstring`` on the bounded buffer, via
+    defusedxml): this is NOT incremental/streaming XML parsing, which is
+    unnecessary at these sizes (feed ~4 MB, cap 15 MB default).
+
     Image URLs published by the feed are deliberately ignored: displaying,
     caching or redistributing camera images has not been validated
     (see docs/DATA-SOURCES.md). Only device metadata is normalized.
