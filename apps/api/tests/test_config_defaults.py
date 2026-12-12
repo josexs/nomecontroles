@@ -73,7 +73,8 @@ def test_app_lifespan_starts_both_polling_loops_with_configured_intervals(monkey
 
 
 def test_lifespan_waits_for_polling_tasks_before_mongo_close(monkeypatch):
-    # Regression guard: shutdown cancels loops and waits for them (no fire-and-forget).
+    # Regression guard: shutdown waits for the loops (stop_event + gather),
+    # it never fire-and-forgets them and never cancels an in-flight cycle.
     import asyncio
 
     from nomecontroles_api.services.camera_ingestion import CameraIngestionService
@@ -87,7 +88,11 @@ def test_lifespan_waits_for_polling_tasks_before_mongo_close(monkeypatch):
         return await real_gather(*args, **kwargs)
 
     async def hanging_run_periodic(self, interval_seconds, stop_event=None):
-        await asyncio.sleep(60)
+        # Mirror the real loops: block until the shutdown wakes us.
+        if stop_event is not None:
+            await stop_event.wait()
+        else:
+            await asyncio.sleep(60)
 
     monkeypatch.setattr(asyncio, "gather", counting_gather)
     monkeypatch.setattr(IngestionService, "run_periodic", hanging_run_periodic)

@@ -313,7 +313,7 @@ def test_shutdown_closes_mongo_client(mongo_client):
         assert spy_close.call_count == 1
 
 
-def test_shutdown_with_active_pollers_cancels_loops_and_closes_once(mongo_client, monkeypatch):
+def test_shutdown_with_active_pollers_waits_for_loops_and_closes_once(mongo_client, monkeypatch):
     import asyncio
     import time
 
@@ -326,7 +326,11 @@ def test_shutdown_with_active_pollers_cancels_loops_and_closes_once(mongo_client
     async def fake_run_periodic(self, interval_seconds, stop_event=None):
         started.append(type(self).__name__)
         try:
-            await asyncio.Event().wait()
+            # Mirror the real loops: wake on stop_event, never hang shutdown.
+            if stop_event is not None:
+                await stop_event.wait()
+            else:
+                await asyncio.Event().wait()
         finally:
             finished.append(type(self).__name__)
 

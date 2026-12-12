@@ -285,17 +285,25 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
             try:
                 yield
             finally:
+                # Cooperative shutdown: wake the loops and wait for them to
+                # finish on their own. An in-flight ingestion runs inside a
+                # worker thread (asyncio.to_thread): cancelling the asyncio
+                # task would NOT stop that thread, so gather() could return
+                # while the thread still uses the repositories and the MongoDB
+                # client below would close too early. Waiting for natural
+                # termination guarantees no ingestion thread outlives the
+                # client. Network timeouts plus the retry cap keep every
+                # cycle bounded, so this wait cannot hang forever.
                 stop_event.set()
-                # Cancel every periodic loop first, then wait for all of them.
+                # Waiting gathers every loop without cancelling any of them.
                 # asyncio.gather(..., return_exceptions=True) ensures one
                 # misbehaving task never prevents waiting for the others.
-                for task in tasks:
-                    task.cancel()
                 if tasks:
                     results = await asyncio.gather(*tasks, return_exceptions=True)
                     for result in results:
                         if isinstance(result, asyncio.CancelledError):
-                            # Expected: our own cancellation during shutdown.
+                            # Only if something external cancelled a loop; our
+                            # own shutdown never cancels anymore.
                             continue
                         if isinstance(result, BaseException):
                             # Real task failure: visible, sanitized (type only,
