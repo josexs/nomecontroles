@@ -91,9 +91,14 @@ export function pickPrimaryCameraSource(sources: SourceStatus[]): SourceStatus |
  * Loads the whole camera catalog with a defensive upper bound.
  * The catalog is small (~2000 devices); callers showing counts must use
  * `total` and warn when `isTruncated` is true.
+ *
+ * Pages are fetched in parallel batches: the backend caps `limit` at 100,
+ * so throughput comes from concurrency, not page size. Order is preserved
+ * (Promise.all resolves in input order per batch).
  */
 export async function loadAllCameras(maxItems = 2000): Promise<CamerasViewData & { isTruncated: boolean }> {
   const pageSize = 100;
+  const concurrency = 5;
   const first = await getCameras({ limit: pageSize, offset: 0 });
 
   if (first.mode === "demo-fallback") {
@@ -103,27 +108,37 @@ export async function loadAllCameras(maxItems = 2000): Promise<CamerasViewData &
 
   const items = [...first.items];
   const total = first.total;
-  const maxPages = Math.ceil(maxItems / pageSize);
-  let offset = first.items.length;
+  const offsets: number[] = [];
+  for (let offset = first.items.length; offset < Math.min(total, maxItems); offset += pageSize) {
+    offsets.push(offset);
+  }
 
-  while (offset < total && items.length < maxItems && Math.ceil(offset / pageSize) < maxPages) {
-    const next = await getCameras({ limit: Math.min(pageSize, maxItems - items.length), offset });
-    if (next.mode !== "live") {
-      return {
-        cameras: items.map(normalizeLiveCamera),
-        total,
-        limit: items.length,
-        offset: 0,
-        mode: "live",
-        apiError: next.error ?? "La carga paginada se interrumpió.",
-        isDemoFallback: false,
-        isEmpty: items.length === 0,
-        isTruncated: true,
-      };
+  let done = false;
+  for (let i = 0; i < offsets.length && !done; i += concurrency) {
+    const batch = offsets.slice(i, i + concurrency);
+    const pages = await Promise.all(
+      batch.map((offset) => getCameras({ limit: Math.min(pageSize, maxItems - offset), offset })),
+    );
+    for (const next of pages) {
+      if (next.mode !== "live") {
+        return {
+          cameras: items.map(normalizeLiveCamera),
+          total,
+          limit: items.length,
+          offset: 0,
+          mode: "live",
+          apiError: next.error ?? "La carga paginada se interrumpió.",
+          isDemoFallback: false,
+          isEmpty: items.length === 0,
+          isTruncated: true,
+        };
+      }
+      if (next.items.length === 0) {
+        done = true;
+        break;
+      }
+      items.push(...next.items);
     }
-    if (next.items.length === 0) break;
-    items.push(...next.items);
-    offset += next.items.length;
   }
 
   return {

@@ -101,6 +101,12 @@ export function CamerasView({ query, road, status, selectedId, view, cameras, to
   const selected = cameras.find((c) => c.id === selectedId) ?? filtered[0] ?? cameras[0];
   const isMosaic = view === "mosaic";
 
+  // The full catalog is needed for the road dropdown and counts, but
+  // rendering ~2000 rows at once stalls the browser. Show the first
+  // chunk and ask for narrower filters instead of silent truncation.
+  const maxListRows = 100;
+  const visible = filtered.slice(0, maxListRows);
+
   const buildHref = (overrides: Record<string, string | undefined>) => {
     const params = new URLSearchParams();
     const next = { q: query, road, status, camara: selectedId, vista: view, ...overrides };
@@ -253,8 +259,9 @@ export function CamerasView({ query, road, status, selectedId, view, cameras, to
                 }
               />
             ) : (
+              <>
               <ul className="max-h-[520px] divide-y divide-border overflow-y-auto scrollbar-thin">
-                {filtered.map((camera) => {
+                {visible.map((camera) => {
                   const active = camera.id === selected?.id;
                   return (
                     <li key={camera.id}>
@@ -284,6 +291,12 @@ export function CamerasView({ query, road, status, selectedId, view, cameras, to
                   );
                 })}
               </ul>
+              {filtered.length > visible.length && (
+                <p className="border-t border-border px-4 py-2.5 text-xs text-text-secondary sm:px-5">
+                  Mostrando {visible.length} de {filtered.length} cámaras en la vista. Afina los filtros para ver el resto.
+                </p>
+              )}
+              </>
             )}
           </Panel>
         </div>
