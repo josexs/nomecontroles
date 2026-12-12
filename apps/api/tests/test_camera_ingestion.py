@@ -118,3 +118,49 @@ def test_failed_ingest_preserves_last_successful_observation():
     stored = status_repo.get("dgt_cameras_v37")
     assert stored is not None
     assert stored.lastSuccessAt == ok_status.lastSuccessAt
+
+
+def test_camera_periodic_runs_cycle_off_event_loop_and_stops(monkeypatch):
+    """The camera loop must delegate the blocking fetch to a worker thread
+    (a catalogue fetch with retries can take ~1 min) and exit on stop."""
+    import asyncio
+
+    from nomecontroles_api.domain.models import SourceStatus
+
+    svc, _repo, _status, _adapter = make_service([SAMPLE])
+    delegated = {"to_thread": False, "once_calls": 0}
+
+    real_to_thread = asyncio.to_thread
+
+    async def fake_to_thread(fn, /, *args, **kwargs):
+        delegated["to_thread"] = True
+        return await real_to_thread(fn, *args, **kwargs)
+
+    def counting_once():
+        delegated["once_calls"] += 1
+        return SourceStatus(
+            sourceKey="dgt_cameras_v37",
+            name="test",
+            url="https://example.test",
+            freshness="unavailable",
+            staleAfterSeconds=300,
+            lastRunStatus="ok",
+        )
+
+    monkeypatch.setattr(asyncio, "to_thread", fake_to_thread)
+    monkeypatch.setattr(svc, "run_dgt_cameras_once", counting_once)
+
+    async def main():
+        stop = asyncio.Event()
+
+        async def stop_soon():
+            await asyncio.sleep(0.05)
+            stop.set()
+
+        task = asyncio.create_task(svc.run_periodic(60, stop_event=stop))
+        await stop_soon()
+        await asyncio.wait_for(task, timeout=5)
+
+    asyncio.run(main())
+    assert delegated["to_thread"] is True
+    assert delegated["once_calls"] >= 1

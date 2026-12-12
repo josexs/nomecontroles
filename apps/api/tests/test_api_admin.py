@@ -10,6 +10,7 @@ def _make_app(**overrides):
     base = dict(
         APP_ENV="test",
         DGT_INCIDENTS_POLL_INTERVAL_SECONDS=0,
+        DGT_CAMERAS_POLL_INTERVAL_SECONDS=0,
         MONGODB_URI="",
         CORS_ORIGINS="http://localhost:3100",
     )

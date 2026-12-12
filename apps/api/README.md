@@ -37,9 +37,17 @@ Health: `http://localhost:8000/health`
 Status: `http://localhost:8000/api/v1/status`  
 Incidencias: `http://localhost:8000/api/v1/incidents`
 
-## Ingesta DGT (independiente)
+## Ingesta DGT (automática + manual)
 
-> La API **no inicia ingesta automática por defecto** (`DGT_INCIDENTS_POLL_INTERVAL_SECONDS=0`). No se ejecuta ninguna petición al feed DGT salvo que la lances explícitamente.
+> La API ejecuta **polling automático por defecto**: primera ingesta de cada fuente al arrancar, y después un ciclo por fuente en su intervalo.
+> - Incidencias: cada **90 s** (`DGT_INCIDENTS_POLL_INTERVAL_SECONDS`, por defecto `90`).
+> - Cámaras: cada **3600 s** (`DGT_CAMERAS_POLL_INTERVAL_SECONDS`, por defecto `3600`, acorde a la cadencia horaria del feed).
+>
+> Los ciclos son tareas `asyncio` independientes (sin solapamiento por fuente gracias a un lock; los errores recuperan el ciclo, nunca lo detienen). Al apagar, los bucles se cancelan y esperan **antes** de cerrar MongoDB. Cada ciclo actualiza `/api/v1/status`.
+>
+> Desactivar un bucle: pon su intervalo a `0` (ej. `DGT_CAMERAS_POLL_INTERVAL_SECONDS=0`). El mínimo efectivo es 10 s.
+>
+> **Un solo worker:** ejecuta uvicorn con un único worker (por defecto). Con `--workers > 1` cada worker lanzaría sus propios bucles y duplicaría las peticiones a DGT. Para multi-worker, desactiva el polling en la API (`..._INTERVAL_SECONDS=0`) y usa un único `ingest --loop` externo.
 
 Ejecución única (manual):
 
@@ -49,21 +57,21 @@ source .venv/bin/activate
 python -m nomecontroles_api.ingest --once
 ```
 
-Ejecución única de cámaras (catálogo independiente, metadatos sin imágenes):
+Ejecución única de cámaras (catálogo independiente):
 
 ```bash
 python -m nomecontroles_api.ingest --once --cameras
 ```
 
-La ingesta de cámaras es independiente de la de incidencias (misma política conservadora; sin ingesta automática por defecto). Las imágenes no se descargan ni se exponen nunca. La frescura del catálogo usa un umbral acorde a su cadencia horaria (`DGT_CAMERAS_STALE_AFTER_SECONDS`, `7200` por defecto = 2 h, configurable por entorno): antigüedad de observación, no disponibilidad operativa.
+La ingesta de cámaras es independiente de la de incidencias (misma política conservadora). Las URLs de imagen del feed se exponen como metadato `imageUrl` y el frontend las carga por hotlink directo desde DGT: **nada se descarga, almacena, cachea ni proxya en backend**. La frescura del catálogo usa un umbral acorde a su cadencia horaria (`DGT_CAMERAS_STALE_AFTER_SECONDS`, `7200` por defecto = 2 h, configurable por entorno): antigüedad de observación, no disponibilidad operativa.
 
-Bucle periódico (solo si lo habilitas explícitamente, ejemplo 90s; mínimo 10s por seguridad):
+Bucle periódico externo (alternativa al polling en proceso, ejemplo 90 s; mínimo 10 s por seguridad):
 
 ```bash
 python -m nomecontroles_api.ingest --loop --interval 90
 ```
 
-La API también puede ejecutar un bucle periódico en proceso **solo si** configuras `DGT_INCIDENTS_POLL_INTERVAL_SECONDS` con un valor positivo (ej. `90`). Con `0` (valor por defecto) no se inicia ningún bucle.
+No ejecutes `ingest --loop` a la vez que el polling automático de la API sobre la misma base: son procesos distintos (el lock anti-solapamiento es por proceso).
 
 ### Política de integridad (conservadora)
 

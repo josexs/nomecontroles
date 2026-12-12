@@ -10,8 +10,8 @@ from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from nomecontroles_api.adapters.dgt_cameras import DGTCameraAdapter
-from nomecontroles_api.adapters.dgt_datex2 import DGTDatex2IncidentAdapter
+from nomecontroles_api.adapters.dgt_cameras import DGTCameraAdapter, SOURCE_KEY as CAMERAS_SOURCE_KEY
+from nomecontroles_api.adapters.dgt_datex2 import DGTDatex2IncidentAdapter, SOURCE_KEY as INCIDENTS_SOURCE_KEY
 from nomecontroles_api.api.schemas import (
     CameraOut,
     Envelope,
@@ -270,6 +270,8 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
                         )
                     )
                 )
+            else:
+                logger.info("ingestion.loop.disabled source=%s", INCIDENTS_SOURCE_KEY)
             if app_settings.dgt_cameras_poll_interval_seconds > 0:
                 tasks.append(
                     asyncio.create_task(
@@ -278,6 +280,8 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
                         )
                     )
                 )
+            else:
+                logger.info("ingestion.loop.disabled source=%s", CAMERAS_SOURCE_KEY)
             try:
                 yield
             finally:

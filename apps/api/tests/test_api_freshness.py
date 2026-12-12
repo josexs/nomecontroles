@@ -11,7 +11,7 @@ from nomecontroles_api.repositories.memory import InMemoryIncidentRepository
 
 
 def _settings() -> Settings:
-    return Settings(APP_ENV="test", DGT_INCIDENTS_POLL_INTERVAL_SECONDS=0, MONGODB_URI="", CORS_ORIGINS="http://localhost:3100", DGT_INCIDENTS_STALE_AFTER_SECONDS=300)
+    return Settings(APP_ENV="test", DGT_INCIDENTS_POLL_INTERVAL_SECONDS=0, DGT_CAMERAS_POLL_INTERVAL_SECONDS=0, MONGODB_URI="", CORS_ORIGINS="http://localhost:3100", DGT_INCIDENTS_STALE_AFTER_SECONDS=300)
 
 
 def test_incident_freshness_is_computed_from_observed_at():

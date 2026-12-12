@@ -18,6 +18,7 @@ def _make_app():
             _env_file=None,
             APP_ENV="test",
             DGT_INCIDENTS_POLL_INTERVAL_SECONDS=0,
+            DGT_CAMERAS_POLL_INTERVAL_SECONDS=0,
             MONGODB_URI="",
         )
     )
