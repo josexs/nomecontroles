@@ -51,7 +51,7 @@ Observed fields in sample:
 Implication: good for camera catalogue (id, name/road, coords, km, direction, province, last update, image URL reference). Missing fields vs frontend: region name, explicit availability state (must be inferred/checked).
 
 **Status (Phase 5, implemented 2026-12-12):** camera catalogue integrated for local/dev (`apps/api` adapter `DGTCameraAdapter` + `Camera` model + `CameraIngestionService` + REST `GET /api/v1/cameras`, `GET /api/v1/cameras/{id}`, status entry `dgt_cameras_v37`; frontend `/camaras` + map layer wired to live metadata). Verified live: 1983 devices, all `camera`, unique ids, zero missing coords/road/province/url/km, directions mostly positive/negative.
-- **Images explicitly excluded:** `fse:deviceUrl` is parsed but never stored nor exposed by the API and never rendered/hotlinked by the frontend. Rationale: HTTP 200 proves existence, not redistribution rights; the DGT aviso legal (checked again 2026-12-12) states that unauthorized reproduction/distribution/commercialization of the portal's works (outside personal/private use) infringes IP rights, while NAP declares CC-BY with the aviso as condition of use. This tension is unresolved → metadata only, no commercial-publication claim, no image caching/proxying.
+- **Image display decision (2026-12-12): personal/private use approved by the project owner.** The owner has explicitly chosen to proceed with direct browser hotlinking of the DGT `fse:deviceUrl` images for the initial personal instance of Nomecontroles, accepting the practical risks that DGT may block/change the URLs or object to the embedding. This is a product-owner decision for a personal, non-commercial deployment; it is **not** a legal determination, does not establish a general redistribution licence, and must not be represented as approval for a public/commercial launch. Implementation scope: expose the source URL as read-only `imageUrl` metadata and render it directly from the browser; do not download, proxy, cache, transform, or store image bytes in MongoDB. Keep source attribution and document the external dependency. Revisit this decision before making the service public, commercial, or available to other users. The NAP CC-BY notice and DGT aviso-legal wording remain in tension and are not represented as legally resolved.
 
 ### 2.3 DGT Fixed radars (sample)
 
@@ -96,13 +96,13 @@ Implication: usable as static geometry reference, but schema is older (v1.0) and
 1. **Primary candidate:** DGT Incidents DATEX2 v3.7 (NAP) — verified, structured, real-time, no auth, free.
 2. **Secondary:** DGT Cameras DATEX2 v3.7 catalogue — verified; image display deferred pending legal/technical decision.
 3. **Tertiary:** DGT Fixed radars DATEX2 — verified feed exists but older schema; use only for officially published locations after mapping/legal review.
-4. **Defer:** routing/geocoding integrations (public free endpoints not dependable), regional gap-filling sources, image proxying/caching.
+4. **Defer:** routing/geocoding integrations (public free endpoints not dependable), regional gap-filling sources, and any image downloading, proxying, caching, transformation, or persistent storage. Direct browser hotlinking is approved only for the owner's initial personal/non-commercial instance as described in §2.2; reassess before public or commercial availability.
 
 ## 7. Legal/operational checks before implementation
 
 - Confirm DGT/NAP reuse rights for CC-BY + aviso-legal condition (especially redistribution and commercial/public-app use).
 - Define attribution text placement in app/docs.
-- Confirm camera image embedding/hotlinking/caching policy.
+- Camera images: direct browser hotlinking is an owner-approved personal-use decision only; no downloading/proxying/caching/storage. Reassess rights and technical terms before any public or commercial launch.
 - Define polling intervals (respect source freshness; incidents 1-2 min, cameras/radars slower).
 - Add source health/staleness handling.
 - Do not store camera images in MongoDB.
