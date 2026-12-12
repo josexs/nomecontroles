@@ -144,3 +144,42 @@ export function reselectAfterRefresh<T extends { id: string }>(items: T[], selec
   if (!selectedId) return null;
   return items.some((i) => i.id === selectedId) ? selectedId : null;
 }
+
+export interface SelectionRef {
+  kind: "incident" | "camera" | "radar";
+  id: string;
+}
+
+export type SelectionDetail<TIncident, TCamera, TRadar> =
+  | { kind: "incident"; record: TIncident }
+  | { kind: "camera"; record: TCamera }
+  | { kind: "radar"; record: TRadar }
+  | null;
+
+/**
+ * Single decision point for the "selected element" panel: which detail to
+ * show for the current selection, or null when there is nothing to show
+ * (no selection, or the record vanished under the active filters/data).
+ * The panel renders if and only if a selection ref exists; this helper
+ * decides what fills it.
+ */
+export function resolveSelection<TIncident, TCamera, TRadar>(
+  selected: SelectionRef | null,
+  lookups: {
+    incident: (id: string) => TIncident | null | undefined;
+    camera: (id: string) => TCamera | null | undefined;
+    radar: (id: string) => TRadar | null | undefined;
+  },
+): SelectionDetail<TIncident, TCamera, TRadar> {
+  if (!selected) return null;
+  if (selected.kind === "incident") {
+    const record = lookups.incident(selected.id);
+    return record ? { kind: "incident", record } : null;
+  }
+  if (selected.kind === "camera") {
+    const record = lookups.camera(selected.id);
+    return record ? { kind: "camera", record } : null;
+  }
+  const record = lookups.radar(selected.id);
+  return record ? { kind: "radar", record } : null;
+}

@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { Layers, AlertTriangle, Camera, Radar, MapPin, Info, ChevronRight, LocateFixed, RefreshCw, Filter } from "lucide-react";
+import { Layers, AlertTriangle, Camera, Radar, MapPin, Info, ChevronRight, LocateFixed, RefreshCw, Filter, X } from "lucide-react";
 import { Panel } from "@/components/ui/panel";
 import { DemoDataBanner, SeverityBadge, CameraStatusBadge, FreshnessLabel } from "@/components/ui/status";
 import { CameraImage } from "@/components/ui/camera-image";
@@ -19,6 +19,7 @@ import {
   filterCameras,
   filterIncidents,
   incidentFilterOptions,
+  resolveSelection,
   type CameraMapFilter,
   type IncidentMapFilter,
 } from "@/lib/map-data";
@@ -163,6 +164,8 @@ export function MapView(initial: MapViewProps) {
   const incidentById = useMemo(() => new Map(filteredIncidents.map((i) => [i.id, i])), [filteredIncidents]);
   const cameraById = useMemo(() => new Map(filteredCameras.map((c) => [c.id, c])), [filteredCameras]);
   const radarById = useMemo(() => new Map(radars.map((r, idx) => [`rad-${idx + 1}`, r])), []);
+  const detailRef = useRef<HTMLDivElement | null>(null);
+  const lastSelectedKey = useRef<string | null>(null);
 
   // Preserve the selection across data refreshes while the record exists.
   useEffect(() => {
@@ -171,9 +174,31 @@ export function MapView(initial: MapViewProps) {
     if (selected.kind === "camera" && !cameraById.has(selected.id)) setSelected(null);
   }, [incidentById, cameraById, selected]);
 
-  const selectedIncident = selected?.kind === "incident" ? (incidentById.get(selected.id) ?? null) : null;
-  const selectedCamera = selected?.kind === "camera" ? (cameraById.get(selected.id) ?? null) : null;
-  const selectedRadar = selected?.kind === "radar" ? (radarById.get(selected.id) ?? null) : null;
+  const detail = resolveSelection(selected, {
+    incident: (id) => incidentById.get(id) ?? null,
+    camera: (id) => cameraById.get(id) ?? null,
+    radar: (id) => radarById.get(id) ?? null,
+  });
+  const selectedIncident = detail?.kind === "incident" ? detail.record : null;
+  const selectedCamera = detail?.kind === "camera" ? detail.record : null;
+  const selectedRadar = detail?.kind === "radar" ? detail.record : null;
+
+  const clearSelection = useCallback(() => setSelected(null), []);
+
+  // Bring a new selection into view with the smallest possible scroll:
+  // no movement at all when the panel is already visible.
+  useEffect(() => {
+    const key = selected ? `${selected.kind}:${selected.id}` : null;
+    if (key === lastSelectedKey.current) return;
+    lastSelectedKey.current = key;
+    if (key && detailRef.current && typeof detailRef.current.scrollIntoView === "function") {
+      try {
+        detailRef.current.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      } catch {
+        // Older browsers: selection still renders, just without scrolling.
+      }
+    }
+  }, [selected]);
 
   const filtersActive =
     !!incidentFilter.category || !!incidentFilter.province || !!incidentFilter.road || !!incidentFilter.freshness ||
@@ -493,6 +518,90 @@ export function MapView(initial: MapViewProps) {
 
       <div className="grid gap-5 xl:grid-cols-12">
         <div className="order-2 space-y-5 xl:order-1 xl:col-span-4">
+          {selected && (
+            <div ref={detailRef}>
+              <Panel className="border-brand/25">
+                <div className="border-b border-border px-4 py-4 sm:px-5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="font-display text-base font-semibold text-text-primary">Elemento seleccionado</h2>
+                    <button
+                      type="button"
+                      onClick={clearSelection}
+                      aria-label="Limpiar selección"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-border text-text-secondary transition-colors hover:bg-surface-raised hover:text-text-primary"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                  <p className="mt-1 text-sm text-text-secondary">Detalle del marcador seleccionado.</p>
+                </div>
+                <div className="p-4 sm:p-5">
+                  {!(selectedIncident || selectedCamera || selectedRadar) && (
+                    <p className="text-sm text-text-secondary">El elemento ya no está visible con los filtros o datos actuales.</p>
+                  )}
+                  {selectedIncident && (
+                    <div className="space-y-3">
+                      <div className="flex items-center gap-2">
+                        <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: markerColorForIncident(selectedIncident.severity) }} aria-hidden="true" />
+                        <p className="text-sm font-medium text-text-primary">{selectedIncident.road} · {formatCategory(selectedIncident.category)}</p>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs text-text-secondary">{formatStatus(selectedIncident.status)} · {selectedIncident.freshness === "live" ? "Live" : "Stale"}</span>
+                        <SeverityBadge severity={selectedIncident.severity} />
+                      </div>
+                      <p className="text-sm text-text-primary">{selectedIncident.title}</p>
+                      {selectedIncident.description && (
+                        <p className="text-xs leading-relaxed text-text-secondary">{selectedIncident.description}</p>
+                      )}
+                      <dl className="space-y-1.5 text-xs">
+                        <div className="flex justify-between gap-2"><dt className="text-text-secondary">Provincia</dt><dd className="text-right text-text-primary">{selectedIncident.province || "—"}</dd></div>
+                        {selectedIncident.municipality && <div className="flex justify-between gap-2"><dt className="text-text-secondary">Municipio</dt><dd className="text-right text-text-primary">{selectedIncident.municipality}</dd></div>}
+                        {selectedIncident.direction && <div className="flex justify-between gap-2"><dt className="text-text-secondary">Sentido</dt><dd className="text-right text-text-primary">{formatCameraDirection(selectedIncident.direction)}</dd></div>}
+                        {laneLabel(selectedIncident.laneInfo) && <div className="flex justify-between gap-2"><dt className="text-text-secondary">Carriles</dt><dd className="text-right text-text-primary">{laneLabel(selectedIncident.laneInfo)}</dd></div>}
+                        <div className="flex justify-between gap-2"><dt className="text-text-secondary">Publicación origen</dt><dd className="text-right text-text-primary">{formatDate(selectedIncident.reportedAt)}</dd></div>
+                        <div className="flex justify-between gap-2"><dt className="text-text-secondary">Actualización origen</dt><dd className="text-right text-text-primary">{formatDate(selectedIncident.updatedAt)}</dd></div>
+                        <div className="flex justify-between gap-2"><dt className="text-text-secondary">Observada por Nomecontroles</dt><dd className="text-right text-text-primary">{formatDate(selectedIncident.observedAt)}</dd></div>
+                      </dl>
+                      <FreshnessLabel freshness={selectedIncident.freshness} updatedAt={selectedIncident.updatedAt ?? selectedIncident.observedAt ?? ""} sourceName={selectedIncident.source.name} />
+                      <Link href={`/incidencias/${encodeURIComponent(selectedIncident.id)}`} className="inline-flex items-center gap-1 text-sm font-medium text-brand hover:text-brand-soft">
+                        Ver detalle <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                      </Link>
+                    </div>
+                  )}
+
+                  {selectedCamera && (
+                    <div className="max-h-[480px] space-y-2 overflow-y-auto rounded-lg border border-border-subtle bg-background/40 p-3 scrollbar-thin">
+                      <CameraImage
+                        src={selectedCamera.imageUrl}
+                        alt={`Vista de la cámara ${selectedCamera.name}`}
+                        live={camerasMode !== "demo-fallback"}
+                        className="aspect-video w-full rounded-md"
+                      />
+                      <CameraStatusBadge status={selectedCamera.status} />
+                      <dl className="space-y-1.5 text-xs">
+                        <div className="flex justify-between gap-2"><dt className="text-text-secondary">Carretera</dt><dd className="text-right text-text-primary">{selectedCamera.road}</dd></div>
+                        <div className="flex justify-between gap-2"><dt className="text-text-secondary">Provincia</dt><dd className="text-right text-text-primary">{selectedCamera.province || "—"}</dd></div>
+                        {selectedCamera.kilometerPoint != null && <div className="flex justify-between gap-2"><dt className="text-text-secondary">Punto kilométrico</dt><dd className="text-right text-text-primary">{formatKilometerPoint(selectedCamera.kilometerPoint) ?? selectedCamera.kilometerPoint}</dd></div>}
+                        {selectedCamera.direction && <div className="flex justify-between gap-2"><dt className="text-text-secondary">Sentido</dt><dd className="text-right text-text-primary">{formatCameraDirection(selectedCamera.direction)}</dd></div>}
+                        <div className="flex justify-between gap-2"><dt className="text-text-secondary">Observada por Nomecontroles</dt><dd className="text-right text-text-primary">{formatDate(selectedCamera.observedAt)}</dd></div>
+                      </dl>
+                      <p className="text-[11px] text-text-secondary">Actualización: {formatDate(selectedCamera.updatedAt)} · {camerasMode === "demo-fallback" ? "Demo" : "DGT"}</p>
+                      <Link href={`/camaras?camara=${encodeURIComponent(selectedCamera.id)}`} className="inline-flex items-center gap-1 text-sm font-medium text-brand hover:text-brand-soft">
+                        Ver ficha de cámara <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                      </Link>
+                    </div>
+                  )}
+
+                  {selectedRadar && (
+                    <div className="space-y-2 rounded-lg border border-border-subtle bg-background/40 p-3">
+                      <p className="text-xs text-text-secondary">{selectedRadar.location}</p>
+                      <p className="text-[11px] text-warning">Ejemplo de interfaz. No es una ubicación real verificada.</p>
+                    </div>
+                  )}
+                </div>
+              </Panel>
+            </div>
+          )}
           <Panel>
             <div className="border-b border-border px-4 py-4 sm:px-5">
               <div className="flex items-center gap-2">
@@ -600,77 +709,6 @@ export function MapView(initial: MapViewProps) {
             </div>
           </Panel>
 
-          <Panel className="min-h-[220px]">
-            <div className="border-b border-border px-4 py-4 sm:px-5">
-              <h2 className="font-display text-base font-semibold text-text-primary">Elemento seleccionado</h2>
-              <p className="mt-1 text-sm text-text-secondary">Haz clic en un marcador o grupo para ver el detalle.</p>
-            </div>
-            <div className="p-4 sm:p-5">
-              {!selected && <p className="text-sm text-text-secondary">No hay ningún elemento seleccionado.</p>}
-              {selected && !(selectedIncident || selectedCamera || selectedRadar) && (
-                <p className="text-sm text-text-secondary">El elemento ya no está visible con los filtros o datos actuales.</p>
-              )}
-              {selectedIncident && (
-                <div className="space-y-3">
-                  <div className="flex items-center gap-2">
-                    <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: markerColorForIncident(selectedIncident.severity) }} aria-hidden="true" />
-                    <p className="text-sm font-medium text-text-primary">{selectedIncident.road} · {formatCategory(selectedIncident.category)}</p>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs text-text-secondary">{formatStatus(selectedIncident.status)} · {selectedIncident.freshness === "live" ? "Live" : "Stale"}</span>
-                    <SeverityBadge severity={selectedIncident.severity} />
-                  </div>
-                  <p className="text-sm text-text-primary">{selectedIncident.title}</p>
-                  {selectedIncident.description && (
-                    <p className="text-xs leading-relaxed text-text-secondary">{selectedIncident.description}</p>
-                  )}
-                  <dl className="space-y-1.5 text-xs">
-                    <div className="flex justify-between gap-2"><dt className="text-text-secondary">Provincia</dt><dd className="text-right text-text-primary">{selectedIncident.province || "—"}</dd></div>
-                    {selectedIncident.municipality && <div className="flex justify-between gap-2"><dt className="text-text-secondary">Municipio</dt><dd className="text-right text-text-primary">{selectedIncident.municipality}</dd></div>}
-                    {selectedIncident.direction && <div className="flex justify-between gap-2"><dt className="text-text-secondary">Sentido</dt><dd className="text-right text-text-primary">{formatCameraDirection(selectedIncident.direction)}</dd></div>}
-                    {laneLabel(selectedIncident.laneInfo) && <div className="flex justify-between gap-2"><dt className="text-text-secondary">Carriles</dt><dd className="text-right text-text-primary">{laneLabel(selectedIncident.laneInfo)}</dd></div>}
-                    <div className="flex justify-between gap-2"><dt className="text-text-secondary">Publicación origen</dt><dd className="text-right text-text-primary">{formatDate(selectedIncident.reportedAt)}</dd></div>
-                    <div className="flex justify-between gap-2"><dt className="text-text-secondary">Actualización origen</dt><dd className="text-right text-text-primary">{formatDate(selectedIncident.updatedAt)}</dd></div>
-                    <div className="flex justify-between gap-2"><dt className="text-text-secondary">Observada por Nomecontroles</dt><dd className="text-right text-text-primary">{formatDate(selectedIncident.observedAt)}</dd></div>
-                  </dl>
-                  <FreshnessLabel freshness={selectedIncident.freshness} updatedAt={selectedIncident.updatedAt ?? selectedIncident.observedAt ?? ""} sourceName={selectedIncident.source.name} />
-                  <Link href={`/incidencias/${encodeURIComponent(selectedIncident.id)}`} className="inline-flex items-center gap-1 text-sm font-medium text-brand hover:text-brand-soft">
-                    Ver detalle <ChevronRight className="h-4 w-4" aria-hidden="true" />
-                  </Link>
-                </div>
-              )}
-
-              {selectedCamera && (
-                <div className="space-y-2 rounded-lg border border-border-subtle bg-background/40 p-3">
-                  <CameraImage
-                    src={selectedCamera.imageUrl}
-                    alt={`Vista de la cámara ${selectedCamera.name}`}
-                    live={camerasMode !== "demo-fallback"}
-                    className="aspect-video w-full rounded-md"
-                  />
-                  <CameraStatusBadge status={selectedCamera.status} />
-                  <dl className="space-y-1.5 text-xs">
-                    <div className="flex justify-between gap-2"><dt className="text-text-secondary">Carretera</dt><dd className="text-right text-text-primary">{selectedCamera.road}</dd></div>
-                    <div className="flex justify-between gap-2"><dt className="text-text-secondary">Provincia</dt><dd className="text-right text-text-primary">{selectedCamera.province || "—"}</dd></div>
-                    {selectedCamera.kilometerPoint != null && <div className="flex justify-between gap-2"><dt className="text-text-secondary">Punto kilométrico</dt><dd className="text-right text-text-primary">{formatKilometerPoint(selectedCamera.kilometerPoint) ?? selectedCamera.kilometerPoint}</dd></div>}
-                    {selectedCamera.direction && <div className="flex justify-between gap-2"><dt className="text-text-secondary">Sentido</dt><dd className="text-right text-text-primary">{formatCameraDirection(selectedCamera.direction)}</dd></div>}
-                    <div className="flex justify-between gap-2"><dt className="text-text-secondary">Observada por Nomecontroles</dt><dd className="text-right text-text-primary">{formatDate(selectedCamera.observedAt)}</dd></div>
-                  </dl>
-                  <p className="text-[11px] text-text-secondary">Actualización: {formatDate(selectedCamera.updatedAt)} · {camerasMode === "demo-fallback" ? "Demo" : "DGT"}</p>
-                  <Link href={`/camaras?camara=${encodeURIComponent(selectedCamera.id)}`} className="inline-flex items-center gap-1 text-sm font-medium text-brand hover:text-brand-soft">
-                    Ver ficha de cámara <ChevronRight className="h-4 w-4" aria-hidden="true" />
-                  </Link>
-                </div>
-              )}
-
-              {selectedRadar && (
-                <div className="space-y-2 rounded-lg border border-border-subtle bg-background/40 p-3">
-                  <p className="text-xs text-text-secondary">{selectedRadar.location}</p>
-                  <p className="text-[11px] text-warning">Ejemplo de interfaz. No es una ubicación real verificada.</p>
-                </div>
-              )}
-            </div>
-          </Panel>
         </div>
 
         <div className="order-1 xl:order-2 xl:col-span-8">

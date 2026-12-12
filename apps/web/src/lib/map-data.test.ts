@@ -112,6 +112,46 @@ describe("reselectAfterRefresh", () => {
   });
 });
 
+describe("resolveSelection", () => {
+  it("returns null without selection", async () => {
+    const { resolveSelection } = await import("./map-data");
+    const lookups = { incident: () => null, camera: () => null, radar: () => null };
+    expect(resolveSelection(null, lookups)).toBeNull();
+  });
+
+  it("resolves each kind when the record exists", async () => {
+    const { resolveSelection } = await import("./map-data");
+    const lookups = {
+      incident: (id: string) => (id === "i1" ? { id: "i1" } : null),
+      camera: (id: string) => (id === "c1" ? { id: "c1" } : null),
+      radar: (id: string) => (id === "r1" ? { id: "r1" } : null),
+    };
+    expect(resolveSelection({ kind: "incident", id: "i1" }, lookups)).toEqual({ kind: "incident", record: { id: "i1" } });
+    expect(resolveSelection({ kind: "camera", id: "c1" }, lookups)).toEqual({ kind: "camera", record: { id: "c1" } });
+    expect(resolveSelection({ kind: "radar", id: "r1" }, lookups)).toEqual({ kind: "radar", record: { id: "r1" } });
+  });
+
+  it("returns null when the record vanished (stale filter or refresh)", async () => {
+    const { resolveSelection } = await import("./map-data");
+    const lookups = { incident: () => null, camera: () => null, radar: () => null };
+    expect(resolveSelection({ kind: "incident", id: "gone" }, lookups)).toBeNull();
+    expect(resolveSelection({ kind: "camera", id: "gone" }, lookups)).toBeNull();
+    expect(resolveSelection({ kind: "radar", id: "gone" }, lookups)).toBeNull();
+  });
+
+  it("never mixes kinds", async () => {
+    const { resolveSelection } = await import("./map-data");
+    const lookups = {
+      incident: (id: string) => (id === "x" ? { id: "x" } : null),
+      camera: (id: string) => (id === "x" ? { id: "x" } : null),
+      radar: () => null,
+    };
+    // Same id present as incident and camera: the selection kind decides.
+    expect(resolveSelection({ kind: "camera", id: "x" }, lookups)?.kind).toBe("camera");
+    expect(resolveSelection({ kind: "incident", id: "x" }, lookups)?.kind).toBe("incident");
+  });
+});
+
 describe("map pipeline on live-shaped records", () => {
   it("filters then clusters stale LineString incidents without inventing data", async () => {
     const { buildIncidentCollection, filterIncidents } = await import("./map-data");
