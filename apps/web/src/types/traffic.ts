@@ -68,6 +68,8 @@ export interface Camera {
   updatedAt: string;
   source: DataSource;
   freshness: FreshnessState;
+  /** Direct DGT image URL (hotlink; the browser fetches it from DGT). Absent when the feed provides none. */
+  imageUrl?: string | null;
   /** Placeholder visual id (demo fixtures only). Live cameras have none. */
   demoVariant?: "mountain" | "coast" | "urban" | "highway" | "interchange";
 }

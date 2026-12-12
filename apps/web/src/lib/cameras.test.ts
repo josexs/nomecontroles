@@ -99,6 +99,23 @@ describe("loadCameras", () => {
     expect(res.cameras).toHaveLength(0);
     expect(res.isEmpty).toBe(true);
   });
+
+  it("preserves the feed imageUrl for hotlink display", async () => {
+    mockedGetCameras.mockResolvedValue({
+      items: [
+        {
+          ...liveCamera("dgtcam:1"),
+          imageUrl: "https://etraffic.dgt.es/camarasEtraffic/176130.jpg",
+        },
+      ],
+      total: 1,
+      limit: 50,
+      offset: 0,
+      mode: "live",
+    });
+    const res = await loadCameras({});
+    expect(res.cameras[0].imageUrl).toBe("https://etraffic.dgt.es/camarasEtraffic/176130.jpg");
+  });
 });
 
 describe("loadAllCameras", () => {

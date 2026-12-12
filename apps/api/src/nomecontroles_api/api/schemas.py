@@ -98,7 +98,7 @@ def incident_to_out(incident: Incident) -> IncidentOut:
 
 
 class CameraOut(BaseModel):
-    """API response model for traffic cameras (metadata only, no images)."""
+    """API response model for traffic cameras (metadata + hotlink image URL)."""
 
     id: str
     sourceId: str
@@ -113,6 +113,7 @@ class CameraOut(BaseModel):
     source: dict[str, Any]
     observedAt: Optional[datetime] = None
     lastUpdateAt: Optional[datetime] = None
+    imageUrl: Optional[str] = None
     freshness: Freshness
 
 
@@ -131,5 +132,6 @@ def camera_to_out(camera: Camera) -> CameraOut:
         source=camera.source.model_dump(),
         observedAt=camera.observedAt,
         lastUpdateAt=camera.lastUpdateAt,
+        imageUrl=camera.imageUrl,
         freshness=camera.freshness,
     )

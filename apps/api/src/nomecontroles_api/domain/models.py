@@ -62,12 +62,13 @@ class Incident(BaseModel):
 
 
 class Camera(BaseModel):
-    """Normalized traffic camera (metadata only; images are never integrated).
+    """Normalized traffic camera.
 
     The DGT DevicePublication feed exposes no per-device operational status,
-    so ``status`` stays ``unknown`` unless a source provides it. Image URLs
-    from the feed are intentionally NOT stored: hotlinking, caching or
-    redistributing camera images has not been validated (see docs/DATA-SOURCES.md).
+    so ``status`` stays ``unknown`` unless a source provides it. ``imageUrl``
+    carries the feed's ``fse:deviceUrl`` as plain metadata (validated
+    http/https only): the API never downloads, stores, proxies or re-encodes
+    the image — the browser fetches it directly from DGT (hotlink).
     """
 
     id: str
@@ -83,6 +84,8 @@ class Camera(BaseModel):
     source: SourceRef
     observedAt: Optional[datetime] = None
     lastUpdateAt: Optional[datetime] = None
+    # Direct image URL published by the feed (hotlink only, may be absent).
+    imageUrl: Optional[str] = None
     freshness: Freshness = "unavailable"
     raw: dict[str, Any] = Field(default_factory=dict)
 

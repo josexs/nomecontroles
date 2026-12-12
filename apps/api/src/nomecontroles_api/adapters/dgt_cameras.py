@@ -63,6 +63,29 @@ def _safe_id_part(value: str) -> str:
     return "".join(ch for ch in value if ch.isalnum() or ch in {"-", "_", ":"}).strip() or "unknown"
 
 
+def _image_url(value: Optional[str]) -> Optional[str]:
+    """Keep a feed image URL only if it is a plain http(s) URL with a host.
+
+    Anything else (missing, wrong scheme, no host, credentials, whitespace)
+    is dropped to ``None``: the frontend must never turn arbitrary feed data
+    into an image source.
+    """
+    if not value:
+        return None
+    candidate = value.strip()
+    if not candidate or any(ch.isspace() for ch in candidate):
+        return None
+    try:
+        parsed = urlparse(candidate)
+    except ValueError:
+        return None
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        return None
+    if parsed.username or parsed.password:
+        return None
+    return candidate
+
+
 def _valid_point(lat: Optional[float], lon: Optional[float]) -> bool:
     if lat is None or lon is None:
         return False
@@ -76,7 +99,7 @@ def _valid_point(lat: Optional[float], lon: Optional[float]) -> bool:
 
 
 class DGTCameraAdapter:
-    """Fetch and normalize the DGT DATEX2 v3.7 camera catalog (metadata only).
+    """Fetch and normalize the DGT DATEX2 v3.7 camera catalog.
 
     Download hardening: the HTTP body is read in bounded chunks and rejected
     as soon as it exceeds ``max_bytes`` (no unbounded buffering). Parsing
@@ -84,9 +107,10 @@ class DGTCameraAdapter:
     defusedxml): this is NOT incremental/streaming XML parsing, which is
     unnecessary at these sizes (feed ~4 MB, cap 15 MB default).
 
-    Image URLs published by the feed are deliberately ignored: displaying,
-    caching or redistributing camera images has not been validated
-    (see docs/DATA-SOURCES.md). Only device metadata is normalized.
+    The feed's ``fse:deviceUrl`` is kept as plain ``imageUrl`` metadata
+    (validated http/https only). The adapter never downloads, stores,
+    proxies or re-encodes images: the browser fetches them directly from
+    DGT (see docs/DATA-SOURCES.md).
     """
 
     def __init__(self, url: str, timeout_seconds: float = 20.0, max_bytes: int = 15 * 1024 * 1024):
@@ -195,6 +219,7 @@ class DGTCameraAdapter:
 
         safe_id = _safe_id_part(device_id)
         name = road if not destination else f"{road} · {destination}"
+        image_url = _image_url(_txt(dev, "fse:deviceUrl"))
 
         return Camera(
             id=f"dgtcam:{safe_id}",
@@ -210,6 +235,7 @@ class DGTCameraAdapter:
             source=self.source,
             observedAt=observed_at,
             lastUpdateAt=last_update,
+            imageUrl=image_url,
             freshness="unavailable",
             raw={"deviceVersion": dev.attrib.get("version")},
         )

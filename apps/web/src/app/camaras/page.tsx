@@ -5,14 +5,14 @@ import { loadAllCameras, loadCameraStatus } from "@/lib/cameras";
 export const metadata: Metadata = {
   title: "Cámaras de tráfico",
   description:
-    "Catálogo de cámaras de tráfico en España con metadatos normalizados desde DGT (sin imágenes). Busca por carretera, provincia o estado.",
+    "Catálogo de cámaras de tráfico en España con metadatos normalizados desde DGT. Busca por carretera, provincia o estado.",
   alternates: {
     canonical: "/camaras",
   },
   openGraph: {
     title: "Cámaras de tráfico | Nomecontroles",
     description:
-      "Explora cámaras de tráfico por carretera y provincia. Metadatos reales DGT cuando el backend está disponible; imágenes desactivadas.",
+      "Explora cámaras de tráfico por carretera y provincia. Metadatos e imágenes directas DGT cuando el backend está disponible.",
     url: "/camaras",
   },
 };

@@ -7,6 +7,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { Layers, AlertTriangle, Camera, Radar, MapPin, Info, ChevronRight, LocateFixed } from "lucide-react";
 import { Panel } from "@/components/ui/panel";
 import { DemoDataBanner, SeverityBadge, CameraStatusBadge } from "@/components/ui/status";
+import { CameraImage } from "@/components/ui/camera-image";
 import { cn, formatCategory, formatStatus, formatCameraDirection, formatKilometerPoint } from "@/lib/utils";
 import { cameras, radars } from "@/data/demo";
 import type { Incident, Camera as CameraType } from "@/types/traffic";
@@ -416,6 +417,12 @@ export function MapView({ initialLayer, incidents, total, isTruncated, mode, err
 
                   {selectedCamera && (
                     <div className="space-y-2 rounded-lg border border-border-subtle bg-background/40 p-3">
+                      <CameraImage
+                        src={selectedCamera.imageUrl}
+                        alt={`Vista de la cámara ${selectedCamera.name}`}
+                        live={camerasMode !== "demo-fallback"}
+                        className="aspect-video w-full rounded-md"
+                      />
                       <CameraStatusBadge status={selectedCamera.status} />
                       <p className="text-xs text-text-secondary">{formatCameraDirection(selectedCamera.direction)}</p>
                       <p className="text-[11px] text-text-secondary">Actualización: {formatDate(selectedCamera.updatedAt)} · {camerasMode === "demo-fallback" ? "Demo" : "DGT"}</p>

@@ -34,10 +34,10 @@ def test_parse_sample_cameras():
     assert first.source.name.startswith("DGT")
     assert first.source.kind == "official"
 
-    # No image URLs are stored (hotlinking/redistribution not validated).
+    # Feed image URLs are exposed as plain hotlink metadata (never proxied).
     for cam in cameras:
-        assert "http" not in (cam.raw.get("imageUrl") or "")
-        assert cam.model_dump_json().find("etraffic") == -1
+        assert cam.imageUrl and cam.imageUrl.startswith("https://etraffic.dgt.es/")
+        assert "imageUrl" not in (cam.raw or {})
 
 
 def test_parse_skips_invalid_coordinates():
@@ -90,3 +90,42 @@ def test_parse_malformed_xml_raises():
 
     with pytest.raises(ValueError):
         adapter.parse(b"<not-xml", observed_at=OBSERVED)
+
+
+def test_parse_missing_device_url_gives_none():
+    adapter = _adapter()
+    xml = SAMPLE.decode("utf-8").replace(
+        "<fse:deviceUrl>https://etraffic.dgt.es/camarasEtraffic/176130.jpg</fse:deviceUrl>",
+        "",
+        1,
+    )
+    cameras = adapter.parse(xml.encode("utf-8"), observed_at=OBSERVED)
+    by_id = {c.sourceId: c for c in cameras}
+    assert by_id["176130"].imageUrl is None
+    assert by_id["176131"].imageUrl == "https://etraffic.dgt.es/camarasEtraffic/176131.jpg"
+
+
+def test_parse_rejects_non_http_device_url():
+    adapter = _adapter()
+    xml = SAMPLE.decode("utf-8").replace(
+        "https://etraffic.dgt.es/camarasEtraffic/176130.jpg",
+        "ftp://etraffic.dgt.es/camarasEtraffic/176130.jpg",
+        1,
+    )
+    cameras = adapter.parse(xml.encode("utf-8"), observed_at=OBSERVED)
+    by_id = {c.sourceId: c for c in cameras}
+    assert by_id["176130"].imageUrl is None
+    # The device itself is still kept (only the bad URL is dropped).
+    assert len(cameras) == 3
+
+
+def test_parse_rejects_device_url_with_credentials():
+    adapter = _adapter()
+    xml = SAMPLE.decode("utf-8").replace(
+        "https://etraffic.dgt.es/camarasEtraffic/176130.jpg",
+        "https://user:pass@etraffic.dgt.es/camarasEtraffic/176130.jpg",
+        1,
+    )
+    cameras = adapter.parse(xml.encode("utf-8"), observed_at=OBSERVED)
+    by_id = {c.sourceId: c for c in cameras}
+    assert by_id["176130"].imageUrl is None
