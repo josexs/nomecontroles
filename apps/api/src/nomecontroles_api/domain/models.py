@@ -85,6 +85,7 @@ class Camera(BaseModel):
     observedAt: Optional[datetime] = None
     lastUpdateAt: Optional[datetime] = None
     # Direct image URL published by the feed (hotlink only, may be absent).
+    # Only https://etraffic.dgt.es is accepted (see adapter validation).
     imageUrl: Optional[str] = None
     freshness: Freshness = "unavailable"
     raw: dict[str, Any] = Field(default_factory=dict)

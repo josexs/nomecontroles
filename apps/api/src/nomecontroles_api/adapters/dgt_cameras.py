@@ -63,12 +63,18 @@ def _safe_id_part(value: str) -> str:
     return "".join(ch for ch in value if ch.isalnum() or ch in {"-", "_", ":"}).strip() or "unknown"
 
 
-def _image_url(value: Optional[str]) -> Optional[str]:
-    """Keep a feed image URL only if it is a plain http(s) URL with a host.
+#: The only host whose images may be hotlinked (feed-verified DGT host).
+DGT_IMAGE_HOST = "etraffic.dgt.es"
 
-    Anything else (missing, wrong scheme, no host, credentials, whitespace)
-    is dropped to ``None``: the frontend must never turn arbitrary feed data
-    into an image source.
+
+def _image_url(value: Optional[str]) -> Optional[str]:
+    """Keep a feed image URL only if it points at the verified DGT host.
+
+    Only ``https://etraffic.dgt.es/...`` (no credentials, no explicit port)
+    is accepted. Anything else (missing, malformed, wrong scheme, external
+    domain, unauthorized subdomain, credentials, explicit port) is dropped
+    to ``None`` without discarding the device: the frontend must never turn
+    arbitrary feed data into an image source.
     """
     if not value:
         return None
@@ -79,9 +85,16 @@ def _image_url(value: Optional[str]) -> Optional[str]:
         parsed = urlparse(candidate)
     except ValueError:
         return None
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+    if parsed.scheme != "https":
+        return None
+    if (parsed.hostname or "") != DGT_IMAGE_HOST:
         return None
     if parsed.username or parsed.password:
+        return None
+    try:
+        if parsed.port is not None:
+            return None
+    except ValueError:
         return None
     return candidate
 
