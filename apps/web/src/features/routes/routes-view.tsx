@@ -21,6 +21,7 @@ import { formatCategory } from "@/lib/utils";
 import { formatDistance } from "@/lib/geo";
 import { getPlaces, getRoute, formatRouteDistance, formatRouteDuration, type RoutePlace, type RoutePath } from "@/lib/routing";
 import { buildCorridor, ROUTE_CORRIDOR_M, type CorridorMatch, type CorridorAvailability } from "@/lib/route-geo";
+import { RouteMapController } from "@/lib/route-map";
 import { getIncidentMarkerPoint } from "@/lib/incident-geo";
 import { getCameraMarkerPoint } from "@/lib/camera-geo";
 import { getSpeedControlMarkerPoint } from "@/lib/speed-control-geo";
@@ -172,66 +173,51 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
   const [selected, setSelected] = useState<Selection>(null);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const mapRef = useRef<maplibregl.Map | null>(null);
-  const [mapReady, setMapReady] = useState(false);
+  const controllerRef = useRef<RouteMapController | null>(null);
+  if (!controllerRef.current) controllerRef.current = new RouteMapController();
+  const [, setMapReady] = useState(false);
   const calcCtrlRef = useRef<AbortController | null>(null);
 
   const styleUrl = process.env.NEXT_PUBLIC_MAP_STYLE_URL || DEFAULT_STYLE;
 
-  // --- Map: dedicated instance with route line + corridor layers ---
-  // The container only mounts once a route exists, so init runs when the
-  // route first appears (not on page mount). The map is created once and
-  // updated via setData afterwards.
+  // --- Map: single instance, decoupled from route changes ---
+  // The container is always mounted, so the map is created once per style
+  // and route recalculations only push data (never recreate the instance).
+  // Readiness is tracked per instance by the controller: a fresh instance
+  // starts unready and earns its own `load` (no stuck ready state).
   useEffect(() => {
-    if (!route || !containerRef.current || mapRef.current) return;
-    try {
-      const map = new maplibregl.Map({
-        container: containerRef.current,
-        style: styleUrl,
-        center: [-3.7, 40.2],
-        zoom: 5,
-        attributionControl: false,
-      });
-      map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
-      map.addControl(
-        new maplibregl.AttributionControl({
-          compact: true,
-          customAttribution:
-            '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors · Trazado: <a href="https://router.project-osrm.org/" target="_blank" rel="noopener">OSRM</a> · Lugares: <a href="https://photon.komoot.io/" target="_blank" rel="noopener">Photon</a>',
-        }),
-        "bottom-right",
-      );
-      map.on("load", () => {
-        const empty = { type: "FeatureCollection", features: [] } as unknown as GeoJSON.FeatureCollection;
-        map.addSource("route-src", { type: "geojson", data: empty });
-        map.addSource("route-incidents-src", { type: "geojson", data: empty, cluster: true, clusterRadius: 48, clusterMaxZoom: 13 });
-        map.addSource("route-cameras-src", { type: "geojson", data: empty, cluster: true, clusterRadius: 52, clusterMaxZoom: 13 });
-        map.addSource("route-controls-src", { type: "geojson", data: empty, cluster: true, clusterRadius: 52, clusterMaxZoom: 13 });
-        map.addLayer({ id: "route-line", type: "line", source: "route-src", paint: { "line-color": "#FF6B35", "line-width": 4, "line-opacity": 0.9 } });
-        map.addLayer({ id: "route-line-glow", type: "line", source: "route-src", paint: { "line-color": "#FF6B35", "line-width": 9, "line-opacity": 0.25 } });
-        const dot = (id: string, source: string, color: string) => {
-          map.addLayer({ id: `${id}-clusters`, type: "circle", source, filter: ["has", "point_count"], paint: { "circle-color": "#1A2230", "circle-stroke-color": color, "circle-stroke-width": 2, "circle-radius": ["step", ["get", "point_count"], 14, 20, 18, 100, 23] } });
-          map.addLayer({ id: `${id}-count`, type: "symbol", source, filter: ["has", "point_count"], layout: { "text-field": ["get", "point_count_abbreviated"], "text-size": 10 }, paint: { "text-color": "#F1F5F9" } });
-          map.addLayer({ id: `${id}-points`, type: "circle", source, filter: ["!", ["has", "point_count"]], paint: { "circle-color": color, "circle-radius": 6, "circle-stroke-color": "#0B0E12", "circle-stroke-width": 2 } });
-        };
-        dot("r-inc", "route-incidents-src", "#EF4444");
-        dot("r-cam", "route-cameras-src", "#38BDF8");
-        dot("r-ctl", "route-controls-src", "#A78BFA");
-        for (const layer of ["r-inc-points", "r-cam-points", "r-ctl-points"]) {
-          map.on("mouseenter", layer, () => { map.getCanvas().style.cursor = "pointer"; });
-          map.on("mouseleave", layer, () => { map.getCanvas().style.cursor = ""; });
-        }
-        setMapReady(true);
-      });
-      mapRef.current = map;
-    } catch {
-      // Map stays unusable; lists still work.
-    }
-    return () => {
-      mapRef.current?.remove();
-      mapRef.current = null;
-    };
-  }, [styleUrl, route]);
+    const node = containerRef.current;
+    const controller = controllerRef.current;
+    if (!node || !controller) return;
+    controller.attach(
+      node,
+      styleUrl,
+      (container, style) => {
+        const map = new maplibregl.Map({
+          container,
+          style,
+          center: [-3.7, 40.2],
+          zoom: 5,
+          attributionControl: false,
+        });
+        map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+        map.addControl(
+          new maplibregl.AttributionControl({
+            compact: true,
+            customAttribution:
+              '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors · Trazado: <a href="https://router.project-osrm.org/" target="_blank" rel="noopener">OSRM</a> · Lugares: <a href="https://photon.komoot.io/" target="_blank" rel="noopener">Photon</a>',
+          }),
+          "bottom-right",
+        );
+        return map;
+      },
+      {
+        onSelect: (kind, id) => setSelected({ kind, id }),
+        onReady: setMapReady,
+      },
+    );
+    return () => controller.dispose();
+  }, [styleUrl]);
 
   const routeCoords = useMemo<Array<[number, number]>>(() => {
     const raw = route?.geometry.coordinates;
@@ -239,75 +225,28 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
     return raw.filter((pt): pt is [number, number] => Array.isArray(pt) && Number.isFinite(pt[0]) && Number.isFinite(pt[1]));
   }, [route]);
 
-  // Push route + corridor markers into the map.
+  // Push route + corridor into the map. The controller stores data pushed
+  // before readiness and applies it on `load`; recalculations reuse the
+  // same instance (no destroy/recreate, no readiness staleness).
   useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !mapReady) return;
-    const setData = (source: string, features: Array<{ lng: number; lat: number; id: string; color: string }>) => {
-      try {
-        (map.getSource(source) as maplibregl.GeoJSONSource | undefined)?.setData({
-          type: "FeatureCollection",
-          features: features.map((f) => ({
-            type: "Feature",
-            geometry: { type: "Point", coordinates: [f.lng, f.lat] },
-            properties: { id: f.id, color: f.color },
-          })),
-        } as unknown as GeoJSON.FeatureCollection);
-      } catch { /* transient style state */ }
-    };
-    setData("route-src", []);
-    try {
-      (map.getSource("route-src") as maplibregl.GeoJSONSource | undefined)?.setData({
-        type: "FeatureCollection",
-        features: routeCoords.length >= 2 ? [{ type: "Feature", geometry: { type: "LineString", coordinates: routeCoords }, properties: {} }] : [],
-      } as unknown as GeoJSON.FeatureCollection);
-    } catch { /* transient style state */ }
-    setData("route-incidents-src", (corridor?.incidents.matches ?? []).map((m) => ({ ...m.point, id: m.item.id, color: "#EF4444" })));
-    setData("route-cameras-src", (corridor?.cameras.matches ?? []).map((m) => ({ ...m.point, id: m.item.id, color: "#38BDF8" })));
-    setData("route-controls-src", (corridor?.controls.matches ?? []).map((m) => ({ ...m.point, id: m.item.id, color: "#A78BFA" })));
-    if (routeCoords.length >= 2) {
-      try {
-        const bounds = new maplibregl.LngLatBounds();
-        for (const c of routeCoords) bounds.extend(c);
-        map.fitBounds(bounds, { padding: 60, maxZoom: 10, duration: 600 });
-      } catch { /* ignore */ }
-    }
-  }, [routeCoords, corridor, mapReady]);
-
-  // Click on corridor markers → select.
+    const controller = controllerRef.current;
+    if (!controller) return;
+    controller.setRouteData(routeCoords);
+    if (routeCoords.length >= 2) controller.fitTo(routeCoords);
+  }, [routeCoords]);
   useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !mapReady) return;
-    const defs = [
-      { layer: "r-inc-points", kind: "incident" },
-      { layer: "r-cam-points", kind: "camera" },
-      { layer: "r-ctl-points", kind: "control" },
-    ] as const;
-    const cleanups: Array<() => void> = [];
-    for (const { layer, kind } of defs) {
-      const handler = (e: maplibregl.MapMouseEvent) => {
-        const features = (e as unknown as { features?: Array<{ properties?: Record<string, unknown> }> }).features;
-        const id = features?.[0]?.properties?.["id"];
-        if (typeof id === "string" && id) setSelected({ kind, id });
-      };
-      try {
-        map.on("click", layer, handler as (e: maplibregl.MapMouseEvent) => void);
-        cleanups.push(() => {
-          try {
-            map.off("click", layer, handler as (e: maplibregl.MapMouseEvent) => void);
-          } catch { /* ignore */ }
-        });
-      } catch { /* layer missing */ }
-    }
-    return () => {
-      for (const fn of cleanups) fn();
-    };
-  }, [mapReady]);
+    const controller = controllerRef.current;
+    if (!controller) return;
+    controller.setCorridorData({
+      incidents: (corridor?.incidents.matches ?? []).map((m) => ({ ...m.point, id: m.item.id })),
+      cameras: (corridor?.cameras.matches ?? []).map((m) => ({ ...m.point, id: m.item.id })),
+      controls: (corridor?.controls.matches ?? []).map((m) => ({ ...m.point, id: m.item.id })),
+    });
+  }, [corridor]);
 
-  // Selection → fly to the marker.
+  // Selection → fly to the marker (no-op until an instance is ready).
   const flyTo = useCallback((lng: number, lat: number) => {
-    const map = mapRef.current;
-    if (map) map.easeTo({ center: [lng, lat], zoom: Math.max(map.getZoom(), 9), duration: 500 });
+    controllerRef.current?.focus(lng, lat, 9);
   }, []);
 
   const selectedDetail = useMemo(() => {
@@ -491,31 +430,38 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
         </div>
       </Panel>
 
-      {route && (
-        <Panel>
-          <div className="border-b border-border px-4 py-4 sm:px-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-text-secondary">Trazado calculado</p>
-                <h2 className="mt-1 font-display text-xl font-semibold tracking-tight text-text-primary">
-                  {originPlace?.name} → {destPlace?.name}
-                </h2>
+      <Panel>
+        <div className="border-b border-border px-4 py-4 sm:px-5">
+          {route ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-text-secondary">Trazado calculado</p>
+                  <h2 className="mt-1 font-display text-xl font-semibold tracking-tight text-text-primary">
+                    {originPlace?.name} → {destPlace?.name}
+                  </h2>
+                </div>
+                <div className="flex items-center gap-4 text-sm">
+                  <span className="font-display text-2xl font-semibold text-brand">{formatRouteDistance(route.distanceM)}</span>
+                  <span className="text-text-secondary">≈ {formatRouteDuration(route.durationS)} en coche</span>
+                </div>
               </div>
-              <div className="flex items-center gap-4 text-sm">
-                <span className="font-display text-2xl font-semibold text-brand">{formatRouteDistance(route.distanceM)}</span>
-                <span className="text-text-secondary">≈ {formatRouteDuration(route.durationS)} en coche</span>
-              </div>
-            </div>
-            <p className="mt-2 text-xs leading-relaxed text-text-secondary">
-              Distancia y duración estimadas por el proveedor de rutas para este trazado (no son mediciones oficiales).
-              Fuente del trazado: {route.source.name}.
-            </p>
-          </div>
-          <div className="p-4 sm:p-5">
-            <div ref={containerRef} className="h-[380px] w-full overflow-hidden rounded-lg border border-border-subtle md:h-[480px]" role="application" aria-label="Mapa del trayecto calculado" />
-          </div>
-        </Panel>
-      )}
+              <p className="mt-2 text-xs leading-relaxed text-text-secondary">
+                Distancia y duración estimadas por el proveedor de rutas para este trazado (no son mediciones oficiales).
+                Fuente del trazado: {route.source.name}.
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-text-secondary">Mapa del trayecto</p>
+              <p className="mt-1 text-sm text-text-secondary">El trazado y los elementos próximos aparecerán aquí al calcular una ruta.</p>
+            </>
+          )}
+        </div>
+        <div className="p-4 sm:p-5">
+          <div ref={containerRef} className="h-[380px] w-full overflow-hidden rounded-lg border border-border-subtle md:h-[480px]" role="application" aria-label="Mapa del trayecto calculado" />
+        </div>
+      </Panel>
 
       {(corridorLoading || corridor) && (
         <div className="space-y-5">

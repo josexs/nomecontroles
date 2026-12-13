@@ -103,7 +103,9 @@ class PhotonGeocoder:
                     continue
                 seen_ids.add(place.id)
                 merged.append(place)
-        if not merged and errors:
+        if errors:
+            # A failed zone must never present as a complete search: callers
+            # (and users) would read partial results as full coverage.
             raise RuntimeError(f"Geocoder request failed: {errors[0]}")
         return merged[:limit]
 

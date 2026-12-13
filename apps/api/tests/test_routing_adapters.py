@@ -130,7 +130,8 @@ def test_second_box_queried_even_when_first_fills_quota(monkeypatch):
     assert [p.name for p in places] == ["Lugar-pen-1", "Lugar-pen-2", "Lugar-can-1"]
 
 
-def test_search_fails_only_when_both_boxes_fail(monkeypatch):
+def test_search_fails_when_any_box_fails(monkeypatch):
+    """A partial zone failure is a controlled error, never silent partial data."""
     from nomecontroles_api.adapters.photon import PhotonGeocoder
 
     adapter = PhotonGeocoder(base_url="https://example.test")
@@ -139,6 +140,36 @@ def test_search_fails_only_when_both_boxes_fail(monkeypatch):
         raise RuntimeError("down")
 
     monkeypatch.setattr(PhotonGeocoder, "_fetch_box", boom)
+    with pytest.raises(RuntimeError):
+        adapter.search("Zaragoza")
+
+
+def test_first_box_fails_second_ok_still_errors(monkeypatch):
+    from nomecontroles_api.adapters.photon import PhotonGeocoder
+
+    adapter = PhotonGeocoder(base_url="https://example.test")
+
+    def flaky(self, q, limit, bbox):
+        if bbox[0] == -9.5:
+            raise RuntimeError("peninsula down")
+        return _photon_payload(("Tenerife",))
+
+    monkeypatch.setattr(PhotonGeocoder, "_fetch_box", flaky)
+    with pytest.raises(RuntimeError):
+        adapter.search("Tenerife")
+
+
+def test_first_ok_second_fails_still_errors(monkeypatch):
+    from nomecontroles_api.adapters.photon import PhotonGeocoder
+
+    adapter = PhotonGeocoder(base_url="https://example.test")
+
+    def flaky(self, q, limit, bbox):
+        if bbox[0] == -18.5:
+            raise RuntimeError("canarias down")
+        return _photon_payload(("Zaragoza",))
+
+    monkeypatch.setattr(PhotonGeocoder, "_fetch_box", flaky)
     with pytest.raises(RuntimeError):
         adapter.search("Zaragoza")
 
