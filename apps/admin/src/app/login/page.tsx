@@ -10,13 +10,19 @@ export const metadata = {
 
 export default async function LoginPage() {
   // Already authenticated (valid backend session) → straight to the panel.
+  // NOTE: `redirect()` is implemented by throwing, so it must run OUTSIDE
+  // the try/catch below: catching it would swallow the navigation. Only
+  // session-validation errors are caught here.
   const cookieHeader = (await cookies()).toString();
+  let authenticated = false;
   try {
     await adminMe(cookieHeader);
-    redirect("/");
+    authenticated = true;
   } catch {
-    // No valid session: show the form.
+    // No valid session (or unreachable API): fall through to the form.
+    authenticated = false;
   }
+  if (authenticated) redirect("/");
 
   return (
     <main className="flex min-h-screen items-center justify-center px-4 py-10">

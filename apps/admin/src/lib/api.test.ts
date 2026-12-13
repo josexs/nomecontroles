@@ -41,8 +41,8 @@ describe("adminLogin", () => {
 
   it("never includes credentials in the thrown error", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(401, {})));
-    const err = (await adminLogin("admin", "s3cret-pw").catch((e: unknown) => e)) as Error;
-    expect(err.message).not.toContain("s3cret-pw");
+    const err = (await adminLogin("admin", "not-the-real-test-password").catch((e: unknown) => e)) as Error;
+    expect(err.message).not.toContain("not-the-real-test-password");
   });
 });
 
