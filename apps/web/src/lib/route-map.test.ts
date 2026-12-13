@@ -14,6 +14,7 @@ class FakeSource {
 class FakeMap implements RouteMapInstance {
   sources = new Map<string, FakeSource>();
   layers: unknown[] = [];
+  layerIds = new Set<string>();
   loadHandlers: Array<() => void> = [];
   clickHandlers = new Map<string, Array<(e: MapClickEvent) => void>>();
   removed = 0;
@@ -25,6 +26,9 @@ class FakeMap implements RouteMapInstance {
       return;
     }
     const layer = layerOrCb as string;
+    // Like MapLibre, registering on a nonexistent layer is an error —
+    // it must never be silently swallowed.
+    if (!this.layerIds.has(layer)) throw new Error(`layer does not exist: ${layer}`);
     const list = this.clickHandlers.get(layer) ?? [];
     list.push(cb as (e: MapClickEvent) => void);
     this.clickHandlers.set(layer, list);
@@ -38,6 +42,8 @@ class FakeMap implements RouteMapInstance {
   }
   addLayer(opts: unknown): void {
     this.layers.push(opts);
+    const id = (opts as { id?: unknown }).id;
+    if (typeof id === "string") this.layerIds.add(id);
   }
   getSource(id: string): unknown {
     return this.sources.get(id);
@@ -187,5 +193,52 @@ describe("RouteMapController lifecycle", () => {
     controller.dispose();
     controller.focus(-2, 40);
     expect(maps[0].eased).toHaveLength(1);
+  });
+
+  it("7. no listener is registered before the layers exist", () => {
+    const { controller, maps, factory, container } = setup();
+    controller.attach(container, "s", factory, { onSelect: () => {}, onReady: () => {} });
+    // Layers (and therefore listeners) only appear inside the load flow.
+    expect(maps[0].layers).toHaveLength(0);
+    expect(maps[0].clickHandlers.size).toBe(0);
+    // The hardened fake rejects early registration, like MapLibre does.
+    expect(() => maps[0].on("click", "r-inc-points", () => {})).toThrow(/does not exist/);
+  });
+
+  it("8. the three listeners are registered after load and select each kind", () => {
+    const { controller, maps, factory, selected, container } = setup();
+    controller.attach(container, "s", factory, {
+      onSelect: (kind: string, id: string) => selected.push({ kind, id }),
+      onReady: () => {},
+    });
+    maps[0].fireLoad();
+    expect(maps[0].clickHandlers.size).toBe(3);
+    maps[0].fireClick("r-inc-points", "inc-1");
+    maps[0].fireClick("r-cam-points", "dgtcam:1");
+    maps[0].fireClick("r-ctl-points", "dgrad:x");
+    expect(selected).toEqual([
+      { kind: "incident", id: "inc-1" },
+      { kind: "camera", id: "dgtcam:1" },
+      { kind: "control", id: "dgrad:x" },
+    ]);
+  });
+
+  it("9. stale instance events never modify the selection", () => {
+    const { controller, maps, factory, selected, container } = setup();
+    const cbs = { onSelect: (kind: string, id: string) => selected.push({ kind, id }), onReady: () => {} };
+    controller.attach(container, "s", factory, cbs);
+    maps[0].fireLoad();
+    maps[0].fireClick("r-inc-points", "inc-1");
+    expect(selected).toEqual([{ kind: "incident", id: "inc-1" }]);
+    // Recreate: the old map is disposed; its late events are ignored.
+    controller.attach(container, "s", factory, cbs);
+    maps[0].fireClick("r-inc-points", "inc-stale");
+    expect(selected).toEqual([{ kind: "incident", id: "inc-1" }]);
+    maps[1].fireLoad();
+    maps[1].fireClick("r-cam-points", "dgtcam:2");
+    expect(selected).toEqual([
+      { kind: "incident", id: "inc-1" },
+      { kind: "camera", id: "dgtcam:2" },
+    ]);
   });
 });

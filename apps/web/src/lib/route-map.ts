@@ -59,6 +59,12 @@ const CONTROLS_SOURCE = "route-controls-src";
 
 const EMPTY_COLLECTION = { type: "FeatureCollection", features: [] };
 
+const CLICK_LAYERS: Array<{ layer: string; kind: RouteMapKind }> = [
+  { layer: "r-inc-points", kind: "incident" },
+  { layer: "r-cam-points", kind: "camera" },
+  { layer: "r-ctl-points", kind: "control" },
+];
+
 function pointFeatures(items: Array<{ lng: number; lat: number; id: string }>): unknown {
   return {
     type: "FeatureCollection",
@@ -100,27 +106,23 @@ export class RouteMapController {
       // Ignore stale loads from superseded instances.
       if (this.map !== map || this.epoch !== id) return;
       this.createSourcesAndLayers(map);
+      // Click listeners are registered here — only after the layers exist
+      // (MapLibre requires existing layers) and exactly once per instance.
+      // Each handler re-checks the instance so events from a disposed map
+      // can never leak into the current selection.
+      for (const { layer, kind } of CLICK_LAYERS) {
+        const fn = (e: MapClickEvent) => {
+          if (this.map !== map || this.epoch !== id) return;
+          const clicked = e.features?.[0]?.properties?.["id"];
+          if (typeof clicked === "string" && clicked) this.callbacks?.onSelect(kind, clicked);
+        };
+        this.clickHandlers.push({ layer, kind, fn });
+        map.on("click", layer, fn);
+      }
       this.readyEpoch = id;
       this.applyPending(map);
       this.callbacks?.onReady(true);
     });
-    const defs: Array<{ layer: string; kind: RouteMapKind }> = [
-      { layer: "r-inc-points", kind: "incident" },
-      { layer: "r-cam-points", kind: "camera" },
-      { layer: "r-ctl-points", kind: "control" },
-    ];
-    for (const { layer, kind } of defs) {
-      const fn = (e: MapClickEvent) => {
-        const clicked = e.features?.[0]?.properties?.["id"];
-        if (typeof clicked === "string" && clicked) this.callbacks?.onSelect(kind, clicked);
-      };
-      this.clickHandlers.push({ layer, kind, fn });
-      try {
-        map.on("click", layer, fn);
-      } catch {
-        // Layer missing (style variant): selection for it stays inactive.
-      }
-    }
   }
 
   /** Push route geometry; stored when not ready, applied on `load`. */
