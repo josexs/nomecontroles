@@ -17,6 +17,8 @@ type SpeedControlsViewProps = {
   total: number;
   mode: DataMode;
   error?: string;
+  /** True when the shown records are real but the paged load failed partway. */
+  partial: boolean;
   sourceStatus: SourceStatus[];
 };
 
@@ -33,7 +35,7 @@ function formatDate(value: string | null | undefined): string {
   return d.toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" });
 }
 
-export function SpeedControlsView({ query, road, province, kind, selectedId, controls, total, mode, error, sourceStatus }: SpeedControlsViewProps) {
+export function SpeedControlsView({ query, road, province, kind, selectedId, controls, total, mode, error, partial, sourceStatus }: SpeedControlsViewProps) {
   const isDemo = mode === "demo-fallback";
   const primarySource = sourceStatus.find((s) => s.sourceKey === SPEED_CONTROLS_SOURCE_KEY) ?? sourceStatus[0];
   const roads = Array.from(new Set(controls.map((c) => c.road))).sort();
@@ -90,6 +92,13 @@ export function SpeedControlsView({ query, road, province, kind, selectedId, con
 
       {isDemo ? (
         <DemoDataBanner message={error ?? "No se pudo conectar con la API: el catálogo de controles no está disponible sin backend. No se muestran ubicaciones de ejemplo."} />
+      ) : partial ? (
+        <div className="flex items-start gap-3 rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary" role="status">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+          <span>
+            Carga parcial del catálogo: se muestran {controls.length} de {total} ubicaciones publicadas por un fallo de carga ({error ?? "error de red"}). No es el catálogo completo.
+          </span>
+        </div>
       ) : (
         <div className="flex items-start gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm text-text-secondary">
           <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden="true" />
@@ -100,7 +109,7 @@ export function SpeedControlsView({ query, road, province, kind, selectedId, con
         </div>
       )}
 
-      {error && !isDemo && (
+      {error && !isDemo && !partial && (
         <div className="flex items-start gap-3 rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
           <span>Aviso de fuente: {error}</span>
@@ -198,7 +207,7 @@ export function SpeedControlsView({ query, road, province, kind, selectedId, con
         <div className="xl:col-span-8">
           <Panel className="flex h-full flex-col">
             <PanelHeader
-              title={isDemo ? "Catálogo no disponible" : `Ubicaciones publicadas (${filtered.length})`}
+              title={isDemo ? "Catálogo no disponible" : partial ? `Carga parcial: ${controls.length} de ${total} publicadas` : `Ubicaciones publicadas (${filtered.length})`}
               description={isDemo ? "Sin backend no hay datos que mostrar." : "Fuente: DGT (NAP DATEX2). Sin límites de velocidad publicados."}
             />
             {isDemo ? (

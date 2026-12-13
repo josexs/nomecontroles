@@ -38,6 +38,8 @@ export default async function HomePage() {
       controls={speedControlsData.controls}
       controlsTotal={speedControlsData.total}
       controlsMode={speedControlsData.mode}
+      controlsError={speedControlsData.apiError}
+      controlsPartial={speedControlsData.isPartial}
     />
   );
 }

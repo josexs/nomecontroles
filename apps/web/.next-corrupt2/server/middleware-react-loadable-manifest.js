@@ -1,1 +1,0 @@
-self.__REACT_LOADABLE_MANIFEST="{\"app/mapa/map-page-client.tsx -> @/features/map/map-view\":{\"id\":\"app/mapa/map-page-client.tsx -> @/features/map/map-view\",\"files\":[\"static/css/_app-pages-browser_src_features_map_map-view_tsx.css\",\"static/chunks/_app-pages-browser_src_features_map_map-view_tsx.js\"]}}"

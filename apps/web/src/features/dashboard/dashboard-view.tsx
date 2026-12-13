@@ -29,6 +29,10 @@ interface DashboardViewProps {
   controls: SpeedControl[];
   controlsTotal: number;
   controlsMode: DataMode;
+  /** Original load error (partial catalogue); shown explicitly, never hidden. */
+  controlsError?: string;
+  /** True when the shown controls are real but the load failed partway. */
+  controlsPartial: boolean;
 }
 
 function MetricCard({
@@ -85,7 +89,7 @@ function freshnessLabel(status: SourceStatus | undefined): { label: string; tone
   return { label: "No disponible", tone: "text-text-secondary" };
 }
 
-export function DashboardView({ incidents, total, mode, sourceStatus, error, isEmpty, controls, controlsTotal, controlsMode }: DashboardViewProps) {
+export function DashboardView({ incidents, total, mode, sourceStatus, error, isEmpty, controls, controlsTotal, controlsMode, controlsError, controlsPartial }: DashboardViewProps) {
   const isDemo = mode === "demo-fallback";
   const primarySource = sourceStatus.find((s) => s.sourceKey === "dgt_incidents_v37") ?? sourceStatus[0];
   const controlsSource = sourceStatus.find((s) => s.sourceKey === SPEED_CONTROLS_SOURCE_KEY);
@@ -130,9 +134,11 @@ export function DashboardView({ incidents, total, mode, sourceStatus, error, isE
       id: "radars-published",
       label: "Controles publicados",
       value: controlsLive ? String(controlsTotal) : "—",
-      detail: controlsLive
-        ? `${controls.filter((c) => c.kind === "fixed").length} cabinas fijas · ${controls.filter((c) => c.kind === "section").length} tramos publicados`
-        : "Fuente oficial pendiente de integrar y validar",
+      detail: !controlsLive
+        ? "Fuente oficial pendiente de integrar y validar"
+        : controlsPartial
+          ? `${controls.length} de ${controlsTotal} cargadas (carga parcial)`
+          : `${controls.filter((c) => c.kind === "fixed").length} cabinas fijas · ${controls.filter((c) => c.kind === "section").length} tramos publicados`,
       tone: controlsLive ? "brand" : "neutral",
     },
   ] as const;
@@ -364,7 +370,9 @@ export function DashboardView({ incidents, total, mode, sourceStatus, error, isE
             </div>
             <div className="mt-auto border-t border-border px-4 py-3 sm:px-5">
               <p className="text-xs leading-relaxed text-text-secondary">
-                {controlsLive ? (
+                {controlsLive && controlsPartial ? (
+                  <><span className="font-medium text-warning">Carga parcial:</span> {controls.length} de {controlsTotal} ubicaciones ({controlsError ?? "fallo de carga"}). No es el catálogo completo.</>
+                ) : controlsLive ? (
                   <>Fuente: DGT (NAP DATEX2) · frescura <span className={controlsFreshness.tone}>{controlsFreshness.label}</span>. Cabinas publicadas, no radares confirmados.</>
                 ) : (
                   <><span className="font-medium text-warning">Aviso:</span> sin datos oficiales en esta fase.</>

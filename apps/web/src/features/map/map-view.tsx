@@ -170,6 +170,9 @@ export function MapView(initial: MapViewProps) {
   const usingDefaultStyle = !process.env.NEXT_PUBLIC_MAP_STYLE_URL;
   const isDemo = mode === "demo-fallback";
   const primary = sourceStatus.find((s) => s.sourceKey === "dgt_incidents_v37") ?? sourceStatus[0];
+  /** Live records exist but a paged load failed: counts/lists are incomplete. */
+  const speedControlsPartial =
+    speedControlsMode !== "demo-fallback" && !!speedControlsError && speedControls.length > 0;
 
   const incidentOptions = useMemo(() => incidentFilterOptions(incidents), [incidents]);
   const cameraOptions = useMemo(() => cameraFilterOptions(cameras), [cameras]);
@@ -689,7 +692,7 @@ export function MapView(initial: MapViewProps) {
               <> {incidentsWithoutGeometry} sin geometría solo en <Link href="/incidencias" className="font-medium text-brand hover:text-brand-soft">listado</Link>.</>
             )}
             {" "}Cámaras: {camerasMode === "demo-fallback" ? "demo" : `backend (${cameraCollection.features.length} en vista de ${camerasTotal} en catálogo)`}.
-            {" "}Controles: {speedControlsMode === "demo-fallback" ? "no disponibles (sin backend)" : `backend (${speedControlCollection.features.length} en vista de ${speedControlsTotal} publicados)`}.
+            {" "}Controles: {speedControlsMode === "demo-fallback" ? "no disponibles (sin backend)" : speedControlsPartial ? `backend parcial (${speedControlCollection.features.length} en vista de ${speedControlsTotal} publicados; carga incompleta)` : `backend (${speedControlCollection.features.length} en vista de ${speedControlsTotal} publicados)`}.
             {isTruncated && <span className="text-warning"> El mapa muestra una carga parcial por el límite de seguridad; quedan {Math.max(0, total - filteredIncidents.length)} incidencias fuera del mapa.</span>}
             {camerasTruncated && <span className="text-warning"> Carga parcial de cámaras por el límite de seguridad.</span>}
           </span>
@@ -842,7 +845,7 @@ export function MapView(initial: MapViewProps) {
               {[
                 { key: "incidents" as const, label: "Incidencias", count: incidentCollection.features.length, icon: AlertTriangle, color: "text-brand", note: isDemo ? "demo" : "backend" },
                 { key: "cameras" as const, label: "Cámaras", count: cameraCollection.features.length, icon: Camera, color: "text-information", note: camerasMode === "demo-fallback" ? "demo" : "backend" },
-                { key: "radars" as const, label: "Controles de velocidad", count: speedControlCollection.features.length, icon: Radar, color: "text-[#A78BFA]", note: speedControlsMode === "demo-fallback" ? "sin backend" : "backend" },
+                { key: "radars" as const, label: "Controles de velocidad", count: speedControlCollection.features.length, icon: Radar, color: "text-[#A78BFA]", note: speedControlsMode === "demo-fallback" ? "sin backend" : speedControlsPartial ? "backend (parcial)" : "backend" },
               ].map((layer) => {
                 const Icon = layer.icon;
                 const active = layers[layer.key];

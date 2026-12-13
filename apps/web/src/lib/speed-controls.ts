@@ -12,6 +12,13 @@ export interface SpeedControlsViewData {
   apiError?: string;
   isDemoFallback: boolean;
   isEmpty: boolean;
+  /**
+   * True when the shown records are real but incomplete: a paged load failed
+   * partway. The UI must label counts and lists as partial, never as the
+   * complete catalogue. Always false on demo-fallback (nothing to show) and
+   * on fully loaded catalogues.
+   */
+  isPartial: boolean;
 }
 
 export interface SpeedControlStatusViewData {
@@ -46,6 +53,7 @@ export async function loadSpeedControls(query: SpeedControlsQuery = {}): Promise
       apiError: result.error,
       isDemoFallback: true,
       isEmpty: true,
+      isPartial: false,
     };
   }
 
@@ -57,6 +65,7 @@ export async function loadSpeedControls(query: SpeedControlsQuery = {}): Promise
     mode: "live",
     isDemoFallback: false,
     isEmpty: result.items.length === 0,
+    isPartial: false,
   };
 }
 
@@ -75,10 +84,15 @@ export async function loadSpeedControlStatus(): Promise<SpeedControlStatusViewDa
  * bound. The catalog is small (~740 locations); callers showing counts must
  * use `total` and warn when `isTruncated` is true.
  *
- * Same paged pattern as the camera catalogue (backend caps `limit` at 100).
- * An aborted signal rejects immediately without fallback: cancellation is
- * user intent, not outage. There is no demo fallback: without backend data
- * the result is empty, never fixtures.
+ * Availability semantics (never show an error as live data):
+ * - First request fails → `demo-fallback` + `isDemoFallback: true`, empty,
+ *   original error preserved. There is no fixture fallback: the catalogue
+ *   is simply unavailable.
+ * - A later page fails → `live` records loaded so far, `isPartial: true`,
+ *   `isTruncated: true`, original error preserved. The catalogue is
+ *   incomplete and the UI must say so.
+ * - An aborted signal rejects immediately without fallback: cancellation is
+ *   user intent, not outage.
  */
 export async function loadAllSpeedControls(maxItems = 2000, signal?: AbortSignal): Promise<SpeedControlsViewData & { isTruncated: boolean }> {
   const pageSize = 100;
@@ -92,10 +106,11 @@ export async function loadAllSpeedControls(maxItems = 2000, signal?: AbortSignal
       total: 0,
       limit: 0,
       offset: 0,
-      mode: "live",
+      mode: "demo-fallback",
       apiError: first.error ?? "No se pudo conectar con la API.",
-      isDemoFallback: false,
+      isDemoFallback: true,
       isEmpty: true,
+      isPartial: false,
       isTruncated: false,
     };
   }
@@ -125,6 +140,7 @@ export async function loadAllSpeedControls(maxItems = 2000, signal?: AbortSignal
           apiError: next.error ?? "La carga paginada se interrumpió.",
           isDemoFallback: false,
           isEmpty: items.length === 0,
+          isPartial: true,
           isTruncated: true,
         };
       }
@@ -144,6 +160,7 @@ export async function loadAllSpeedControls(maxItems = 2000, signal?: AbortSignal
     mode: "live",
     isDemoFallback: false,
     isEmpty: items.length === 0,
+    isPartial: false,
     isTruncated: items.length < total,
   };
 }

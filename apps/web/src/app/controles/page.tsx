@@ -52,6 +52,7 @@ export default async function ControlesPage({ searchParams }: PageProps) {
       total={data.total}
       mode={data.mode}
       error={data.apiError || statusData.apiError}
+      partial={data.isPartial}
       sourceStatus={statusData.sources}
     />
   );
