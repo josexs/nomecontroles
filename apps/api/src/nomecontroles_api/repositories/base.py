@@ -26,6 +26,10 @@ class IncidentRepository(Protocol):
     def get_incident(self, incident_id: str) -> Optional[Incident]:
         ...
 
+    def count(self) -> int:
+        """Total records in the collection (no filter)."""
+        ...
+
     def mark_missing_as_cleared(self, source_key: str, seen_source_ids: set[str], observed_at) -> int:
         ...
 
@@ -59,6 +63,10 @@ class CameraRepository(Protocol):
     def get_camera(self, camera_id: str) -> Optional[Camera]:
         ...
 
+    def count(self) -> int:
+        """Total records in the collection (no filter)."""
+        ...
+
 
 class SpeedControlRepository(Protocol):
     def upsert_speed_controls(self, source_key: str, controls: list[SpeedControl]) -> dict[str, int]:
@@ -77,4 +85,8 @@ class SpeedControlRepository(Protocol):
         ...
 
     def get_speed_control(self, control_id: str) -> Optional[SpeedControl]:
+        ...
+
+    def count(self) -> int:
+        """Total records in the collection (no filter)."""
         ...

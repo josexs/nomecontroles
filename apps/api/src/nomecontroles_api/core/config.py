@@ -81,11 +81,27 @@ class Settings(BaseSettings):
     admin_ingest_enabled: bool = Field(default=False, alias="ADMIN_INGEST_ENABLED")
     admin_ingest_key: str = Field(default="", alias="ADMIN_INGEST_KEY")
 
+    # Private admin panel (Phase 1: single administrator, session cookie auth).
+    # ADMIN_PASSWORD_HASH is a "pbkdf2-sha256$iterations$salt$hash" record;
+    # generate one with:
+    #   python3 -c "from nomecontroles_api.core.admin_auth import hash_password; print(hash_password('...'))"
+    # All three must be set, otherwise the admin endpoints stay unavailable.
+    admin_username: str = Field(default="", alias="ADMIN_USERNAME")
+    admin_password_hash: str = Field(default="", alias="ADMIN_PASSWORD_HASH")
+    # Absolute session lifetime (12 h). Server-side store: logout revokes now.
+    admin_session_max_age_seconds: int = Field(default=43200, alias="ADMIN_SESSION_MAX_AGE_SECONDS")
+    # Login brute-force budget per client IP (sliding window, in memory).
+    admin_login_max_attempts: int = Field(default=10, alias="ADMIN_LOGIN_MAX_ATTEMPTS")
+    admin_login_window_seconds: int = Field(default=300, alias="ADMIN_LOGIN_WINDOW_SECONDS")
+
     def cors_origins_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
 
     def admin_ingest_is_configured(self) -> bool:
         return self.admin_ingest_enabled and bool(self.admin_ingest_key.strip())
+
+    def admin_auth_is_configured(self) -> bool:
+        return bool(self.admin_username.strip()) and bool(self.admin_password_hash.strip())
 
 
 settings = Settings()
