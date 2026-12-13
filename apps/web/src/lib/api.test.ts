@@ -171,3 +171,31 @@ describe("AbortSignal support", () => {
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
   });
 });
+
+describe("getSpeedControls", () => {
+  it("queries the speed-controls endpoint with kind filter", async () => {
+    const { getSpeedControls } = await import("./api");
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        data: [{ id: "dgrad:1", kind: "fixed", road: "A-2", name: "A-2 · km 202,3", source: { name: "DGT", kind: "official" }, freshness: "live" }],
+        meta: { total: 1, limit: 50, offset: 0 },
+      }),
+    }) as unknown as typeof fetch;
+
+    const res = await getSpeedControls({ kind: "fixed", limit: 50, offset: 0 });
+    expect(res.mode).toBe("live");
+    expect(res.total).toBe(1);
+    const fetchMock = global.fetch as unknown as ReturnType<typeof vi.fn>;
+    expect(String(fetchMock.mock.calls[0][0])).toContain("/api/v1/speed-controls?");
+    expect(String(fetchMock.mock.calls[0][0])).toContain("kind=fixed");
+  });
+
+  it("returns empty (no fixtures) on fetch failure", async () => {
+    const { getSpeedControls } = await import("./api");
+    global.fetch = vi.fn().mockRejectedValue(new Error("connect ECONNREFUSED")) as unknown as typeof fetch;
+    const res = await getSpeedControls({ limit: 10, offset: 0 });
+    expect(res.mode).toBe("demo-fallback");
+    expect(res.items).toEqual([]);
+  });
+});

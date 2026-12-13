@@ -1,6 +1,7 @@
 import { getCameraMarkerPoint } from "./camera-geo";
 import { getIncidentMarkerPoint } from "./incident-geo";
-import type { Camera, Incident } from "@/types/traffic";
+import { getSpeedControlMarkerPoint } from "./speed-control-geo";
+import type { Camera, Incident, SpeedControl } from "@/types/traffic";
 
 export interface GeoPoint {
   lat: number;
@@ -78,6 +79,27 @@ export function nearbyIncidents(
   }
   out.sort((x, y) => x.distanceM - y.distanceM);
   return out;
+}
+
+/** Same contract as nearbyIncidents, using each speed control's real coordinates. */
+export function nearbySpeedControls(controls: SpeedControl[], center: GeoPoint, radiusM: number): NearbySpeedControl[] {
+  if (!isValidCoord(center.lat, center.lng) || !(radiusM >= 0)) return [];
+  const out: NearbySpeedControl[] = [];
+  for (const control of controls) {
+    const p = getSpeedControlMarkerPoint(control);
+    if (!p) continue;
+    const d = haversineMeters(center, { lat: p.lat, lng: p.lng });
+    if (d === null || d > radiusM) continue;
+    out.push({ control, distanceM: d, point: { lng: p.lng, lat: p.lat } });
+  }
+  out.sort((x, y) => x.distanceM - y.distanceM);
+  return out;
+}
+
+export interface NearbySpeedControl {
+  control: SpeedControl;
+  distanceM: number;
+  point: { lng: number; lat: number };
 }
 
 /** Same contract as nearbyIncidents, using each camera's real coordinates. */

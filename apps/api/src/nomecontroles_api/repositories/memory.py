@@ -4,7 +4,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from typing import Optional
 
-from nomecontroles_api.domain.models import Camera, Incident, SourceStatus
+from nomecontroles_api.domain.models import Camera, Incident, SourceStatus, SpeedControl
 
 
 class InMemoryIncidentRepository:
@@ -131,5 +131,54 @@ class InMemoryCameraRepository:
     def get_camera(self, camera_id: str) -> Optional[Camera]:
         for item in self._items.values():
             if item.id == camera_id:
+                return deepcopy(item)
+        return None
+
+
+class InMemorySpeedControlRepository:
+    def __init__(self) -> None:
+        self._items: dict[str, SpeedControl] = {}  # key: source|sourceId
+
+    def _key(self, source_name: str, source_id: str) -> str:
+        return f"{source_name}|{source_id}"
+
+    def upsert_speed_controls(self, source_key: str, controls: list[SpeedControl]) -> dict[str, int]:
+        inserted = 0
+        updated = 0
+        for ctl in controls:
+            k = self._key(ctl.source.name, ctl.sourceId)
+            if k in self._items:
+                self._items[k] = ctl
+                updated += 1
+            else:
+                self._items[k] = ctl
+                inserted += 1
+        return {"inserted": inserted, "updated": updated, "total": len(controls)}
+
+    def list_speed_controls(
+        self,
+        *,
+        road: Optional[str] = None,
+        province: Optional[str] = None,
+        kind: Optional[str] = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[list[SpeedControl], int]:
+        items = list(self._items.values())
+        if road:
+            r = road.lower()
+            items = [i for i in items if i.road.lower() == r]
+        if province:
+            p = province.lower()
+            items = [i for i in items if (i.province or "").lower() == p]
+        if kind:
+            items = [i for i in items if i.kind == kind]
+        items.sort(key=lambda i: (i.road, i.kind, i.sourceId))
+        total = len(items)
+        return [deepcopy(i) for i in items[offset : offset + limit]], total
+
+    def get_speed_control(self, control_id: str) -> Optional[SpeedControl]:
+        for item in self._items.values():
+            if item.id == control_id:
                 return deepcopy(item)
         return None

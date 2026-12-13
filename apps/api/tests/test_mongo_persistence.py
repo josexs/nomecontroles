@@ -34,6 +34,7 @@ def _settings(**overrides):
         APP_ENV="test",
         DGT_INCIDENTS_POLL_INTERVAL_SECONDS=0,
         DGT_CAMERAS_POLL_INTERVAL_SECONDS=0,
+        DGT_RADARS_POLL_INTERVAL_SECONDS=0,
         MONGODB_URI="",
         MONGODB_DATABASE=TEST_DB,
         CORS_ORIGINS="http://localhost:3100",
@@ -319,6 +320,7 @@ def test_shutdown_with_active_pollers_waits_for_loops_and_closes_once(mongo_clie
 
     from nomecontroles_api.services.camera_ingestion import CameraIngestionService
     from nomecontroles_api.services.ingestion import IngestionService
+    from nomecontroles_api.services.radar_ingestion import RadarIngestionService
 
     started: list[str] = []
     finished: list[str] = []
@@ -336,22 +338,24 @@ def test_shutdown_with_active_pollers_waits_for_loops_and_closes_once(mongo_clie
 
     monkeypatch.setattr(IngestionService, "run_periodic", fake_run_periodic)
     monkeypatch.setattr(CameraIngestionService, "run_periodic", fake_run_periodic)
+    monkeypatch.setattr(RadarIngestionService, "run_periodic", fake_run_periodic)
 
     app = create_app(
         _settings(
             MONGODB_URI="mongodb://testhost:27017/db",
             DGT_INCIDENTS_POLL_INTERVAL_SECONDS=30,
             DGT_CAMERAS_POLL_INTERVAL_SECONDS=30,
+            DGT_RADARS_POLL_INTERVAL_SECONDS=30,
         )
     )
     with mock.patch.object(mongomock.MongoClient, "close", autospec=True) as spy_close:
         # No exception (in particular no CancelledError) may escape shutdown.
         with TestClient(app):
             deadline = time.time() + 10
-            while len(started) < 2 and time.time() < deadline:
+            while len(started) < 3 and time.time() < deadline:
                 time.sleep(0.05)
-            assert sorted(started) == ["CameraIngestionService", "IngestionService"]
-        assert sorted(finished) == ["CameraIngestionService", "IngestionService"]
+            assert sorted(started) == ["CameraIngestionService", "IngestionService", "RadarIngestionService"]
+        assert sorted(finished) == ["CameraIngestionService", "IngestionService", "RadarIngestionService"]
         assert spy_close.call_count == 1
 
 

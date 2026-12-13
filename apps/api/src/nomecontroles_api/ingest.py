@@ -25,6 +25,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Ingest the DGT camera catalog instead of incidents (use with --once or --loop)",
     )
     parser.add_argument(
+        "--radars",
+        action="store_true",
+        help="Ingest the DGT published speed-control catalog instead of incidents (use with --once or --loop)",
+    )
+    parser.add_argument(
         "--interval",
         type=int,
         default=(settings.dgt_incidents_poll_interval_seconds if settings.dgt_incidents_poll_interval_seconds > 0 else 90),
@@ -63,7 +68,7 @@ def check_db() -> int:
             "database": settings.mongodb_db,
             "collections": {
                 name: db[name].estimated_document_count()
-                for name in ("incidents", "cameras", "source_status")
+                for name in ("incidents", "cameras", "speed_controls", "source_status")
             },
         }
         print(json.dumps(report, indent=2))
@@ -100,8 +105,15 @@ def main(argv: list[str] | None = None) -> int:
     try:
         ingestion = services.ingestion
         camera_ingestion = services.camera_ingestion
-        svc = camera_ingestion if args.cameras else ingestion
-        run_once = svc.run_dgt_cameras_once if args.cameras else svc.run_dgt_incidents_once
+        radar_ingestion = services.radar_ingestion
+        if args.radars:
+            if radar_ingestion is None:  # pragma: no cover - wiring guarantees it
+                raise RuntimeError("Radar ingestion is not configured")
+            svc = radar_ingestion
+            run_once = svc.run_dgt_radars_once
+        else:
+            svc = camera_ingestion if args.cameras else ingestion
+            run_once = svc.run_dgt_cameras_once if args.cameras else svc.run_dgt_incidents_once
 
         if args.once:
             status = run_once()

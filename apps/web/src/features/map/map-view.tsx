@@ -9,29 +9,35 @@ import { Panel } from "@/components/ui/panel";
 import { DemoDataBanner, SeverityBadge, CameraStatusBadge, FreshnessLabel } from "@/components/ui/status";
 import { CameraImage } from "@/components/ui/camera-image";
 import { cn, formatCategory, formatStatus, formatCameraDirection, formatKilometerPoint } from "@/lib/utils";
-import { radars } from "@/data/demo";
 import type { Incident } from "@/types/traffic";
 import { useLiveMapData, type LiveMapSnapshot } from "@/lib/use-live-map-data";
 import {
   buildCameraCollection,
   buildIncidentCollection,
+  buildSpeedControlCollection,
   cameraFilterOptions,
   filterCameras,
   filterIncidents,
+  filterSpeedControls,
   incidentFilterOptions,
   resolveSelection,
+  speedControlColor,
+  speedControlFilterOptions,
   type CameraMapFilter,
   type IncidentMapFilter,
+  type SpeedControlMapFilter,
 } from "@/lib/map-data";
 import {
   accuracyRing,
   formatDistance,
   nearbyCameras,
   nearbyIncidents,
+  nearbySpeedControls,
   RADIUS_OPTIONS,
   zoneCenterFromCameras,
   type GeoPoint,
 } from "@/lib/geo";
+import { formatSpeedControlKind } from "@/lib/speed-controls";
 import { useGeolocation, GPS_PRIVACY_NOTE, tileProviderNote } from "@/lib/geolocation";
 
 type LayerKey = "incidents" | "cameras" | "radars";
@@ -90,6 +96,7 @@ const DEFAULT_STYLE = "https://tiles.openfreemap.org/styles/dark";
 
 const INCIDENTS_SOURCE = "incidents-src";
 const CAMERAS_SOURCE = "cameras-src";
+const SPEED_CONTROLS_SOURCE = "speed-controls-src";
 const SELECTED_SOURCE = "selected-src";
 const USER_SOURCE = "user-src";
 
@@ -138,13 +145,13 @@ export function MapView(initial: MapViewProps) {
   const {
     incidents, total, isTruncated, mode, error,
     cameras, camerasTotal, camerasTruncated, camerasMode, camerasError,
+    speedControls, speedControlsTotal, speedControlsMode, speedControlsError,
     sourceStatus, lastUpdated, refreshing, refreshNow,
     statusError,
   } = live;
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
-  const radarMarkersRef = useRef<maplibregl.Marker[]>([]);
   const layersReadyRef = useRef(false);
   const hasFitRef = useRef(false);
   const [mapReady, setMapReady] = useState(false);
@@ -156,18 +163,27 @@ export function MapView(initial: MapViewProps) {
   });
   const [incidentFilter, setIncidentFilter] = useState<IncidentMapFilter>({});
   const [cameraFilter, setCameraFilter] = useState<CameraMapFilter>({});
+  const [speedControlFilter, setSpeedControlFilter] = useState<SpeedControlMapFilter>({});
   const [selected, setSelected] = useState<{ kind: "incident" | "camera" | "radar"; id: string } | null>(null);
 
   const styleUrl = process.env.NEXT_PUBLIC_MAP_STYLE_URL || DEFAULT_STYLE;
   const usingDefaultStyle = !process.env.NEXT_PUBLIC_MAP_STYLE_URL;
   const isDemo = mode === "demo-fallback";
   const primary = sourceStatus.find((s) => s.sourceKey === "dgt_incidents_v37") ?? sourceStatus[0];
+  /** Live records exist but a paged load failed: counts/lists are incomplete. */
+  const speedControlsPartial =
+    speedControlsMode !== "demo-fallback" && !!speedControlsError && speedControls.length > 0;
 
   const incidentOptions = useMemo(() => incidentFilterOptions(incidents), [incidents]);
   const cameraOptions = useMemo(() => cameraFilterOptions(cameras), [cameras]);
+  const speedControlOptions = useMemo(() => speedControlFilterOptions(speedControls), [speedControls]);
 
   const filteredIncidents = useMemo(() => filterIncidents(incidents, incidentFilter), [incidents, incidentFilter]);
   const filteredCameras = useMemo(() => filterCameras(cameras, cameraFilter), [cameras, cameraFilter]);
+  const filteredSpeedControls = useMemo(
+    () => filterSpeedControls(speedControls, speedControlFilter),
+    [speedControls, speedControlFilter],
+  );
   // Nearby ("cerca de mí"): GPS on demand or manual zone, never combined
   // with anything else. Coordinates stay in browser memory only.
   const geo = useGeolocation();
@@ -197,6 +213,10 @@ export function MapView(initial: MapViewProps) {
     () => (proximityOn && activeCenter ? nearbyCameras(filteredCameras, activeCenter, nearbyRadiusM) : []),
     [filteredCameras, activeCenter, nearbyRadiusM, proximityOn],
   );
+  const nearSpeedControls = useMemo(
+    () => (proximityOn && activeCenter ? nearbySpeedControls(filteredSpeedControls, activeCenter, nearbyRadiusM) : []),
+    [filteredSpeedControls, activeCenter, nearbyRadiusM, proximityOn],
+  );
   // Markers narrow to the radius while proximity is on (same data as the list).
   const proxIncidents = useMemo(
     () => (proximityOn ? nearIncidents.map((n) => n.incident) : filteredIncidents),
@@ -206,10 +226,14 @@ export function MapView(initial: MapViewProps) {
     () => (proximityOn ? nearCameras.map((n) => n.camera) : filteredCameras),
     [proximityOn, nearCameras, filteredCameras],
   );
+  const proxSpeedControls = useMemo(
+    () => (proximityOn ? nearSpeedControls.map((n) => n.control) : filteredSpeedControls),
+    [proximityOn, nearSpeedControls, filteredSpeedControls],
+  );
 
   const nearbyRows = useMemo(() => {
     const rows: Array<{
-      kind: "incident" | "camera";
+      kind: "incident" | "camera" | "radar";
       id: string;
       title: string;
       sub: string;
@@ -235,18 +259,28 @@ export function MapView(initial: MapViewProps) {
         color: "#38BDF8",
         point: n.point,
       })),
+      ...nearSpeedControls.map((n) => ({
+        kind: "radar" as const,
+        id: n.control.id,
+        title: n.control.name,
+        sub: [n.control.road, n.control.province, formatSpeedControlKind(n.control.kind)].filter(Boolean).join(" · "),
+        distanceM: n.distanceM,
+        color: speedControlColor(n.control.kind),
+        point: n.point,
+      })),
     ];
     rows.sort((a, b) => a.distanceM - b.distanceM);
     return rows;
-  }, [nearIncidents, nearCameras]);
+  }, [nearIncidents, nearCameras, nearSpeedControls]);
 
 
   const incidentCollection = useMemo(() => buildIncidentCollection(proxIncidents), [proxIncidents]);
   const cameraCollection = useMemo(() => buildCameraCollection(proxCameras), [proxCameras]);
+  const speedControlCollection = useMemo(() => buildSpeedControlCollection(proxSpeedControls), [proxSpeedControls]);
 
   const incidentById = useMemo(() => new Map(proxIncidents.map((i) => [i.id, i])), [proxIncidents]);
   const cameraById = useMemo(() => new Map(proxCameras.map((c) => [c.id, c])), [proxCameras]);
-  const radarById = useMemo(() => new Map(radars.map((r, idx) => [`rad-${idx + 1}`, r])), []);
+  const speedControlById = useMemo(() => new Map(proxSpeedControls.map((c) => [c.id, c])), [proxSpeedControls]);
   const detailRef = useRef<HTMLDivElement | null>(null);
   const lastSelectedKey = useRef<string | null>(null);
 
@@ -255,12 +289,13 @@ export function MapView(initial: MapViewProps) {
     if (!selected) return;
     if (selected.kind === "incident" && !incidentById.has(selected.id)) setSelected(null);
     if (selected.kind === "camera" && !cameraById.has(selected.id)) setSelected(null);
-  }, [incidentById, cameraById, selected]);
+    if (selected.kind === "radar" && !speedControlById.has(selected.id)) setSelected(null);
+  }, [incidentById, cameraById, speedControlById, selected]);
 
   const detail = resolveSelection(selected, {
     incident: (id) => incidentById.get(id) ?? null,
     camera: (id) => cameraById.get(id) ?? null,
-    radar: (id) => radarById.get(id) ?? null,
+    radar: (id) => speedControlById.get(id) ?? null,
   });
   const selectedIncident = detail?.kind === "incident" ? detail.record : null;
   const selectedCamera = detail?.kind === "camera" ? detail.record : null;
@@ -285,11 +320,13 @@ export function MapView(initial: MapViewProps) {
 
   const filtersActive =
     !!incidentFilter.category || !!incidentFilter.province || !!incidentFilter.road || !!incidentFilter.freshness ||
-    !!cameraFilter.province || !!cameraFilter.road;
+    !!cameraFilter.province || !!cameraFilter.road ||
+    !!speedControlFilter.province || !!speedControlFilter.road || !!speedControlFilter.kind;
 
   const clearFilters = () => {
     setIncidentFilter({});
     setCameraFilter({});
+    setSpeedControlFilter({});
   };
 
   // Create the map once. Data flows through GeoJSON sources (setData), so
@@ -323,6 +360,7 @@ export function MapView(initial: MapViewProps) {
         const empty = { type: "FeatureCollection", features: [] } as unknown as GeoJSON.FeatureCollection;
         map.addSource(INCIDENTS_SOURCE, { type: "geojson", data: empty, cluster: true, clusterRadius: 48, clusterMaxZoom: 13 });
         map.addSource(CAMERAS_SOURCE, { type: "geojson", data: empty, cluster: true, clusterRadius: 60, clusterMaxZoom: 14 });
+        map.addSource(SPEED_CONTROLS_SOURCE, { type: "geojson", data: empty, cluster: true, clusterRadius: 52, clusterMaxZoom: 13 });
         map.addSource(SELECTED_SOURCE, { type: "geojson", data: empty });
         map.addSource(USER_SOURCE, { type: "geojson", data: empty });
 
@@ -365,6 +403,25 @@ export function MapView(initial: MapViewProps) {
           },
         });
         map.addLayer({
+          id: "rad-clusters", type: "circle", source: SPEED_CONTROLS_SOURCE, filter: ["has", "point_count"],
+          paint: {
+            "circle-color": "#171226", "circle-stroke-color": "#A78BFA", "circle-stroke-width": 2,
+            "circle-radius": ["step", ["get", "point_count"], 15, 100, 19, 400, 24],
+          },
+        });
+        map.addLayer({
+          id: "rad-cluster-count", type: "symbol", source: SPEED_CONTROLS_SOURCE, filter: ["has", "point_count"],
+          layout: { "text-field": ["get", "point_count_abbreviated"], "text-size": 11 },
+          paint: { "text-color": "#F1F5F9" },
+        });
+        map.addLayer({
+          id: "rad-points", type: "circle", source: SPEED_CONTROLS_SOURCE, filter: ["!", ["has", "point_count"]],
+          paint: {
+            "circle-color": ["get", "color"], "circle-opacity": ["get", "opacity"],
+            "circle-radius": 6, "circle-stroke-color": "#0B0E12", "circle-stroke-width": 2,
+          },
+        });
+        map.addLayer({
           id: "selected-ring", type: "circle", source: SELECTED_SOURCE,
           paint: {
             "circle-color": "rgba(255,107,53,0.15)", "circle-stroke-color": "#FF6B35",
@@ -385,7 +442,7 @@ export function MapView(initial: MapViewProps) {
 
         const zoomToCluster = (sourceId: string, e: maplibregl.MapMouseEvent) => {
           const features = map.queryRenderedFeatures(e.point, {
-            layers: [sourceId === INCIDENTS_SOURCE ? "inc-clusters" : "cam-clusters"],
+            layers: [sourceId === INCIDENTS_SOURCE ? "inc-clusters" : sourceId === CAMERAS_SOURCE ? "cam-clusters" : "rad-clusters"],
           });
           const feature = features[0];
           if (!feature?.properties) return;
@@ -403,6 +460,7 @@ export function MapView(initial: MapViewProps) {
 
         map.on("click", "inc-clusters", (e) => zoomToCluster(INCIDENTS_SOURCE, e));
         map.on("click", "cam-clusters", (e) => zoomToCluster(CAMERAS_SOURCE, e));
+        map.on("click", "rad-clusters", (e) => zoomToCluster(SPEED_CONTROLS_SOURCE, e));
         map.on("click", "inc-points", (e) => {
           const feature = e.features?.[0];
           const id = feature?.properties?.["id"] as string | undefined;
@@ -419,7 +477,15 @@ export function MapView(initial: MapViewProps) {
           const geom = feature?.geometry as GeoJSON.Point | undefined;
           if (geom) map.easeTo({ center: geom.coordinates as [number, number], zoom: Math.max(map.getZoom(), 7), duration: 450 });
         });
-        for (const layer of ["inc-clusters", "cam-clusters", "inc-points", "cam-points"]) {
+        map.on("click", "rad-points", (e) => {
+          const feature = e.features?.[0];
+          const id = feature?.properties?.["id"] as string | undefined;
+          if (!id) return;
+          setSelected({ kind: "radar", id });
+          const geom = feature?.geometry as GeoJSON.Point | undefined;
+          if (geom) map.easeTo({ center: geom.coordinates as [number, number], zoom: Math.max(map.getZoom(), 7), duration: 450 });
+        });
+        for (const layer of ["inc-clusters", "cam-clusters", "rad-clusters", "inc-points", "cam-points", "rad-points"]) {
           map.on("mouseenter", layer, () => { map.getCanvas().style.cursor = "pointer"; });
           map.on("mouseleave", layer, () => { map.getCanvas().style.cursor = ""; });
         }
@@ -435,8 +501,6 @@ export function MapView(initial: MapViewProps) {
       setMapError(err instanceof Error ? err.message : "No se pudo inicializar el mapa.");
     }
     return () => {
-      radarMarkersRef.current.forEach((m) => m.remove());
-      radarMarkersRef.current = [];
       mapRef.current?.remove();
       mapRef.current = null;
       layersReadyRef.current = false;
@@ -454,10 +518,13 @@ export function MapView(initial: MapViewProps) {
       (map.getSource(CAMERAS_SOURCE) as maplibregl.GeoJSONSource)?.setData(
         cameraCollection as unknown as GeoJSON.FeatureCollection,
       );
+      (map.getSource(SPEED_CONTROLS_SOURCE) as maplibregl.GeoJSONSource)?.setData(
+        speedControlCollection as unknown as GeoJSON.FeatureCollection,
+      );
     } catch {
       // Style reload raced the update; the next tick re-applies the data.
     }
-  }, [incidentCollection, cameraCollection, mapReady]);
+  }, [incidentCollection, cameraCollection, speedControlCollection, mapReady]);
 
   // Layer visibility follows the toggles (no source rebuild).
   useEffect(() => {
@@ -471,6 +538,7 @@ export function MapView(initial: MapViewProps) {
     };
     apply(["inc-clusters", "inc-cluster-count", "inc-points"], layers.incidents);
     apply(["cam-clusters", "cam-cluster-count", "cam-points"], layers.cameras);
+    apply(["rad-clusters", "rad-cluster-count", "rad-points"], layers.radars);
   }, [layers, mapReady]);
 
   // Selection ring follows the selected record's coordinates.
@@ -486,6 +554,9 @@ export function MapView(initial: MapViewProps) {
     } else if (selected?.kind === "camera") {
       const f = cameraCollection.features.find((x) => x.properties.id === selected?.id);
       if (f) coords = f.geometry.coordinates;
+    } else if (selected?.kind === "radar") {
+      const f = speedControlCollection.features.find((x) => x.properties.id === selected?.id);
+      if (f) coords = f.geometry.coordinates;
     }
     try {
       source.setData({
@@ -495,7 +566,7 @@ export function MapView(initial: MapViewProps) {
     } catch {
       // Ignore transient style states; the next update re-applies.
     }
-  }, [selected, incidentCollection, cameraCollection, incidentById, mapReady]);
+  }, [selected, incidentCollection, cameraCollection, speedControlCollection, incidentById, mapReady]);
 
   // User position marker + accuracy disc (GPS only, memory-only, no tracking).
   useEffect(() => {
@@ -530,38 +601,8 @@ export function MapView(initial: MapViewProps) {
     }
   }, [nearbyMode, geo.position, mapReady]);
 
-  // Demo radar markers (no real source yet): a handful of DOM markers.
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !mapReady) return;
-    radarMarkersRef.current.forEach((m) => m.remove());
-    radarMarkersRef.current = [];
-    if (!layers.radars) return;
-    const defs = [
-      { id: "rad-1", lng: -3.62, lat: 41.16 },
-      { id: "rad-2", lng: -3.76, lat: 40.36 },
-      { id: "rad-3", lng: -0.05, lat: 39.95 },
-    ];
-    for (const d of defs) {
-      const el = document.createElement("button");
-      el.type = "button";
-      el.className = "map-marker";
-      el.setAttribute("aria-label", d.id);
-      el.style.width = "16px";
-      el.style.height = "16px";
-      el.style.borderRadius = "999px";
-      el.style.background = "#A78BFA";
-      el.style.border = "2px solid #C4B5FD";
-      el.style.cursor = "pointer";
-      el.style.padding = "0";
-      el.addEventListener("click", () => {
-        setSelected({ kind: "radar", id: d.id });
-        map.easeTo({ center: [d.lng, d.lat], zoom: Math.max(map.getZoom(), 7), duration: 450 });
-      });
-      const marker = new maplibregl.Marker({ element: el, anchor: "center" }).setLngLat([d.lng, d.lat]).addTo(map);
-      radarMarkersRef.current.push(marker);
-    }
-  }, [layers.radars, mapReady]);
+  // Published speed controls render through the clustered GeoJSON source
+  // (same pattern as incidents/cameras). No DOM markers, no demo positions.
 
   // Fit bounds once when incident points are available.
   useEffect(() => {
@@ -601,7 +642,7 @@ export function MapView(initial: MapViewProps) {
     if (map) map.easeTo({ center: [geo.position.lng, geo.position.lat], zoom: Math.max(map.getZoom(), 12), duration: 600 });
   }, [nearbyMode, geo.position]);
 
-  const selectNearbyRow = useCallback((row: { kind: "incident" | "camera"; id: string; point: { lng: number; lat: number } }) => {
+  const selectNearbyRow = useCallback((row: { kind: "incident" | "camera" | "radar"; id: string; point: { lng: number; lat: number } }) => {
     setSelected({ kind: row.kind, id: row.id });
     const map = mapRef.current;
     if (map) map.easeTo({ center: [row.point.lng, row.point.lat], zoom: Math.max(map.getZoom(), 10), duration: 450 });
@@ -616,7 +657,7 @@ export function MapView(initial: MapViewProps) {
           <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-brand">Mapa de red</p>
           <h1 className="mt-2 font-display text-2xl font-semibold tracking-tight text-text-primary sm:text-3xl">Mapa interactivo</h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-text-secondary sm:text-[15px]">
-            Incidencias y cámaras desde backend (DGT normalizada) cuando está disponible. Los radares siguen en modo demo.
+            Incidencias, cámaras y controles de velocidad publicados desde backend (DGT normalizada) cuando está disponible.
           </p>
         </div>
         <div className="flex items-center gap-2 text-xs text-text-secondary">
@@ -641,7 +682,7 @@ export function MapView(initial: MapViewProps) {
       </p>
 
       {isDemo ? (
-        <DemoDataBanner message="Backend no disponible: las incidencias del mapa son de demostración. Cámaras y radares también son demo." />
+        <DemoDataBanner message="Backend no disponible: las incidencias del mapa son de demostración. Sin backend no hay cámaras ni controles publicados." />
       ) : (
         <div className="flex items-start gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm text-text-secondary">
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-information" aria-hidden="true" />
@@ -650,7 +691,8 @@ export function MapView(initial: MapViewProps) {
             {incidentsWithoutGeometry > 0 && (
               <> {incidentsWithoutGeometry} sin geometría solo en <Link href="/incidencias" className="font-medium text-brand hover:text-brand-soft">listado</Link>.</>
             )}
-            {" "}Cámaras: {camerasMode === "demo-fallback" ? "demo" : `backend (${cameraCollection.features.length} en vista de ${camerasTotal} en catálogo)`}. Radares: demo.
+            {" "}Cámaras: {camerasMode === "demo-fallback" ? "demo" : `backend (${cameraCollection.features.length} en vista de ${camerasTotal} en catálogo)`}.
+            {" "}Controles: {speedControlsMode === "demo-fallback" ? "no disponibles (sin backend)" : speedControlsPartial ? `backend parcial (${speedControlCollection.features.length} en vista de ${speedControlsTotal} publicados; carga incompleta)` : `backend (${speedControlCollection.features.length} en vista de ${speedControlsTotal} publicados)`}.
             {isTruncated && <span className="text-warning"> El mapa muestra una carga parcial por el límite de seguridad; quedan {Math.max(0, total - filteredIncidents.length)} incidencias fuera del mapa.</span>}
             {camerasTruncated && <span className="text-warning"> Carga parcial de cámaras por el límite de seguridad.</span>}
           </span>
@@ -666,6 +708,12 @@ export function MapView(initial: MapViewProps) {
         <div className="flex items-start gap-3 rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
           <span>Aviso de fuente (cámaras): {camerasError}</span>
+        </div>
+      )}
+      {speedControlsError && speedControlsMode !== "demo-fallback" && (
+        <div className="flex items-start gap-3 rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+          <span>Aviso de fuente (controles): {speedControlsError}</span>
         </div>
       )}
 
@@ -746,9 +794,39 @@ export function MapView(initial: MapViewProps) {
                   )}
 
                   {selectedRadar && (
-                    <div className="space-y-2 rounded-lg border border-border-subtle bg-background/40 p-3">
-                      <p className="text-xs text-text-secondary">{selectedRadar.location}</p>
-                      <p className="text-[11px] text-warning">Ejemplo de interfaz. No es una ubicación real verificada.</p>
+                    <div className="space-y-3">
+                      <div className="flex items-center gap-2">
+                        <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: speedControlColor(selectedRadar.kind) }} aria-hidden="true" />
+                        <p className="text-sm font-medium text-text-primary">{selectedRadar.name}</p>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs text-text-secondary">{formatSpeedControlKind(selectedRadar.kind)}</span>
+                        <span className="text-xs text-text-secondary">{selectedRadar.freshness === "live" ? "Live" : "Stale"}</span>
+                      </div>
+                      <dl className="space-y-1.5 text-xs">
+                        <div className="flex justify-between gap-2"><dt className="text-text-secondary">Carretera</dt><dd className="text-right text-text-primary">{selectedRadar.road}</dd></div>
+                        {selectedRadar.kilometerPoint != null && (
+                          <div className="flex justify-between gap-2"><dt className="text-text-secondary">Punto kilométrico</dt><dd className="text-right text-text-primary">
+                            {selectedRadar.kind === "section" && selectedRadar.kilometerPointEnd != null
+                              ? `${formatKilometerPoint(selectedRadar.kilometerPoint)} – ${formatKilometerPoint(selectedRadar.kilometerPointEnd)}`
+                              : formatKilometerPoint(selectedRadar.kilometerPoint)}
+                          </dd></div>
+                        )}
+                        <div className="flex justify-between gap-2"><dt className="text-text-secondary">Provincia</dt><dd className="text-right text-text-primary">{selectedRadar.province || "—"}</dd></div>
+                        {selectedRadar.direction && <div className="flex justify-between gap-2"><dt className="text-text-secondary">Sentido</dt><dd className="text-right text-text-primary">{formatCameraDirection(selectedRadar.direction)}</dd></div>}
+                        <div className="flex justify-between gap-2"><dt className="text-text-secondary">Publicación origen</dt><dd className="text-right text-text-primary">{formatDate(selectedRadar.feedPublicationTime)}</dd></div>
+                        <div className="flex justify-between gap-2"><dt className="text-text-secondary">Observada por Nomecontroles</dt><dd className="text-right text-text-primary">{formatDate(selectedRadar.observedAt)}</dd></div>
+                      </dl>
+                      <FreshnessLabel freshness={selectedRadar.freshness} updatedAt={selectedRadar.observedAt ?? ""} sourceName={selectedRadar.source.name} />
+                      <p className="text-[11px] leading-relaxed text-text-secondary">
+                        {selectedRadar.kind === "section"
+                          ? "Tramo de velocidad media publicado por la DGT (inicio–fin aproximados por los extremos del segmento)."
+                          : "Cabina de cinemómetro publicada por la DGT. No confirma que haya un radar instalado o activo en este punto."}
+                        {" "}La DGT no publica límites de velocidad en esta fuente.
+                      </p>
+                      <Link href="/controles" className="inline-flex items-center gap-1 text-sm font-medium text-brand hover:text-brand-soft">
+                        Ver catálogo de controles <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                      </Link>
                     </div>
                   )}
                 </div>
@@ -767,7 +845,7 @@ export function MapView(initial: MapViewProps) {
               {[
                 { key: "incidents" as const, label: "Incidencias", count: incidentCollection.features.length, icon: AlertTriangle, color: "text-brand", note: isDemo ? "demo" : "backend" },
                 { key: "cameras" as const, label: "Cámaras", count: cameraCollection.features.length, icon: Camera, color: "text-information", note: camerasMode === "demo-fallback" ? "demo" : "backend" },
-                { key: "radars" as const, label: "Radares (ejemplo)", count: radars.length, icon: Radar, color: "text-[#A78BFA]", note: "demo" },
+                { key: "radars" as const, label: "Controles de velocidad", count: speedControlCollection.features.length, icon: Radar, color: "text-[#A78BFA]", note: speedControlsMode === "demo-fallback" ? "sin backend" : speedControlsPartial ? "backend (parcial)" : "backend" },
               ].map((layer) => {
                 const Icon = layer.icon;
                 const active = layers[layer.key];
@@ -859,6 +937,33 @@ export function MapView(initial: MapViewProps) {
                   </label>
                 </div>
               </div>
+              <div>
+                <p className="mb-1.5 text-xs font-semibold uppercase tracking-[0.1em] text-text-secondary">Controles de velocidad</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] text-text-secondary">Tipo</span>
+                    <select className={selectClass} value={speedControlFilter.kind ?? ""} onChange={(e) => setSpeedControlFilter((f) => ({ ...f, kind: (e.target.value || undefined) as SpeedControlMapFilter["kind"] }))}>
+                      <option value="">Fijos + tramos</option>
+                      <option value="fixed">Fijos (cabinas)</option>
+                      <option value="section">Tramos</option>
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] text-text-secondary">Provincia</span>
+                    <select className={selectClass} value={speedControlFilter.province ?? ""} onChange={(e) => setSpeedControlFilter((f) => ({ ...f, province: e.target.value || undefined }))}>
+                      <option value="">Todas</option>
+                      {speedControlOptions.provinces.map((p) => <option key={p} value={p}>{p}</option>)}
+                    </select>
+                  </label>
+                  <label className="block col-span-2">
+                    <span className="mb-1 block text-[11px] text-text-secondary">Carretera</span>
+                    <select className={selectClass} value={speedControlFilter.road ?? ""} onChange={(e) => setSpeedControlFilter((f) => ({ ...f, road: e.target.value || undefined }))}>
+                      <option value="">Todas</option>
+                      {speedControlOptions.roads.map((r) => <option key={r} value={r}>{r}</option>)}
+                    </select>
+                  </label>
+                </div>
+              </div>
             </div>
           </Panel>
 
@@ -868,7 +973,7 @@ export function MapView(initial: MapViewProps) {
                 <MapPin className="h-4 w-4 text-brand" aria-hidden="true" />
                 <h2 className="font-display text-base font-semibold text-text-primary">Cerca de mí</h2>
               </div>
-              <p className="mt-1 text-sm text-text-secondary">Incidencias y cámaras próximas, por distancia.</p>
+              <p className="mt-1 text-sm text-text-secondary">Incidencias, cámaras y controles próximos, por distancia.</p>
             </div>
             <div className="space-y-3 p-4 sm:p-5">
               {!activeCenter && (
@@ -967,7 +1072,7 @@ export function MapView(initial: MapViewProps) {
                       <p className="text-xs text-text-secondary" role="status">
                         {nearbyRows.length === 0
                           ? `Sin elementos en ${RADIUS_OPTIONS.find((r) => r.meters === nearbyRadiusM)?.label ?? ""}. Prueba con un radio mayor.`
-                          : `${nearIncidents.length} incidencias · ${nearCameras.length} cámaras en ${RADIUS_OPTIONS.find((r) => r.meters === nearbyRadiusM)?.label ?? ""}.`}
+                          : `${nearIncidents.length} incidencias · ${nearCameras.length} cámaras · ${nearSpeedControls.length} controles en ${RADIUS_OPTIONS.find((r) => r.meters === nearbyRadiusM)?.label ?? ""}.`}
                       </p>
                       {nearbyRows.length > 0 && (
                         <ul className="max-h-72 space-y-1 overflow-y-auto pr-1 scrollbar-thin">

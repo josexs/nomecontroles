@@ -15,6 +15,7 @@ def make_app():
         APP_ENV="test",
         DGT_INCIDENTS_POLL_INTERVAL_SECONDS=0,
         DGT_CAMERAS_POLL_INTERVAL_SECONDS=0,
+        DGT_RADARS_POLL_INTERVAL_SECONDS=0,
         MONGODB_URI="",
         CORS_ORIGINS="http://localhost:3100",
     )

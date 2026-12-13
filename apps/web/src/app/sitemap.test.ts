@@ -11,6 +11,7 @@ describe("sitemap", () => {
       "/incidencias",
       "/mapa",
       "/camaras",
+      "/controles",
       "/rutas",
       "/nome-ai",
     ]);

@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import type { Camera, Incident } from "@/types/traffic";
+import type { Camera, Incident, SpeedControl } from "@/types/traffic";
 import type { DataMode, SourceStatus } from "@/lib/api";
 
 const MapView = dynamic(() => import("@/features/map/map-view").then((m) => m.MapView), {
@@ -27,6 +27,11 @@ export function MapPageClient({
   camerasTruncated,
   camerasMode,
   camerasError,
+  speedControls,
+  speedControlsTotal,
+  speedControlsTruncated,
+  speedControlsMode,
+  speedControlsError,
   sourceStatus,
 }: {
   initialLayer: string;
@@ -40,7 +45,12 @@ export function MapPageClient({
   camerasTruncated: boolean;
   camerasMode: DataMode;
   camerasError?: string;
+  speedControls: SpeedControl[];
+  speedControlsTotal: number;
+  speedControlsTruncated: boolean;
+  speedControlsMode: DataMode;
+  speedControlsError?: string;
   sourceStatus: SourceStatus[];
 }) {
-  return <MapView initialLayer={initialLayer} incidents={incidents} total={total} isTruncated={isTruncated} mode={mode} error={error} cameras={cameras} camerasTotal={camerasTotal} camerasTruncated={camerasTruncated} camerasMode={camerasMode} camerasError={camerasError} sourceStatus={sourceStatus} />;
+  return <MapView initialLayer={initialLayer} incidents={incidents} total={total} isTruncated={isTruncated} mode={mode} error={error} cameras={cameras} camerasTotal={camerasTotal} camerasTruncated={camerasTruncated} camerasMode={camerasMode} camerasError={camerasError} speedControls={speedControls} speedControlsTotal={speedControlsTotal} speedControlsTruncated={speedControlsTruncated} speedControlsMode={speedControlsMode} speedControlsError={speedControlsError} sourceStatus={sourceStatus} />;
 }

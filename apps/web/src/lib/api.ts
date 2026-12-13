@@ -1,4 +1,4 @@
-import type { Camera, Incident } from "@/types/traffic";
+import type { Camera, Incident, SpeedControl } from "@/types/traffic";
 
 export type DataMode = "live" | "demo-fallback";
 
@@ -252,4 +252,77 @@ export async function getCameraById(
 
 export function getApiBaseUrlForDisplay(): string {
   return getApiBaseUrl();
+}
+
+export interface SpeedControlsQuery {
+  road?: string;
+  province?: string;
+  kind?: "fixed" | "section";
+  limit?: number;
+  offset?: number;
+  /** Cancels the underlying HTTP request (never reported as API outage). */
+  signal?: AbortSignal;
+}
+
+export interface SpeedControlsResult {
+  items: SpeedControl[];
+  total: number;
+  limit: number;
+  offset: number;
+  mode: DataMode;
+  error?: string;
+}
+
+export async function getSpeedControls(query: SpeedControlsQuery = {}): Promise<SpeedControlsResult> {
+  const params = new URLSearchParams();
+  if (query.road) params.set("road", query.road);
+  if (query.province) params.set("province", query.province);
+  if (query.kind) params.set("kind", query.kind);
+  params.set("limit", String(query.limit ?? 50));
+  params.set("offset", String(query.offset ?? 0));
+  const qs = params.toString();
+
+  try {
+    const json = await fetchJson<ApiEnvelope<SpeedControl[]>>(`/api/v1/speed-controls?${qs}`, 4000, query.signal);
+    const items = Array.isArray(json.data) ? json.data : [];
+    return {
+      items,
+      total: json.meta?.total ?? items.length,
+      limit: json.meta?.limit ?? (query.limit ?? 50),
+      offset: json.meta?.offset ?? (query.offset ?? 0),
+      mode: "live",
+    };
+  } catch (err) {
+    if (isAbortError(err) && query.signal?.aborted) throw err;
+    return {
+      items: [],
+      total: 0,
+      limit: query.limit ?? 50,
+      offset: query.offset ?? 0,
+      mode: "demo-fallback",
+      error: err instanceof Error ? err.message : "No se pudo conectar con la API",
+    };
+  }
+}
+
+export async function getSpeedControlById(
+  id: string,
+  signal?: AbortSignal,
+): Promise<{ item: SpeedControl | null; mode: DataMode; error?: string }> {
+  try {
+    const json = await fetchJson<ApiEnvelope<SpeedControl>>(`/api/v1/speed-controls/${encodeURIComponent(id)}`, 4000, signal);
+    return { item: json.data ?? null, mode: "live" };
+  } catch (err) {
+    if (isAbortError(err) && signal?.aborted) throw err;
+    // A 404 means the API is up and answered "this control does not exist".
+    // It must NOT trigger the demo fallback.
+    if (err instanceof ApiHttpError && err.status === 404) {
+      return { item: null, mode: "live" };
+    }
+    return {
+      item: null,
+      mode: "demo-fallback",
+      error: err instanceof Error ? err.message : "No se pudo conectar con la API",
+    };
+  }
 }

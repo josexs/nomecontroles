@@ -10,17 +10,22 @@ def test_default_poll_intervals_enable_automatic_polling():
     s = Settings(_env_file=None)
     assert s.dgt_incidents_poll_interval_seconds == 90
     assert s.dgt_cameras_poll_interval_seconds == 3600
+    assert s.dgt_radars_poll_interval_seconds == 86400
+    assert s.dgt_radars_stale_after_seconds == 172800
 
 
 def test_app_lifespan_does_not_start_periodic_ingestion_when_disabled(monkeypatch):
     # Ensure no background ingestion loop is started when intervals are 0.
-    started = {"incidents": False, "cameras": False}
+    started = {"incidents": False, "cameras": False, "radars": False}
 
     async def fake_incidents_run_periodic(self, interval_seconds, stop_event=None):
         started["incidents"] = True
 
     async def fake_cameras_run_periodic(self, interval_seconds, stop_event=None):
         started["cameras"] = True
+
+    async def fake_radars_run_periodic(self, interval_seconds, stop_event=None):
+        started["radars"] = True
 
     monkeypatch.setattr(
         "nomecontroles_api.services.ingestion.IngestionService.run_periodic",
@@ -29,6 +34,10 @@ def test_app_lifespan_does_not_start_periodic_ingestion_when_disabled(monkeypatc
     monkeypatch.setattr(
         "nomecontroles_api.services.camera_ingestion.CameraIngestionService.run_periodic",
         fake_cameras_run_periodic,
+    )
+    monkeypatch.setattr(
+        "nomecontroles_api.services.radar_ingestion.RadarIngestionService.run_periodic",
+        fake_radars_run_periodic,
     )
 
     app = create_app(
@@ -38,16 +47,18 @@ def test_app_lifespan_does_not_start_periodic_ingestion_when_disabled(monkeypatc
             MONGODB_URI="",
             DGT_INCIDENTS_POLL_INTERVAL_SECONDS=0,
             DGT_CAMERAS_POLL_INTERVAL_SECONDS=0,
+            DGT_RADARS_POLL_INTERVAL_SECONDS=0,
         )
     )
     with TestClient(app):
         pass
 
-    assert started == {"incidents": False, "cameras": False}
+    assert started == {"incidents": False, "cameras": False, "radars": False}
 
 
-def test_app_lifespan_starts_both_polling_loops_with_configured_intervals(monkeypatch):
-    # Default config enables both loops: incidents every 90 s, cameras hourly.
+def test_app_lifespan_starts_all_polling_loops_with_configured_intervals(monkeypatch):
+    # Default config enables all loops: incidents every 90 s, cameras hourly,
+    # published speed controls daily.
     calls: dict[str, int] = {}
 
     async def fake_incidents_run_periodic(self, interval_seconds, stop_event=None):
@@ -55,6 +66,9 @@ def test_app_lifespan_starts_both_polling_loops_with_configured_intervals(monkey
 
     async def fake_cameras_run_periodic(self, interval_seconds, stop_event=None):
         calls["cameras"] = interval_seconds
+
+    async def fake_radars_run_periodic(self, interval_seconds, stop_event=None):
+        calls["radars"] = interval_seconds
 
     monkeypatch.setattr(
         "nomecontroles_api.services.ingestion.IngestionService.run_periodic",
@@ -64,12 +78,16 @@ def test_app_lifespan_starts_both_polling_loops_with_configured_intervals(monkey
         "nomecontroles_api.services.camera_ingestion.CameraIngestionService.run_periodic",
         fake_cameras_run_periodic,
     )
+    monkeypatch.setattr(
+        "nomecontroles_api.services.radar_ingestion.RadarIngestionService.run_periodic",
+        fake_radars_run_periodic,
+    )
 
     app = create_app(Settings(_env_file=None, APP_ENV="test", MONGODB_URI=""))
     with TestClient(app):
         pass
 
-    assert calls == {"incidents": 90, "cameras": 3600}
+    assert calls == {"incidents": 90, "cameras": 3600, "radars": 86400}
 
 
 def test_lifespan_waits_for_polling_tasks_before_mongo_close(monkeypatch):

@@ -1,6 +1,7 @@
-import type { Camera, FreshnessState, Incident } from "@/types/traffic";
+import type { Camera, FreshnessState, Incident, SpeedControl } from "@/types/traffic";
 import { dedupeCameraMarkers } from "./camera-geo";
 import { dedupeIncidentMarkers } from "./incident-geo";
+import { dedupeSpeedControlMarkers } from "./speed-control-geo";
 
 export interface IncidentMapFilter {
   category?: string;
@@ -62,9 +63,37 @@ export function cameraFilterOptions(cameras: Camera[]): { provinces: string[]; r
   };
 }
 
+export interface SpeedControlMapFilter {
+  province?: string;
+  road?: string;
+  /** Device kind: fixed (published cabin) or section (controlled stretch). */
+  kind?: SpeedControl["kind"];
+}
+
+export function filterSpeedControls(controls: SpeedControl[], filter: SpeedControlMapFilter): SpeedControl[] {
+  return controls.filter((c) => {
+    if (filter.province && !equalsIgnoreCase(c.province, filter.province)) return false;
+    if (filter.road && !equalsIgnoreCase(c.road, filter.road)) return false;
+    if (filter.kind && c.kind !== filter.kind) return false;
+    return true;
+  });
+}
+
+export function speedControlFilterOptions(controls: SpeedControl[]): { provinces: string[]; roads: string[] } {
+  return {
+    provinces: sortedUnique(controls.map((c) => c.province)),
+    roads: sortedUnique(controls.map((c) => c.road)),
+  };
+}
+
+/** Marker paint per device kind: violet for fixed cabins, teal for controlled stretches. */
+export function speedControlColor(kind: SpeedControl["kind"] | string | null | undefined): string {
+  return kind === "section" ? "#2DD4B6" : "#A78BFA";
+}
+
 export type MapFeatureProperties = {
   id: string;
-  kind: "incident" | "camera";
+  kind: "incident" | "camera" | "radar";
   label: string;
   /** Precomputed paint color (severity for incidents, info-blue for cameras). */
   color: string;
@@ -131,6 +160,27 @@ export function buildCameraCollection(cameras: Camera[]): MapFeatureCollection {
         color: "#38BDF8",
         opacity: 1,
         status: p.camera.status,
+      },
+    })),
+  };
+}
+
+/**
+ * Fixed cabins render at their device point; controlled stretches at the
+ * representative midpoint of the published segment. Color encodes the kind.
+ */
+export function buildSpeedControlCollection(controls: SpeedControl[]): MapFeatureCollection {
+  return {
+    type: "FeatureCollection",
+    features: dedupeSpeedControlMarkers(controls).map((p) => ({
+      type: "Feature",
+      geometry: { type: "Point", coordinates: [p.lng, p.lat] },
+      properties: {
+        id: p.id,
+        kind: "radar",
+        label: p.control.name,
+        color: speedControlColor(p.control.kind),
+        opacity: p.control.freshness === "stale" ? 0.45 : 1,
       },
     })),
   };

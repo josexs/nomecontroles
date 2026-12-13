@@ -200,46 +200,57 @@ Returns one camera (`404` with `not_found` when absent).
 
 Manual trigger (same auth/disabled-by-default rules as the incidents trigger). Runs the camera ingestion inside the API process.
 
-### 4. Radars
+### 4. Published speed controls (implemented)
 
-`GET /api/v1/radars`
+`GET /api/v1/speed-controls`
 
 Query params:
 - `road`
 - `province`
-- `type` (`fixed|section|unknown`)
-- `bbox` / `near` + `radiusKm`
+- `kind` (`fixed|section`; anything else → `422`, never silently ignored)
 - `limit`, `offset`
 
-Response item:
+Response item (implemented contract):
 ```json
 {
-  "id": "dgt:radar:cvm:161274",
+  "id": "dgrad:GUID_CVM_161274",
+  "sourceId": "GUID_CVM_161274",
+  "kind": "section",
+  "name": "Z-40 · tramo km 26,6–29,7",
   "road": "Z-40",
-  "name": "Control de velocidad Z-40 (Zaragoza)",
-  "location": "Zaragoza",
+  "kilometerPoint": 26.6,
+  "kilometerPointEnd": 29.7,
   "province": "Zaragoza",
-  "type": "section",
+  "provinceIne": "50",
+  "direction": "sentido Madrid",
   "speedLimitKmh": null,
-  "direction": "unknown",
   "geometry": {
     "type": "LineString",
     "coordinates": [[-0.915697, 41.6088], [-0.9496, 41.6192]]
   },
-  "publishedAt": "2025-12-18T09:56:52+01:00",
   "source": {
-    "name": "DGT (Fixed radars DATEX2)",
+    "name": "DGT (NAP DATEX2 radares fijos y tramos)",
     "kind": "official",
     "url": "https://nap.dgt.es/en/dataset/radares-fijos-dgt"
   },
-  "observedAt": "2026-12-11T20:00:00Z",
+  "observedAt": "2026-12-13T10:00:00Z",
+  "feedPublicationTime": "2025-12-18T09:56:52+01:00",
   "freshness": "live"
 }
 ```
 
-`GET /api/v1/radars/{id}`
+Semantics (implemented, honest by design):
+- `kind` is `fixed` for published cinemometer cabins (`CabinasCinemometro`, Point) or `section` for average-speed controlled stretches (`CinemometrosVelocidadMedia`, LineString). A `fixed` record is a *published cabin*, not proof of an installed or active radar.
+- `speedLimitKmh` is always `null`: the DGT feed publishes no speed limits and Nomecontroles never invents them.
+- `feedPublicationTime` is the DGT snapshot timestamp (currently old: 2025-12-18); `observedAt` is our own observation time (freshness basis). Proximity search (`Cerca de mí`) runs client-side on the loaded catalogue; there is no server-side `bbox`/`near` filter.
 
-Returns one radar.
+`GET /api/v1/speed-controls/{id}`
+
+Returns one published control (`404` with `not_found` when absent).
+
+`POST /api/v1/admin/ingest/dgt-radars`
+
+Manual trigger (same auth/disabled-by-default rules as the other triggers). Runs the radar ingestion inside the API process.
 
 ### 5. Sources status
 

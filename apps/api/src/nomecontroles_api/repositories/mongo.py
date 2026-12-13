@@ -6,7 +6,7 @@ from typing import Any, Optional
 from pymongo import ASCENDING, DESCENDING, MongoClient, GEOSPHERE
 from pymongo.collection import Collection
 
-from nomecontroles_api.domain.models import Camera, Incident, SourceStatus
+from nomecontroles_api.domain.models import Camera, Incident, SourceStatus, SpeedControl
 
 
 def _dt(value: Any) -> Optional[datetime]:
@@ -178,6 +178,76 @@ class MongoCameraRepository:
     def get_camera(self, camera_id: str) -> Optional[Camera]:
         doc = self.col.find_one({"id": camera_id})
         return _camera_from_doc(doc) if doc else None
+
+
+def _speed_control_doc(control: SpeedControl) -> dict[str, Any]:
+    return control.model_dump(mode="python")
+
+
+def _speed_control_from_doc(doc: dict[str, Any]) -> SpeedControl:
+    doc = dict(doc)
+    doc.pop("_id", None)
+    for key in ["observedAt", "feedPublicationTime"]:
+        doc[key] = _dt(doc.get(key))
+    return SpeedControl.model_validate(doc)
+
+
+class MongoSpeedControlRepository:
+    def __init__(self, db):
+        self.col: Collection = db["speed_controls"]
+
+    def ensure_indexes(self) -> None:
+        self.col.create_index([("source.name", ASCENDING), ("sourceId", ASCENDING)], unique=True)
+        self.col.create_index([("road", ASCENDING), ("kind", ASCENDING), ("sourceId", ASCENDING)])
+        self.col.create_index([("province", ASCENDING)])
+        self.col.create_index([("kind", ASCENDING)])
+        # Sparse geo index (only docs with geometry)
+        self.col.create_index([("geometry", GEOSPHERE)], sparse=True)
+
+    def upsert_speed_controls(self, source_key: str, controls: list[SpeedControl]) -> dict[str, int]:
+        inserted = 0
+        updated = 0
+        for ctl in controls:
+            doc = _speed_control_doc(ctl)
+            res = self.col.update_one(
+                {"source.name": ctl.source.name, "sourceId": ctl.sourceId},
+                {"$set": doc},
+                upsert=True,
+            )
+            if res.upserted_id is not None:
+                inserted += 1
+            elif res.matched_count:
+                updated += 1
+        return {"inserted": inserted, "updated": updated, "total": len(controls)}
+
+    def list_speed_controls(
+        self,
+        *,
+        road: Optional[str] = None,
+        province: Optional[str] = None,
+        kind: Optional[str] = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[list[SpeedControl], int]:
+        query: dict[str, Any] = {}
+        if road:
+            query["road"] = {"$regex": f"^{_escape_regex(road)}$", "$options": "i"}
+        if province:
+            query["province"] = {"$regex": f"^{_escape_regex(province)}$", "$options": "i"}
+        if kind:
+            query["kind"] = kind
+        total = self.col.count_documents(query)
+        cursor = (
+            self.col.find(query)
+            .sort([("road", ASCENDING), ("kind", ASCENDING), ("sourceId", ASCENDING)])
+            .skip(offset)
+            .limit(limit)
+        )
+        return [_speed_control_from_doc(doc) for doc in cursor], total
+
+    def get_speed_control(self, control_id: str) -> Optional[SpeedControl]:
+        doc = self.col.find_one({"id": control_id})
+        return _speed_control_from_doc(doc) if doc else None
 
 
 class MongoSourceStatusRepository:

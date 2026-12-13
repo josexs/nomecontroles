@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 
 from nomecontroles_api.adapters.dgt_cameras import DGTCameraAdapter, SOURCE_KEY as CAMERAS_SOURCE_KEY
 from nomecontroles_api.adapters.dgt_datex2 import DGTDatex2IncidentAdapter, SOURCE_KEY as INCIDENTS_SOURCE_KEY
+from nomecontroles_api.adapters.dgt_radars import DGTRadarAdapter, SOURCE_KEY as RADARS_SOURCE_KEY
 from nomecontroles_api.api.schemas import (
     CameraOut,
     Envelope,
@@ -20,9 +21,11 @@ from nomecontroles_api.api.schemas import (
     HealthData,
     IncidentOut,
     Meta,
+    SpeedControlOut,
     StatusData,
     camera_to_out,
     incident_to_out,
+    speed_control_to_out,
 )
 from nomecontroles_api.core.config import Settings, settings as default_settings
 from nomecontroles_api.core.logging import setup_logging
@@ -31,14 +34,17 @@ from nomecontroles_api.repositories.base import (
     CameraRepository,
     IncidentRepository,
     SourceStatusRepository,
+    SpeedControlRepository,
 )
 from nomecontroles_api.repositories.memory import (
     InMemoryCameraRepository,
     InMemoryIncidentRepository,
     InMemorySourceStatusRepository,
+    InMemorySpeedControlRepository,
 )
 from nomecontroles_api.services.camera_ingestion import CameraIngestionService
 from nomecontroles_api.services.ingestion import IngestionService
+from nomecontroles_api.services.radar_ingestion import RadarIngestionService
 
 logger = logging.getLogger(__name__)
 
@@ -83,13 +89,17 @@ class Services:
         source_status_repo: SourceStatusRepository,
         ingestion: IngestionService,
         camera_ingestion: CameraIngestionService,
+        speed_control_repo: SpeedControlRepository | None = None,
+        radar_ingestion: RadarIngestionService | None = None,
         mongo_client=None,
     ) -> None:
         self.incident_repo = incident_repo
         self.camera_repo = camera_repo
+        self.speed_control_repo = speed_control_repo
         self.source_status_repo = source_status_repo
         self.ingestion = ingestion
         self.camera_ingestion = camera_ingestion
+        self.radar_ingestion = radar_ingestion
         self.mongo_client = mongo_client
 
 logger = logging.getLogger(__name__)
@@ -155,6 +165,7 @@ def build_services(app_settings: Settings) -> Services:
             MongoCameraRepository,
             MongoIncidentRepository,
             MongoSourceStatusRepository,
+            MongoSpeedControlRepository,
             create_mongo_client,
         )
 
@@ -174,9 +185,11 @@ def build_services(app_settings: Settings) -> Services:
             db = client[app_settings.mongodb_db]
             incident_repo = MongoIncidentRepository(db)
             camera_repo = MongoCameraRepository(db)
+            speed_control_repo = MongoSpeedControlRepository(db)
             source_status_repo = MongoSourceStatusRepository(db)
             incident_repo.ensure_indexes()
             camera_repo.ensure_indexes()
+            speed_control_repo.ensure_indexes()
             source_status_repo.ensure_indexes()
             logger.info("storage.backend=mongodb db=%s", app_settings.mongodb_db)
             mongo_client = client
@@ -189,6 +202,7 @@ def build_services(app_settings: Settings) -> Services:
     else:
         incident_repo = InMemoryIncidentRepository()
         camera_repo = InMemoryCameraRepository()
+        speed_control_repo = InMemorySpeedControlRepository()
         source_status_repo = InMemorySourceStatusRepository()
         logger.info("storage.backend=memory")
         mongo_client = None
@@ -219,12 +233,25 @@ def build_services(app_settings: Settings) -> Services:
             adapter=camera_adapter,
             stale_after_seconds=app_settings.dgt_cameras_stale_after_seconds,
         )
+        radar_adapter = DGTRadarAdapter(
+            url=app_settings.dgt_radars_url,
+            timeout_seconds=app_settings.dgt_radars_timeout_seconds,
+            max_bytes=app_settings.dgt_radars_max_bytes,
+        )
+        radar_ingestion = RadarIngestionService(
+            speed_control_repo=speed_control_repo,
+            source_status_repo=source_status_repo,
+            adapter=radar_adapter,
+            stale_after_seconds=app_settings.dgt_radars_stale_after_seconds,
+        )
         return Services(
             incident_repo=incident_repo,
             camera_repo=camera_repo,
+            speed_control_repo=speed_control_repo,
             source_status_repo=source_status_repo,
             ingestion=ingestion,
             camera_ingestion=camera_ingestion,
+            radar_ingestion=radar_ingestion,
             mongo_client=mongo_client,
         )
     except Exception:
@@ -282,6 +309,16 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
                 )
             else:
                 logger.info("ingestion.loop.disabled source=%s", CAMERAS_SOURCE_KEY)
+            if app_settings.dgt_radars_poll_interval_seconds > 0:
+                tasks.append(
+                    asyncio.create_task(
+                        services.radar_ingestion.run_periodic(
+                            app_settings.dgt_radars_poll_interval_seconds, stop_event=stop_event
+                        )
+                    )
+                )
+            else:
+                logger.info("ingestion.loop.disabled source=%s", RADARS_SOURCE_KEY)
             try:
                 yield
             finally:
@@ -495,6 +532,56 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         item.freshness = compute_freshness(last_success_at=item.observedAt, stale_after_seconds=stale_after, now=now)
         return Envelope(data=camera_to_out(item), meta=Meta(generatedAt=now))
 
+    @app.get("/api/v1/speed-controls", response_model=Envelope[list[SpeedControlOut]], tags=["speed-controls"])
+    def list_speed_controls(
+        request: Request,
+        road: Optional[str] = Query(default=None, description="Filter by road (exact, case-insensitive)"),
+        province: Optional[str] = Query(default=None, description="Filter by province (exact, case-insensitive)"),
+        kind: Optional[str] = Query(default=None, description="Filter by kind: fixed | section"),
+        limit: int = Query(default=20, ge=1, le=100),
+        offset: int = Query(default=0, ge=0),
+    ) -> Envelope[list[SpeedControlOut]]:
+        if kind is not None and kind not in {"fixed", "section"}:
+            raise HTTPException(status_code=422, detail="Invalid kind (expected fixed | section)")
+        services = _services(request)
+        items, total = services.speed_control_repo.list_speed_controls(
+            road=road,
+            province=province,
+            kind=kind,
+            limit=limit,
+            offset=offset,
+        )
+        now = _now()
+        # Recompute freshness on read from observedAt (same semantics as incidents/cameras).
+        stale_after = app_settings.dgt_radars_stale_after_seconds
+        src = services.source_status_repo.get("dgt_radars_v1")
+        if src and src.staleAfterSeconds:
+            stale_after = src.staleAfterSeconds
+        for item in items:
+            item.freshness = compute_freshness(
+                last_success_at=item.observedAt,
+                stale_after_seconds=stale_after,
+                now=now,
+            )
+        return Envelope(
+            data=[speed_control_to_out(i) for i in items],
+            meta=Meta(generatedAt=now, total=total, limit=limit, offset=offset),
+        )
+
+    @app.get("/api/v1/speed-controls/{control_id}", response_model=Envelope[SpeedControlOut], tags=["speed-controls"])
+    def get_speed_control(control_id: str, request: Request) -> Envelope[SpeedControlOut]:
+        services = _services(request)
+        item = services.speed_control_repo.get_speed_control(control_id)
+        if not item:
+            raise HTTPException(status_code=404, detail="Speed control not found")
+        now = _now()
+        stale_after = app_settings.dgt_radars_stale_after_seconds
+        src = services.source_status_repo.get("dgt_radars_v1")
+        if src and src.staleAfterSeconds:
+            stale_after = src.staleAfterSeconds
+        item.freshness = compute_freshness(last_success_at=item.observedAt, stale_after_seconds=stale_after, now=now)
+        return Envelope(data=speed_control_to_out(item), meta=Meta(generatedAt=now))
+
     @app.post("/api/v1/admin/ingest/dgt-incidents", response_model=Envelope[dict], tags=["admin"])
     def trigger_ingestion(request: Request, x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key")) -> Envelope[dict]:
         # Disabled by default. When enabled, requires a matching admin key.
@@ -519,6 +606,19 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         if not hmac.compare_digest(provided, expected):
             raise HTTPException(status_code=403, detail="Forbidden")
         result = _services(request).camera_ingestion.run_dgt_cameras_once()
+        return Envelope(data=result.model_dump(mode="json"), meta=Meta(generatedAt=_now()))
+
+    @app.post("/api/v1/admin/ingest/dgt-radars", response_model=Envelope[dict], tags=["admin"])
+    def trigger_radar_ingestion(request: Request, x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key")) -> Envelope[dict]:
+        # Disabled by default. When enabled, requires a matching admin key.
+        if not app_settings.admin_ingest_is_configured():
+            raise HTTPException(status_code=404, detail="Not found")
+        import hmac
+        provided = (x_admin_key or "").encode("utf-8")
+        expected = app_settings.admin_ingest_key.encode("utf-8")
+        if not hmac.compare_digest(provided, expected):
+            raise HTTPException(status_code=403, detail="Forbidden")
+        result = _services(request).radar_ingestion.run_dgt_radars_once()
         return Envelope(data=result.model_dump(mode="json"), meta=Meta(generatedAt=_now()))
 
     return app

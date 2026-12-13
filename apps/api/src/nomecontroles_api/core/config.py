@@ -52,6 +52,22 @@ class Settings(BaseSettings):
     dgt_cameras_stale_after_seconds: int = Field(default=7200, alias="DGT_CAMERAS_STALE_AFTER_SECONDS")
     dgt_cameras_max_bytes: int = Field(default=15 * 1024 * 1024, alias="DGT_CAMERAS_MAX_BYTES")
 
+    dgt_radars_url: str = Field(
+        default="https://nap.dgt.es/datex2/dgt/PredefinedLocationsPublication/radares/content.xml",
+        alias="DGT_RADARS_URL",
+    )
+    dgt_radars_timeout_seconds: float = Field(default=20.0, alias="DGT_RADARS_TIMEOUT_SECONDS")
+    # Published speed-control catalogue polling, also ON by default: daily,
+    # since the feed publication cadence is slow (observed publicationTime
+    # 2025-12-18). 0 disables the loop.
+    dgt_radars_poll_interval_seconds: int = Field(default=86400, alias="DGT_RADARS_POLL_INTERVAL_SECONDS")
+    # The catalogue changes rarely, so a successful observation stays "live"
+    # for 48h by default. This is catalogue freshness: it says nothing about
+    # whether any individual device is installed or operational (the feed
+    # provides no operational status and no speed limits).
+    dgt_radars_stale_after_seconds: int = Field(default=172800, alias="DGT_RADARS_STALE_AFTER_SECONDS")
+    dgt_radars_max_bytes: int = Field(default=15 * 1024 * 1024, alias="DGT_RADARS_MAX_BYTES")
+
     # Admin ingestion trigger. Disabled by default.
     # Set a strong random token to enable manual trigger; send it as X-Admin-Key header.
     admin_ingest_enabled: bool = Field(default=False, alias="ADMIN_INGEST_ENABLED")

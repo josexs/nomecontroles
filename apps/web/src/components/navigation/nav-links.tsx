@@ -7,6 +7,7 @@ import {
   Map,
   Camera,
   Route,
+  Gauge,
   AlertTriangle,
   type LucideIcon,
 } from "lucide-react";
@@ -22,6 +23,7 @@ export const navItems: NavItem[] = [
   { href: "/incidencias", label: "Incidencias", icon: AlertTriangle },
   { href: "/mapa", label: "Mapa", icon: Map },
   { href: "/camaras", label: "Cámaras", icon: Camera },
+  { href: "/controles", label: "Controles", icon: Gauge },
   { href: "/rutas", label: "Rutas", icon: Route },
 ];
 
@@ -76,7 +78,7 @@ export function BottomNav() {
       aria-label="Navegación principal"
       className="fixed inset-x-0 bottom-0 z-50 border-t border-border bg-[#0F141A]/95 backdrop-blur-md md:hidden"
     >
-      <div className="mx-auto grid max-w-lg grid-cols-5 px-2 pb-[max(0.35rem,env(safe-area-inset-bottom))] pt-2">
+      <div className="mx-auto grid max-w-lg grid-cols-6 px-2 pb-[max(0.35rem,env(safe-area-inset-bottom))] pt-2">
         {navItems.map((item) => {
           const active = isActive(pathname, item.href);
           const Icon = item.icon;

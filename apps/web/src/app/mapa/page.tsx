@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { MapPageClient } from "./map-page-client";
 import { loadAllCameras } from "@/lib/cameras";
+import { loadAllSpeedControls } from "@/lib/speed-controls";
 import { loadAllIncidentsForMap, loadSourceStatus } from "@/lib/incidents";
 
 export const metadata: Metadata = {
@@ -28,9 +29,10 @@ type PageProps = {
 
 export default async function MapaPage({ searchParams }: PageProps) {
   const params = await searchParams;
-  const [incidentsData, camerasData, statusData] = await Promise.all([
+  const [incidentsData, camerasData, speedControlsData, statusData] = await Promise.all([
     loadAllIncidentsForMap(),
     loadAllCameras(),
+    loadAllSpeedControls(),
     loadSourceStatus(),
   ]);
   return (
@@ -46,6 +48,11 @@ export default async function MapaPage({ searchParams }: PageProps) {
       camerasTruncated={camerasData.isTruncated}
       camerasMode={camerasData.mode}
       camerasError={camerasData.apiError}
+      speedControls={speedControlsData.controls}
+      speedControlsTotal={speedControlsData.total}
+      speedControlsTruncated={speedControlsData.isTruncated}
+      speedControlsMode={speedControlsData.mode}
+      speedControlsError={speedControlsData.apiError}
       sourceStatus={statusData.sources}
     />
   );

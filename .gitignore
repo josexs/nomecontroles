@@ -63,6 +63,7 @@ compose.override.yaml
 
 # Next.js
 .next/
+.next-*/
 out/
 next-env.d.ts
 *.tsbuildinfo

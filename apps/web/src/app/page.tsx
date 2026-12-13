@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { DashboardView } from "@/features/dashboard/dashboard-view";
 import { loadIncidents, loadSourceStatus } from "@/lib/incidents";
+import { loadAllSpeedControls } from "@/lib/speed-controls";
 
 export const metadata: Metadata = {
   title: "Panel de tráfico en España",
@@ -20,9 +21,10 @@ export const metadata: Metadata = {
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
-  const [incidentsData, statusData] = await Promise.all([
+  const [incidentsData, statusData, speedControlsData] = await Promise.all([
     loadIncidents({ limit: 50, offset: 0 }),
     loadSourceStatus(),
+    loadAllSpeedControls(),
   ]);
 
   return (
@@ -33,6 +35,11 @@ export default async function HomePage() {
       sourceStatus={statusData.sources}
       error={incidentsData.apiError || statusData.apiError}
       isEmpty={incidentsData.isEmpty}
+      controls={speedControlsData.controls}
+      controlsTotal={speedControlsData.total}
+      controlsMode={speedControlsData.mode}
+      controlsError={speedControlsData.apiError}
+      controlsPartial={speedControlsData.isPartial}
     />
   );
 }
