@@ -3,7 +3,7 @@ import { Filter, Gauge, MapPin, Clock, ShieldCheck, AlertTriangle, ChevronRight 
 import { Panel, PanelHeader, EmptyState } from "@/components/ui/panel";
 import { DemoDataBanner, FreshnessLabel } from "@/components/ui/status";
 import { cn, formatCameraDirection, formatKilometerPoint } from "@/lib/utils";
-import { formatSpeedControlKind, SPEED_CONTROLS_SOURCE_KEY } from "@/lib/speed-controls";
+import { formatSpeedControlKind, getRadarsSource, describeRadarsFreshness, buildSpeedControlsHref } from "@/lib/speed-controls";
 import type { SpeedControl } from "@/types/traffic";
 import type { DataMode, SourceStatus } from "@/lib/api";
 
@@ -37,7 +37,8 @@ function formatDate(value: string | null | undefined): string {
 
 export function SpeedControlsView({ query, road, province, kind, selectedId, controls, total, mode, error, partial, sourceStatus }: SpeedControlsViewProps) {
   const isDemo = mode === "demo-fallback";
-  const primarySource = sourceStatus.find((s) => s.sourceKey === SPEED_CONTROLS_SOURCE_KEY) ?? sourceStatus[0];
+  const primarySource = getRadarsSource(sourceStatus);
+  const radarsFreshness = describeRadarsFreshness(primarySource);
   const roads = Array.from(new Set(controls.map((c) => c.road))).sort();
   const provinces = Array.from(new Set(controls.map((c) => c.province).filter((p): p is string => !!p))).sort((a, b) =>
     a.localeCompare(b, "es"),
@@ -58,15 +59,8 @@ export function SpeedControlsView({ query, road, province, kind, selectedId, con
   const maxListRows = 100;
   const visible = filtered.slice(0, maxListRows);
 
-  const buildHref = (overrides: Record<string, string | undefined>) => {
-    const params = new URLSearchParams();
-    const next = { q: query, road, province, tipo: kind, control: selectedId, ...overrides };
-    for (const [k, v] of Object.entries(next)) {
-      if (v) params.set(k, v);
-    }
-    const qs = params.toString();
-    return qs ? `/controles?${qs}` : "/controles";
-  };
+  const buildHref = (overrides: Record<string, string | undefined>) =>
+    buildSpeedControlsHref({ q: query, road, province, kind, selectedId }, overrides);
 
   return (
     <div className="mx-auto max-w-[1600px] space-y-5 px-4 py-5 sm:px-6 sm:py-6">
@@ -85,7 +79,7 @@ export function SpeedControlsView({ query, road, province, kind, selectedId, con
         <div className="flex items-center gap-2 text-xs text-text-secondary">
           <Clock className="h-3.5 w-3.5" aria-hidden="true" />
           <span>
-            {isDemo ? "Sin backend: catálogo no disponible" : <>DGT · publicación origen {formatDate(selected?.feedPublicationTime ?? primarySource?.lastSuccessAt)}</>}
+            {isDemo ? "Sin backend: catálogo no disponible" : selected?.feedPublicationTime ? <>DGT · publicación origen {formatDate(selected.feedPublicationTime)}</> : primarySource?.lastSuccessAt ? <>DGT · última lectura {formatDate(primarySource.lastSuccessAt)}</> : "Estado de fuente no disponible"}
           </span>
         </div>
       </div>
@@ -104,7 +98,7 @@ export function SpeedControlsView({ query, road, province, kind, selectedId, con
           <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden="true" />
           <span>
             Catálogo oficial DGT ({total} ubicaciones publicadas{filtered.length !== controls.length ? `, ${filtered.length} en vista` : ""}: {fixed} fijas · {sections} tramos).
-            Frescura: <span className={primarySource?.freshness === "live" ? "text-success" : "text-warning"}>{primarySource?.freshness === "live" ? "Actualizada" : primarySource?.freshness === "stale" ? "Obsoleta" : "No disponible"}</span>.
+            Frescura: <span className={radarsFreshness.live ? "text-success" : radarsFreshness.stale ? "text-warning" : "text-text-secondary"}>{radarsFreshness.label}</span>.
           </span>
         </div>
       )}

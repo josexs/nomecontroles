@@ -2,7 +2,14 @@ import { describe, expect, it } from "vitest";
 
 import { dedupeSpeedControlMarkers, getSpeedControlMarkerPoint } from "./speed-control-geo";
 import { nearbySpeedControls } from "./geo";
-import { formatSpeedControlKind, normalizeLiveSpeedControl } from "./speed-controls";
+import {
+  buildSpeedControlsHref,
+  describeRadarsFreshness,
+  formatSpeedControlKind,
+  getRadarsSource,
+  normalizeLiveSpeedControl,
+} from "./speed-controls";
+import type { SourceStatus } from "./api";
 import type { SpeedControl } from "@/types/traffic";
 
 function makeControl(overrides: Partial<SpeedControl> = {}): SpeedControl {
@@ -87,5 +94,63 @@ describe("nearbySpeedControls", () => {
     const res = nearbySpeedControls(controls, { lat: 41.30326, lng: -1.94488 }, 5000);
     expect(res.map((r) => r.control.id)).toEqual(["near"]);
     expect(res[0].distanceM).toBe(0);
+  });
+});
+
+function status(sourceKey: string, freshness: SourceStatus["freshness"]): SourceStatus {
+  return {
+    sourceKey,
+    name: sourceKey,
+    kind: "official",
+    url: "https://example.test",
+    enabled: true,
+    lastAttemptAt: null,
+    lastSuccessAt: "2026-12-13T10:00:00Z",
+    lastErrorAt: null,
+    lastError: null,
+    lastRecordCount: 1,
+    lastDurationMs: 10,
+    lastRunStatus: "ok",
+    freshness,
+    staleAfterSeconds: 300,
+  };
+}
+
+describe("buildSpeedControlsHref", () => {
+  it("preserves search, road, province, kind and selection with page param names", () => {
+    const href = buildSpeedControlsHref(
+      { q: "A-2", road: "A-2", province: "Zaragoza", kind: "fixed", selectedId: "dgrad:x" },
+      { control: "dgrad:y" },
+    );
+    expect(href).toContain("q=A-2");
+    expect(href).toContain("carretera=A-2");
+    expect(href).toContain("provincia=Zaragoza");
+    expect(href).toContain("tipo=fixed");
+    expect(href).toContain("control=dgrad%3Ay");
+    expect(href).not.toContain("road=");
+    expect(href).not.toContain("province=");
+  });
+
+  it("drops empty values and returns the bare path when nothing is set", () => {
+    expect(buildSpeedControlsHref({ q: "", road: "", province: "", kind: "", selectedId: "" })).toBe("/controles");
+    const href = buildSpeedControlsHref({ q: "Z-40", road: "", province: "", kind: "section", selectedId: "" });
+    expect(href).toBe("/controles?q=Z-40&tipo=section");
+  });
+});
+
+describe("radars freshness attribution", () => {
+  it("never borrows another source when dgt_radars_v1 is absent", () => {
+    const sources = [status("dgt_incidents_v37", "live"), status("dgt_cameras_v37", "live")];
+    expect(getRadarsSource(sources)).toBeUndefined();
+    // End to end: live incidents/cameras must not read as an updated catalogue.
+    expect(describeRadarsFreshness(getRadarsSource(sources)).label).toBe("Estado de fuente no disponible");
+    expect(describeRadarsFreshness(getRadarsSource(sources)).live).toBe(false);
+  });
+
+  it("reports exclusively from dgt_radars_v1", () => {
+    expect(describeRadarsFreshness(status("dgt_radars_v1", "live"))).toEqual({ label: "Actualizada", live: true, stale: false });
+    expect(describeRadarsFreshness(status("dgt_radars_v1", "stale"))).toEqual({ label: "Obsoleta", live: false, stale: true });
+    expect(describeRadarsFreshness(status("dgt_radars_v1", "unavailable")).label).toBe("Estado de fuente no disponible");
+    expect(describeRadarsFreshness(undefined).label).toBe("Estado de fuente no disponible");
   });
 });

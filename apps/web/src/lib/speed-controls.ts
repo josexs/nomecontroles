@@ -38,6 +38,56 @@ export function normalizeLiveSpeedControl(item: SpeedControl): SpeedControl {
   };
 }
 
+/**
+ * The radars source status — and only that one. Never falls back to another
+ * source: attributing incidents/cameras freshness to this catalogue would
+ * present a false availability state.
+ */
+export function getRadarsSource(sources: SourceStatus[]): SourceStatus | undefined {
+  return sources.find((s) => s.sourceKey === SPEED_CONTROLS_SOURCE_KEY);
+}
+
+/** Freshness wording sourced exclusively from `dgt_radars_v1` (or its absence). */
+export function describeRadarsFreshness(source: SourceStatus | undefined): { label: string; live: boolean; stale: boolean } {
+  if (!source) return { label: "Estado de fuente no disponible", live: false, stale: false };
+  if (source.freshness === "live") return { label: "Actualizada", live: true, stale: false };
+  if (source.freshness === "stale") return { label: "Obsoleta", live: false, stale: true };
+  return { label: "Estado de fuente no disponible", live: false, stale: false };
+}
+
+export interface SpeedControlsLinkParams {
+  q: string;
+  road: string;
+  province: string;
+  kind: string;
+  selectedId: string;
+}
+
+/**
+ * Catalogue links use the same parameter names the `/controles` page reads
+ * (`q`, `carretera`, `provincia`, `tipo`, `control`), so selecting a record
+ * preserves every active filter. Empty values are dropped.
+ */
+export function buildSpeedControlsHref(
+  current: SpeedControlsLinkParams,
+  overrides: Record<string, string | undefined> = {},
+): string {
+  const params = new URLSearchParams();
+  const next: Record<string, string> = {
+    q: current.q,
+    carretera: current.road,
+    provincia: current.province,
+    tipo: current.kind,
+    control: current.selectedId,
+    ...Object.fromEntries(Object.entries(overrides).filter(([, v]) => v !== undefined) as Array<[string, string]>),
+  };
+  for (const [k, v] of Object.entries(next)) {
+    if (v) params.set(k, v);
+  }
+  const qs = params.toString();
+  return qs ? `/controles?${qs}` : "/controles";
+}
+
 export async function loadSpeedControls(query: SpeedControlsQuery = {}): Promise<SpeedControlsViewData> {
   const result: SpeedControlsResult = await getSpeedControls(query);
 
