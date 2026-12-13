@@ -37,8 +37,10 @@ export interface GeoProvider {
 }
 
 /**
- * One-shot browser position read. No tracking, no persistence, no network:
- * coordinates stay in memory for the session only — never sent anywhere.
+ * One-shot browser position read. No tracking, no persistence: the fix stays
+ * in component memory for the session and is never sent to our API, stored
+ * anywhere, logged or placed in URLs. Note: centering the map makes the
+ * browser fetch map tiles for the visible area — see TILE_PROVIDER_NOTE.
  */
 export function requestGeolocation(timeoutMs = 10000, provider?: GeoProvider | null): Promise<GeoFix> {
   const geo =
@@ -86,9 +88,23 @@ export function statusFromRequestError(err: unknown): Exclude<GeoPermissionState
 }
 
 /**
+ * Short user-facing disclosure shown next to the locate control. Precise
+ * wording matters: GPS coordinates never leave the browser toward our
+ * services, but rendering the map inherently fetches cartography for the
+ * visible area.
+ */
+export const GPS_PRIVACY_NOTE =
+  "Tus coordenadas GPS no se envían a nuestra API ni se guardan en ningún sitio.";
+
+export const TILE_PROVIDER_NOTE =
+  "Al mover o centrar el mapa, el proveedor cartográfico (OpenFreeMap) recibe peticiones de teselas de la zona visible, por lo que puede inferirla de forma aproximada. Nunca recibe tus coordenadas exactas.";
+
+/**
  * Thin React wrapper: owns status/position state, delegates the read to
  * requestGeolocation (unit-tested separately). Position lives only in
- * component memory — nothing is persisted or transmitted.
+ * component memory — nothing is persisted or sent to our backend.
+ * (Map tiles for the visible area are still fetched from the cartography
+ * provider when the view moves; see TILE_PROVIDER_NOTE.)
  */
 export function useGeolocation() {
   const [status, setStatus] = useState<GeoPermissionState>("idle");

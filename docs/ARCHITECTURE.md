@@ -61,7 +61,13 @@ apps/web/src/
 - Radius selector (1/5/10/25/50 km) + proximity toggle: narrows markers, counts and a distance-sorted nearby list (incident/camera rows reuse the existing selection + detail panel). Combines with all active filters. Incidents without valid geometry are never assigned a distance.
 - Distances use Haversine on real coordinates; incident LineStrings use the representative midpoint from `incident-geo.ts`.
 - "Mi zona" fallback without GPS permission: pick a province; the center is the mean of that province's real camera positions, explicitly labeled approximate — no geocoding service, no invented localities.
-- Privacy by design: coordinates live only in browser memory for the session. Never sent to the backend, never stored in MongoDB/localStorage/cookies, never logged, never placed in URLs. The map instance is created once; position updates flow through GeoJSON `setData`.
+- Privacy by design, stated precisely: GPS coordinates live only in browser memory for the session. They are never sent to our API, never stored in MongoDB/localStorage/cookies, never logged, never placed in URLs, never used for analytics (the app ships no analytics or trackers). The map instance is created once; position updates flow through GeoJSON `setData`.
+- Tile-provider caveat (disclosed in the UI next to the locate control): rendering the map inherently fetches cartography for the visible area, so OpenFreeMap receives tile requests from which it can infer the approximate viewed zone. It never receives the exact GPS coordinates.
+- Third parties that receive browser requests and what they can see:
+  - OpenFreeMap (`tiles.openfreemap.org`): style/tiles/glyphs for the visible viewport → approximate viewed zone (only when the map moves there, GPS or not). No coordinates are sent explicitly.
+  - `etraffic.dgt.es`: camera still images, only when the user opens a camera with `imageUrl` → which fixed camera was viewed, never the user's position.
+  - Our API (`API_BASE_URL`): user-typed filters (road/province), status/catalogue queries. Nearby filtering runs client-side, so GPS coordinates are never included.
+  - Attribution links (OpenStreetMap/OpenMapTiles/OpenFreeMap): only contacted if the user clicks them.
 - Limitations: browser permission model (HTTPS/localhost), GPS accuracy varies indoors, zone centers are data-derived approximations.
 
 ## Phase 3 — implemented (backend incidents, local dev)

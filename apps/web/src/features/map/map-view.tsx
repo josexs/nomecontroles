@@ -32,7 +32,7 @@ import {
   zoneCenterFromCameras,
   type GeoPoint,
 } from "@/lib/geo";
-import { useGeolocation } from "@/lib/geolocation";
+import { useGeolocation, GPS_PRIVACY_NOTE, TILE_PROVIDER_NOTE } from "@/lib/geolocation";
 
 type LayerKey = "incidents" | "cameras" | "radars";
 
@@ -918,7 +918,7 @@ export function MapView(initial: MapViewProps) {
                     </p>
                   )}
                   <p className="text-[11px] leading-relaxed text-text-secondary/80">
-                    La geolocalización solo se solicita al pulsar el botón. Tu posición no sale de este navegador: sin backend, sin almacenamiento, sin analítica.
+                    {GPS_PRIVACY_NOTE} {TILE_PROVIDER_NOTE}
                   </p>
                 </>
               )}
