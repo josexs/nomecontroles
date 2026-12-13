@@ -40,7 +40,7 @@ export interface GeoProvider {
  * One-shot browser position read. No tracking, no persistence: the fix stays
  * in component memory for the session and is never sent to our API, stored
  * anywhere, logged or placed in URLs. Note: centering the map makes the
- * browser fetch map tiles for the visible area — see TILE_PROVIDER_NOTE.
+ * browser fetch map tiles for the visible area — see tileProviderNote().
  */
 export function requestGeolocation(timeoutMs = 10000, provider?: GeoProvider | null): Promise<GeoFix> {
   const geo =
@@ -96,36 +96,21 @@ export function statusFromRequestError(err: unknown): Exclude<GeoPermissionState
 export const GPS_PRIVACY_NOTE =
   "Tus coordenadas GPS no se envían a nuestra API ni se guardan en ningún sitio.";
 
-function styleHostname(styleUrl: string | null | undefined): string | null {
-  if (!styleUrl) return null;
-  try {
-    const host = new URL(styleUrl).hostname.toLowerCase();
-    return host || null;
-  } catch {
-    return null;
-  }
-}
-
 /**
- * Tile-provider disclosure naming the real provider when identifiable.
- * The effective style URL comes from the map view (default OpenFreeMap
- * unless NEXT_PUBLIC_MAP_STYLE_URL overrides it): an OpenFreeMap host is
- * named directly, any other host is named factually as the configured
- * provider, and a missing/unparseable URL falls back to a generic wording.
- * Never claims exact GPS coordinates are shared — only tile requests for
- * the visible area, from which the approximate zone can be inferred.
+ * Tile-provider disclosure with a deliberately generic recipient. A MapLibre
+ * style JSON may reference tile/glyph/sprite sources hosted on other
+ * domains, so the style URL host does NOT prove which server receives the
+ * tile requests — resolving the real source hosts at runtime would add
+ * fragile complexity for a privacy label, so no host is ever named here.
+ * What is certain (and stated): rendering the map fetches cartography for
+ * the visible area, from which the approximate zone can be inferred — but
+ * exact GPS coordinates are never shared.
  */
-export function tileProviderNote(styleUrl?: string | null): string {
-  const host = styleHostname(styleUrl);
-  const provider =
-    host === null
-      ? "el proveedor cartográfico"
-      : host === "openfreemap.org" || host.endsWith(".openfreemap.org")
-        ? "OpenFreeMap"
-        : `el proveedor cartográfico configurado (${host})`;
+export function tileProviderNote(): string {
   return (
-    `Al mover o centrar el mapa, ${provider} recibe peticiones de teselas de la zona ` +
-    `visible, por lo que puede inferirla de forma aproximada. Nunca recibe tus coordenadas exactas.`
+    "Al mover o centrar el mapa, el navegador carga teselas de la zona visible desde " +
+    "los servicios cartográficos configurados, que pueden inferir esa zona de forma " +
+    "aproximada. Nunca reciben tus coordenadas GPS exactas."
   );
 }
 
@@ -134,7 +119,7 @@ export function tileProviderNote(styleUrl?: string | null): string {
  * requestGeolocation (unit-tested separately). Position lives only in
  * component memory — nothing is persisted or sent to our backend.
  * (Map tiles for the visible area are still fetched from the cartography
- * provider when the view moves; see TILE_PROVIDER_NOTE.)
+ * provider when the view moves; see tileProviderNote().)
  */
 export function useGeolocation() {
   const [status, setStatus] = useState<GeoPermissionState>("idle");

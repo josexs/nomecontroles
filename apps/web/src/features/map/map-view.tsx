@@ -918,7 +918,7 @@ export function MapView(initial: MapViewProps) {
                     </p>
                   )}
                   <p className="text-[11px] leading-relaxed text-text-secondary/80">
-                    {GPS_PRIVACY_NOTE} {tileProviderNote(styleUrl)}
+                    {GPS_PRIVACY_NOTE} {tileProviderNote()}
                   </p>
                 </>
               )}
