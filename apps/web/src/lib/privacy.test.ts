@@ -9,19 +9,29 @@ import {
 
 /**
  * The privacy wording is a correctness requirement, not marketing copy:
- * the GPS note must never claim the coordinates leave the browser toward
- * no one at all (map tiles inherently reveal the approximate viewed zone),
- * and the tile note must disclose exactly that — without upgrading it to
- * exact-coordinate sharing.
+ * the GPS note must state no sending to our API and no persistent storage
+ * while acknowledging temporary in-memory retention during the session —
+ * never an absolute "stored nowhere" (the fix does live in React memory).
+ * The tile note stays generic about the recipient and discloses approximate
+ * zone inference without claiming exact-coordinate sharing.
  */
 describe("privacy disclosure wording", () => {
-  it("states GPS coordinates never reach our services or storage", () => {
+  it("states GPS coordinates are not sent to our API and not persistently stored", () => {
     expect(GPS_PRIVACY_NOTE).toMatch(/no se envían a nuestra API/i);
-    expect(GPS_PRIVACY_NOTE).toMatch(/ni se guardan|no se guardan|no se almacenan/i);
+    expect(GPS_PRIVACY_NOTE).toMatch(/ni se almacenan de forma persistente/i);
+    expect(GPS_PRIVACY_NOTE).toMatch(/temporalmente en la memoria/i);
   });
 
-  it("avoids absolute claims that tiles would contradict", () => {
-    const absolute = ["no sale de este navegador", "never sent anywhere", "never transmitted", "nadie"];
+  it("avoids absolute claims of no storage anywhere", () => {
+    const absolute = [
+      "en ningún sitio",
+      "no se guardan",
+      "never stored anywhere",
+      "no sale de este navegador",
+      "never sent anywhere",
+      "never transmitted",
+      "nadie",
+    ];
     for (const phrase of absolute) {
       expect(GPS_PRIVACY_NOTE.toLowerCase()).not.toContain(phrase);
     }

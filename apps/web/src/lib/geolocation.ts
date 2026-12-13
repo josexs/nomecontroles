@@ -37,10 +37,11 @@ export interface GeoProvider {
 }
 
 /**
- * One-shot browser position read. No tracking, no persistence: the fix stays
- * in component memory for the session and is never sent to our API, stored
- * anywhere, logged or placed in URLs. Note: centering the map makes the
- * browser fetch map tiles for the visible area — see tileProviderNote().
+ * One-shot browser position read. No tracking, no persistent storage: the fix
+ * stays temporarily in component memory for the session and is never sent to
+ * our API, persistently stored, logged or placed in URLs. Note: centering
+ * the map makes the browser fetch map tiles for the visible area — see
+ * tileProviderNote().
  */
 export function requestGeolocation(timeoutMs = 10000, provider?: GeoProvider | null): Promise<GeoFix> {
   const geo =
@@ -94,7 +95,7 @@ export function statusFromRequestError(err: unknown): Exclude<GeoPermissionState
  * visible area.
  */
 export const GPS_PRIVACY_NOTE =
-  "Tus coordenadas GPS no se envían a nuestra API ni se guardan en ningún sitio.";
+  "Tus coordenadas GPS no se envían a nuestra API ni se almacenan de forma persistente. Solo se mantienen temporalmente en la memoria del navegador.";
 
 /**
  * Tile-provider disclosure with a deliberately generic recipient. A MapLibre
@@ -116,8 +117,8 @@ export function tileProviderNote(): string {
 
 /**
  * Thin React wrapper: owns status/position state, delegates the read to
- * requestGeolocation (unit-tested separately). Position lives only in
- * component memory — nothing is persisted or sent to our backend.
+ * requestGeolocation (unit-tested separately). Position lives only temporarily
+ * in component memory — nothing is persistently stored or sent to our backend.
  * (Map tiles for the visible area are still fetched from the cartography
  * provider when the view moves; see tileProviderNote().)
  */
