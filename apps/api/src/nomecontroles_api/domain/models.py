@@ -130,6 +130,36 @@ class SpeedControl(BaseModel):
     raw: dict[str, Any] = Field(default_factory=dict)
 
 
+class Place(BaseModel):
+    """Normalized geocoding result (provider-agnostic).
+
+    Coordinates are the provider's best point for the named place — a city
+    centroid, never a precise address the provider didn't return.
+    """
+
+    id: str
+    name: str
+    detail: str = ""
+    lat: float
+    lon: float
+    kind: str = "place"
+    source: SourceRef
+
+
+class RoutePath(BaseModel):
+    """Normalized road route between two coordinates (provider-agnostic).
+
+    ``distanceM``/``durationS`` are the provider's estimates for driving the
+    returned geometry — calculated values, not official measurements.
+    """
+
+    distanceM: float
+    durationS: float
+    geometry: GeoJSONGeometry
+    waypoints: list[list[float]] = Field(default_factory=list)
+    source: SourceRef
+
+
 class SourceStatus(BaseModel):
     sourceKey: str
     name: str

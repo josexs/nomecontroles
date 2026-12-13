@@ -249,6 +249,26 @@ Semantics (implemented, honest by design):
 
 Returns one published control (`404` with `not_found` when absent).
 
+### 4b. Routing and geocoding (keyless dev providers)
+
+`GET /api/v1/geocode`
+
+Photon-backed locality search (Spain-biased).
+
+Query params:
+- `q` (required, 1–200 chars)
+- `limit` (default 5, max 10)
+
+Response item: `{ id, name, detail, lat, lon, kind, source }` where `kind` is `locality | road | area | place`. Provider failures surface as sanitized `502` (never raw provider messages).
+
+`GET /api/v1/routes`
+
+OSRM-backed driving route between two coordinates.
+
+Query params: `from_lon`, `from_lat`, `to_lon`, `to_lat` (ranges validated; identical points rejected with `400`).
+
+Response: `{ distanceM, durationS, geometry: LineString GeoJSON, waypoints, source }`. Distance/duration are provider driving estimates, not official measurements. Geometry is validated (finite, in-range, ≥ 2 points) before serving; provider failures surface as sanitized `502`.
+
 `POST /api/v1/admin/ingest/dgt-radars`
 
 Manual trigger (same auth/disabled-by-default rules as the other triggers). Runs the radar ingestion inside the API process.
