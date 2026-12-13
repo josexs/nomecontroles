@@ -21,10 +21,14 @@ from nomecontroles_api.api.schemas import (
     HealthData,
     IncidentOut,
     Meta,
+    PlaceOut,
+    RouteOut,
     SpeedControlOut,
     StatusData,
     camera_to_out,
     incident_to_out,
+    place_to_out,
+    route_to_out,
     speed_control_to_out,
 )
 from nomecontroles_api.core.config import Settings, settings as default_settings
@@ -43,7 +47,7 @@ from nomecontroles_api.repositories.memory import (
     InMemorySpeedControlRepository,
 )
 from nomecontroles_api.services.camera_ingestion import CameraIngestionService
-from nomecontroles_api.services.ingestion import IngestionService
+from nomecontroles_api.services.ingestion import IngestionService, _safe_error
 from nomecontroles_api.services.radar_ingestion import RadarIngestionService
 
 logger = logging.getLogger(__name__)
@@ -587,6 +591,46 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
             stale_after = src.staleAfterSeconds
         item.freshness = compute_freshness(last_success_at=item.observedAt, stale_after_seconds=stale_after, now=now)
         return Envelope(data=speed_control_to_out(item), meta=Meta(generatedAt=now))
+
+    @app.get("/api/v1/geocode", response_model=Envelope[list[PlaceOut]], tags=["routing"])
+    def geocode(
+        q: str = Query(min_length=1, max_length=200, description="Place name to search (Spain-biased)"),
+        limit: int = Query(default=5, ge=1, le=10),
+    ) -> Envelope[list[PlaceOut]]:
+        from nomecontroles_api.adapters.photon import PhotonGeocoder
+
+        geocoder = PhotonGeocoder(
+            base_url=app_settings.routing_photon_url,
+            timeout_seconds=app_settings.routing_photon_timeout_seconds,
+        )
+        try:
+            places = geocoder.search(q, limit=limit)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Geocoder unavailable: {_safe_error(exc)}")
+        return Envelope(data=[place_to_out(p) for p in places], meta=Meta(generatedAt=_now()))
+
+    @app.get("/api/v1/routes", response_model=Envelope[RouteOut], tags=["routing"])
+    def get_route(
+        from_lon: float = Query(ge=-180.0, le=180.0),
+        from_lat: float = Query(ge=-90.0, le=90.0),
+        to_lon: float = Query(ge=-180.0, le=180.0),
+        to_lat: float = Query(ge=-90.0, le=90.0),
+    ) -> Envelope[RouteOut]:
+        from nomecontroles_api.adapters.osrm import OSRMRouter
+
+        router = OSRMRouter(
+            base_url=app_settings.routing_osrm_url,
+            timeout_seconds=app_settings.routing_osrm_timeout_seconds,
+        )
+        try:
+            route = router.route(from_lon, from_lat, to_lon, to_lat)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Router unavailable: {_safe_error(exc)}")
+        return Envelope(data=route_to_out(route), meta=Meta(generatedAt=_now()))
 
     @app.post("/api/v1/admin/ingest/dgt-incidents", response_model=Envelope[dict], tags=["admin"])
     def trigger_ingestion(request: Request, x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key")) -> Envelope[dict]:

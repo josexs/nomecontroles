@@ -12,7 +12,9 @@ A Next.js web application in `apps/web/` with App Router, React and TypeScript.
 - `/` — Dashboard (server-rendered).
 - `/mapa` — Interactive map (MapLibre GL JS, client component loaded dynamically).
 - `/camaras` — Camera catalogue with search/filters via URL query params (server-rendered).
-- `/rutas` — Route query UI with demo matching (server-rendered).
+- `/buscar` — Global text search across incidents, cameras and published speed controls (server shell + live client search with debounce/abort).
+- `/rutas` — Real road routes: locality autocomplete, OSRM driving geometry, DGT corridor context (server shell + dedicated map).
+- `/controles` — Published speed-control catalogue (server-rendered).
 - `/nome-ai` — Conversational UI (client component, no AI provider connected).
 
 ### Frontend structure
@@ -111,7 +113,19 @@ Implemented in `apps/api/` (no deployment):
   - API: `GET /api/v1/speed-controls` (filters: `road`, `province`, `kind=fixed|section`; `limit` 1–100, `offset`), `GET /api/v1/speed-controls/{id}`, `POST /api/v1/admin/ingest/dgt-radars`.
   - Frontend: clustered map layer with per-kind colors/markers, kind/province/road filters, detail panel with honest caveats, nearby integration, `/controles` catalogue + nav entry, dashboard live section. No fixtures: without backend the catalogue is empty, never invented.
 
-Not implemented: routes, Nome AI, auth, deployment, real-data publication.
+Not implemented: Nome AI, auth, deployment, real-data publication.
+
+## Real road routes (`/rutas`)
+
+No new architecture: the same FastAPI app exposes two provider-backed read endpoints, and the frontend reuses the existing DGT catalogues for corridor context.
+
+- Providers (keyless, low-volume dev use; documented in `docs/DATA-SOURCES.md` §5 with self-host paths):
+  - Geocoding: `PhotonGeocoder` → `GET /api/v1/geocode?q=&limit=` (places with id/name/detail/lat/lon/kind, Spain bbox bias). Frontend autocomplete (debounced, AbortSignal).
+  - Routing: `OSRMRouter` → `GET /api/v1/routes?from_lon&from_lat&to_lon&to_lat` (driving profile, validated GeoJSON LineString, distanceM/durationS estimates). Provider errors map to sanitized `502` (no URLs/credentials leak); invalid input to `400`/`422`.
+  - Env override (no secrets, plain base URLs): `ROUTING_PHOTON_URL`, `ROUTING_OSRM_URL` + timeouts — see `apps/api/.env.example`.
+- Frontend (`features/routes/routes-view.tsx`): locality pickers, swap, real geometry on a dedicated MapLibre instance (route line + corridor layers, click-to-select, fitBounds, fly-to), corridor lists computed spatially (`lib/route-geo.ts`: point-to-segment distance over route vertices, 5 km default half-width, bbox prefilter; records without valid coordinates excluded).
+- Honesty rules: the route is a provider calculation (estimate, not official); proximity ≠ on-carriageway ≠ blocked; cameras keep unknown status; controls are published-only. No personal locations persisted (places live in component state).
+- No images, no tracking, no new paid services; `/mapa`, `/buscar`, `/camaras`, `/controles` and dashboard untouched.
 
 ## Phase 2 — proposed (backend, not implemented)
 

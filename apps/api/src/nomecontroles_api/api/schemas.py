@@ -5,7 +5,7 @@ from typing import Any, Generic, Optional, TypeVar
 
 from pydantic import BaseModel, Field
 
-from nomecontroles_api.domain.models import Camera, Freshness, Incident, SourceStatus, SpeedControl
+from nomecontroles_api.domain.models import Camera, Freshness, Incident, Place, RoutePath, SourceStatus, SpeedControl
 
 T = TypeVar("T")
 
@@ -182,4 +182,52 @@ def speed_control_to_out(control: SpeedControl) -> SpeedControlOut:
         observedAt=control.observedAt,
         feedPublicationTime=control.feedPublicationTime,
         freshness=control.freshness,
+    )
+
+
+class PlaceOut(BaseModel):
+    """Normalized geocoding result (provider point, not a verified address)."""
+
+    id: str
+    name: str
+    detail: str = ""
+    lat: float
+    lon: float
+    kind: str
+    source: dict[str, Any]
+
+
+def place_to_out(place: Place) -> PlaceOut:
+    return PlaceOut(
+        id=place.id,
+        name=place.name,
+        detail=place.detail,
+        lat=place.lat,
+        lon=place.lon,
+        kind=place.kind,
+        source=place.source.model_dump(),
+    )
+
+
+class RouteOut(BaseModel):
+    """Normalized road route: provider-calculated geometry and estimates.
+
+    ``distanceM``/``durationS`` are driving estimates for the returned
+    geometry — calculated values, never official measurements.
+    """
+
+    distanceM: float
+    durationS: float
+    geometry: dict[str, Any]
+    waypoints: list[list[float]]
+    source: dict[str, Any]
+
+
+def route_to_out(route: RoutePath) -> RouteOut:
+    return RouteOut(
+        distanceM=route.distanceM,
+        durationS=route.durationS,
+        geometry=route.geometry.model_dump(),
+        waypoints=route.waypoints,
+        source=route.source.model_dump(),
     )

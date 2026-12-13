@@ -68,6 +68,14 @@ class Settings(BaseSettings):
     dgt_radars_stale_after_seconds: int = Field(default=172800, alias="DGT_RADARS_STALE_AFTER_SECONDS")
     dgt_radars_max_bytes: int = Field(default=15 * 1024 * 1024, alias="DGT_RADARS_MAX_BYTES")
 
+    # Routing/geocoding providers (keyless public instances for low-volume
+    # dev use; self-host for anything heavier — see docs/DATA-SOURCES.md).
+    # No secrets involved; plain base URLs safe to commit as defaults.
+    routing_photon_url: str = Field(default="https://photon.komoot.io", alias="ROUTING_PHOTON_URL")
+    routing_photon_timeout_seconds: float = Field(default=10.0, alias="ROUTING_PHOTON_TIMEOUT_SECONDS")
+    routing_osrm_url: str = Field(default="https://router.project-osrm.org", alias="ROUTING_OSRM_URL")
+    routing_osrm_timeout_seconds: float = Field(default=15.0, alias="ROUTING_OSRM_TIMEOUT_SECONDS")
+
     # Admin ingestion trigger. Disabled by default.
     # Set a strong random token to enable manual trigger; send it as X-Admin-Key header.
     admin_ingest_enabled: bool = Field(default=False, alias="ADMIN_INGEST_ENABLED")

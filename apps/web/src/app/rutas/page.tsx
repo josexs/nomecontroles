@@ -4,14 +4,14 @@ import { RoutesView } from "@/features/routes/routes-view";
 export const metadata: Metadata = {
   title: "Rutas y trayectos",
   description:
-    "Consulta rutas y contexto de tráfico por trayecto. Interfaz preparada para conectar con el backend y fuentes validadas.",
+    "Calcula rutas por carretera entre localidades y consulta incidencias, cámaras y controles oficiales próximos al trazado.",
   alternates: {
     canonical: "/rutas",
   },
   openGraph: {
     title: "Rutas y trayectos | Nomecontroles",
     description:
-      "Planifica un trayecto y consulta incidencias relacionadas. Fase de demostración sin cálculo real de rutas.",
+      "Planifica un trayecto con trazado real y contexto de tráfico oficial: incidencias, cámaras y controles próximos.",
     url: "/rutas",
   },
 };
