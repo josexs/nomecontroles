@@ -45,7 +45,7 @@ class OSRMRouter:
         self.base_url = base_url.rstrip("/")
         self.timeout_seconds = timeout_seconds
         self.max_bytes = max_bytes
-        self.source = SourceRef(name=SOURCE_NAME, kind="official", url=SOURCE_URL)
+        self.source = SourceRef(name=SOURCE_NAME, kind="demo", url=SOURCE_URL)
 
     def route(self, from_lon: float, from_lat: float, to_lon: float, to_lat: float) -> RoutePath:
         if not _valid_coord(from_lon, from_lat) or not _valid_coord(to_lon, to_lat):

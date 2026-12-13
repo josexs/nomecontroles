@@ -13,8 +13,12 @@ logger = logging.getLogger(__name__)
 SOURCE_NAME = "Photon (Komoot) geocoder"
 SOURCE_URL = "https://photon.komoot.io/"
 
-#: Bias geocoding to peninsular Spain + Balearics + Canarias (min lon, min lat, max lon, max lat).
-SPAIN_BBOX = (-9.5, 35.5, 4.5, 44.0)
+#: Bias boxes: peninsular Spain + Balearics, and the Canary Islands.
+#: One rectangle cannot cover both without swallowing the western
+#: Mediterranean and northwest Africa, so both boxes are queried and merged.
+IBERIA_BALEARES_BBOX = (-9.5, 35.5, 4.5, 44.0)
+CANARIAS_BBOX = (-18.5, 27.5, -13.0, 29.6)
+SPAIN_BBOXES = (IBERIA_BALEARES_BBOX, CANARIAS_BBOX)
 
 
 def _place_id(props: dict) -> Optional[str]:
@@ -50,12 +54,15 @@ def _kind(props: dict) -> str:
 
 
 class PhotonGeocoder:
-    """Keyless Photon geocoder (city/locality search with Spain bias).
+    """Keyless Photon geocoder (locality search with Spain bias).
 
-    HTTP hardening mirrors the DGT adapters: bounded body, timeout, explicit
-    User-Agent. No key, no account, no personal data sent beyond the query
-    text itself. Not an SLA-backed production dependency (see docs); usable
-    for low-volume/dev routing lookups with documented limits.
+    Two bias boxes (peninsula + Balearics, Canary Islands) are queried and
+    merged: a single rectangle covering both would swallow the western
+    Mediterranean and northwest Africa. HTTP hardening mirrors the DGT
+    adapters: bounded body, timeout, explicit User-Agent. No key, no
+    account, no personal data sent beyond the query text itself. Not an
+    SLA-backed production dependency (see docs); usable for low-volume/dev
+    routing lookups with documented limits.
     """
 
     def __init__(
@@ -67,7 +74,7 @@ class PhotonGeocoder:
         self.base_url = base_url.rstrip("/")
         self.timeout_seconds = timeout_seconds
         self.max_bytes = max_bytes
-        self.source = SourceRef(name=SOURCE_NAME, kind="official", url=SOURCE_URL)
+        self.source = SourceRef(name=SOURCE_NAME, kind="demo", url=SOURCE_URL)
 
     def search(self, query: str, *, limit: int = 5) -> list[Place]:
         q = (query or "").strip()
@@ -79,10 +86,32 @@ class PhotonGeocoder:
         parsed = urlparse(self.base_url)
         if parsed.scheme not in {"http", "https"}:
             raise ValueError("Only http/https URLs are allowed")
+        seen_ids: set[str] = set()
+        merged: list[Place] = []
+        errors: list[str] = []
+        for bbox in SPAIN_BBOXES:
+            try:
+                payload = self._fetch_box(q, limit, bbox)
+            except Exception as exc:
+                errors.append(type(exc).__name__)
+                continue
+            # Both boxes are always queried: stopping at the first box's
+            # quota would hide the other territory (e.g. Canarian cities
+            # behind peninsular homonyms). Merge, dedupe, then cut.
+            for place in self.parse(payload):
+                if place.id in seen_ids:
+                    continue
+                seen_ids.add(place.id)
+                merged.append(place)
+        if not merged and errors:
+            raise RuntimeError(f"Geocoder request failed: {errors[0]}")
+        return merged[:limit]
+
+    def _fetch_box(self, q: str, limit: int, bbox: tuple[float, float, float, float]) -> bytes:
         params = {
             "q": q,
             "limit": str(limit),
-            "bbox": ",".join(str(v) for v in SPAIN_BBOX),
+            "bbox": ",".join(str(v) for v in bbox),
         }
         try:
             with httpx.Client(
@@ -97,12 +126,11 @@ class PhotonGeocoder:
                         chunks.extend(chunk)
                         if len(chunks) > self.max_bytes:
                             raise ValueError("Response too large")
-                    payload = bytes(chunks)
+                    return bytes(chunks)
         except ValueError:
             raise
         except Exception as exc:
             raise RuntimeError(f"Geocoder request failed: {type(exc).__name__}") from exc
-        return self.parse(payload)
 
     def parse(self, payload: bytes) -> list[Place]:
         import json

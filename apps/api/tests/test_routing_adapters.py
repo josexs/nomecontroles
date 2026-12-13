@@ -16,7 +16,7 @@ def _ok_route_payload(distance=356700.0, duration=14460.0, coords=None):
     }
 
 
-def _photon_payload(names=("Zaragoza", "Zaragoza MMS")):
+def _photon_payload(names=("Zaragoza", "Zaragoza MMS"), id_base=1000):
     import json
 
     features = [
@@ -25,7 +25,7 @@ def _photon_payload(names=("Zaragoza", "Zaragoza MMS")):
             "geometry": {"type": "Point", "coordinates": [-0.88 + i * 0.01, 41.65]},
             "properties": {
                 "name": name, "city": "Zaragoza", "state": "Aragón", "country": "España",
-                "osm_type": "N", "osm_id": 1000 + i, "osm_key": "place", "osm_value": "city",
+                "osm_type": "N", "osm_id": id_base + i, "osm_key": "place", "osm_value": "city",
             },
         }
         for i, name in enumerate(names)
@@ -68,6 +68,79 @@ def test_photon_search_rejects_bad_input():
         adapter.search("x" * 201)
     with pytest.raises(ValueError):
         PhotonGeocoder(base_url="ftp://example.test").search("Zaragoza")
+
+
+def _in_bbox(lon: float, lat: float, bbox: tuple[float, float, float, float]) -> bool:
+    min_lon, min_lat, max_lon, max_lat = bbox
+    return min_lon <= lon <= max_lon and min_lat <= lat <= max_lat
+
+
+def _covered(lon: float, lat: float) -> bool:
+    from nomecontroles_api.adapters.photon import SPAIN_BBOXES
+
+    return any(_in_bbox(lon, lat, box) for box in SPAIN_BBOXES)
+
+
+def test_bias_boxes_cover_peninsula_balearics_and_canarias():
+    # Reference city coordinates must fall inside at least one bias box.
+    assert _covered(-3.70, 40.41)  # Madrid (peninsula)
+    assert _covered(2.65, 39.57)  # Palma (Balearics)
+    assert _covered(-15.44, 28.12)  # Las Palmas de Gran Canaria
+    assert _covered(-16.25, 28.46)  # Santa Cruz de Tenerife
+    # Outside Spain: not covered (no false claim of coverage).
+    assert not _covered(-7.59, 33.57)  # Casablanca
+    assert not _covered(2.35, 48.85)  # Paris
+
+
+def test_search_merges_both_boxes_and_dedupes(monkeypatch):
+    from nomecontroles_api.adapters.photon import PhotonGeocoder
+
+    adapter = PhotonGeocoder(base_url="https://example.test")
+    seen_bboxes: list[str] = []
+
+    def fake_fetch(self, q, limit, bbox):
+        seen_bboxes.append(",".join(str(v) for v in bbox))
+        return _photon_payload(("Duplicada",))
+
+    monkeypatch.setattr(PhotonGeocoder, "_fetch_box", fake_fetch)
+    places = adapter.search("Duplicada", limit=5)
+    # Both bias boxes queried; same place id deduped to one.
+    assert len(seen_bboxes) == 2
+    assert len(places) == 1
+    assert places[0].name == "Duplicada"
+
+
+def test_second_box_queried_even_when_first_fills_quota(monkeypatch):
+    from nomecontroles_api.adapters.photon import PhotonGeocoder
+
+    adapter = PhotonGeocoder(base_url="https://example.test")
+    calls: list[str] = []
+
+    def fake_fetch(self, q, limit, bbox):
+        tag = "pen" if bbox[0] == -9.5 else "can"
+        calls.append(tag)
+        base = 1000 if tag == "pen" else 2000
+        return _photon_payload((f"Lugar-{tag}-1", f"Lugar-{tag}-2"), id_base=base)
+
+    monkeypatch.setattr(PhotonGeocoder, "_fetch_box", fake_fetch)
+    places = adapter.search("Lugar", limit=3)
+    # The Canary box is consulted even though the peninsula box alone
+    # would fill the quota; results are cut to the requested limit.
+    assert calls == ["pen", "can"]
+    assert [p.name for p in places] == ["Lugar-pen-1", "Lugar-pen-2", "Lugar-can-1"]
+
+
+def test_search_fails_only_when_both_boxes_fail(monkeypatch):
+    from nomecontroles_api.adapters.photon import PhotonGeocoder
+
+    adapter = PhotonGeocoder(base_url="https://example.test")
+
+    def boom(self, q, limit, bbox):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(PhotonGeocoder, "_fetch_box", boom)
+    with pytest.raises(RuntimeError):
+        adapter.search("Zaragoza")
 
 
 def test_osrm_parse_sample():

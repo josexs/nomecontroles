@@ -53,7 +53,7 @@ def test_geocode_success_shape(monkeypatch):
             Place(
                 id="osm:N:1", name="Zaragoza", detail="Zaragoza, Aragón, España",
                 lat=41.65, lon=-0.88, kind="locality",
-                source=SourceRef(name="Photon", kind="official"),
+                source=SourceRef(name="Photon", kind="demo"),
             )
         ]
 
@@ -65,6 +65,8 @@ def test_geocode_success_shape(monkeypatch):
     assert item["name"] == "Zaragoza"
     assert item["lat"] == 41.65
     assert item["kind"] == "locality"
+    # Third-party providers are never labeled official traffic sources.
+    assert item["source"]["kind"] == "demo"
 
 
 def test_routes_validation():
@@ -98,7 +100,7 @@ def test_routes_success_shape(monkeypatch):
             distanceM=1000.0, durationS=120.0,
             geometry=GeoJSONGeometry(type="LineString", coordinates=[[0, 0], [1, 1]]),
             waypoints=[[0, 0], [1, 1]],
-            source=SourceRef(name="OSRM", kind="official"),
+            source=SourceRef(name="OSRM", kind="demo"),
         )
 
     monkeypatch.setattr(osrm_module.OSRMRouter, "route", fake_route)
@@ -108,3 +110,4 @@ def test_routes_success_shape(monkeypatch):
     body = res.json()["data"]
     assert body["distanceM"] == 1000.0
     assert body["geometry"]["type"] == "LineString"
+    assert body["source"]["kind"] == "demo"

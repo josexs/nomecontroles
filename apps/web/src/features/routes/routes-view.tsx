@@ -20,7 +20,7 @@ import { SeverityBadge, CameraStatusBadge, FreshnessLabel } from "@/components/u
 import { formatCategory } from "@/lib/utils";
 import { formatDistance } from "@/lib/geo";
 import { getPlaces, getRoute, formatRouteDistance, formatRouteDuration, type RoutePlace, type RoutePath } from "@/lib/routing";
-import { corridorMatches, ROUTE_CORRIDOR_M, type CorridorMatch } from "@/lib/route-geo";
+import { buildCorridor, ROUTE_CORRIDOR_M, type CorridorMatch, type CorridorAvailability } from "@/lib/route-geo";
 import { getIncidentMarkerPoint } from "@/lib/incident-geo";
 import { getCameraMarkerPoint } from "@/lib/camera-geo";
 import { getSpeedControlMarkerPoint } from "@/lib/speed-control-geo";
@@ -32,15 +32,15 @@ import type { Camera, Incident, SpeedControl } from "@/types/traffic";
 
 const DEFAULT_STYLE = "https://tiles.openfreemap.org/styles/dark";
 
+type CorridorCategory<T> = {
+  matches: Array<CorridorMatch<T>>;
+  availability: CorridorAvailability;
+};
+
 type CorridorData = {
-  incidents: Array<CorridorMatch<Incident>>;
-  cameras: Array<CorridorMatch<Camera>>;
-  controls: Array<CorridorMatch<SpeedControl>>;
-  incidentsTotal: number;
-  camerasTotal: number;
-  controlsTotal: number;
-  partial: boolean;
-  error?: string;
+  incidents: CorridorCategory<Incident>;
+  cameras: CorridorCategory<Camera>;
+  controls: CorridorCategory<SpeedControl>;
 };
 
 function PlaceField({
@@ -262,9 +262,9 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
         features: routeCoords.length >= 2 ? [{ type: "Feature", geometry: { type: "LineString", coordinates: routeCoords }, properties: {} }] : [],
       } as unknown as GeoJSON.FeatureCollection);
     } catch { /* transient style state */ }
-    setData("route-incidents-src", (corridor?.incidents ?? []).map((m) => ({ ...m.point, id: m.item.id, color: "#EF4444" })));
-    setData("route-cameras-src", (corridor?.cameras ?? []).map((m) => ({ ...m.point, id: m.item.id, color: "#38BDF8" })));
-    setData("route-controls-src", (corridor?.controls ?? []).map((m) => ({ ...m.point, id: m.item.id, color: "#A78BFA" })));
+    setData("route-incidents-src", (corridor?.incidents.matches ?? []).map((m) => ({ ...m.point, id: m.item.id, color: "#EF4444" })));
+    setData("route-cameras-src", (corridor?.cameras.matches ?? []).map((m) => ({ ...m.point, id: m.item.id, color: "#38BDF8" })));
+    setData("route-controls-src", (corridor?.controls.matches ?? []).map((m) => ({ ...m.point, id: m.item.id, color: "#A78BFA" })));
     if (routeCoords.length >= 2) {
       try {
         const bounds = new maplibregl.LngLatBounds();
@@ -313,14 +313,14 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
   const selectedDetail = useMemo(() => {
     if (!selected || !corridor) return null;
     if (selected.kind === "incident") {
-      const m = corridor.incidents.find((x) => x.item.id === selected.id);
+      const m = corridor.incidents.matches.find((x) => x.item.id === selected.id);
       return m ? { ...m, title: m.item.title, sub: `${m.item.road} · ${formatCategory(m.item.category)}` } : null;
     }
     if (selected.kind === "camera") {
-      const m = corridor.cameras.find((x) => x.item.id === selected.id);
+      const m = corridor.cameras.matches.find((x) => x.item.id === selected.id);
       return m ? { ...m, title: m.item.name, sub: m.item.road } : null;
     }
-    const m = corridor.controls.find((x) => x.item.id === selected.id);
+    const m = corridor.controls.matches.find((x) => x.item.id === selected.id);
     return m ? { ...m, title: m.item.name, sub: `${m.item.road} · ${formatSpeedControlKind(m.item.kind)}` } : null;
   }, [selected, corridor]);
 
@@ -373,35 +373,32 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
       const coords = (res.route.geometry.coordinates as Array<[number, number]>).filter(
         (pt) => Array.isArray(pt) && Number.isFinite(pt[0]) && Number.isFinite(pt[1]),
       );
-      const incidents = corridorMatches(inc.incidents, (i) => {
+      // Official context only from live API records: demo fixtures on any
+      // catalogue are excluded by buildCorridor (never shown as official).
+      const incidents = buildCorridor<Incident>({ items: inc.incidents, mode: inc.mode, isDemoFallback: inc.isDemoFallback, isTruncated: inc.isTruncated, apiError: inc.apiError, total: inc.total }, coords, (i) => {
         const p = getIncidentMarkerPoint(i);
         return p ? { lng: p.lng, lat: p.lat } : null;
-      }, coords);
-      const cameras = corridorMatches(cam.cameras, (c) => {
+      });
+      const cameras = buildCorridor<Camera>({ items: cam.cameras, mode: cam.mode, isDemoFallback: cam.isDemoFallback, isTruncated: cam.isTruncated, apiError: cam.apiError, total: cam.total }, coords, (c) => {
         const p = getCameraMarkerPoint(c);
         return p ? { lng: p.lng, lat: p.lat } : null;
-      }, coords);
-      const controls = corridorMatches(ctl.controls, (c) => {
+      });
+      const controls = buildCorridor<SpeedControl>({ items: ctl.controls, mode: ctl.mode, isDemoFallback: ctl.isDemoFallback, isPartial: ctl.isPartial, isTruncated: ctl.isTruncated, apiError: ctl.apiError, total: ctl.total }, coords, (c) => {
         const p = getSpeedControlMarkerPoint(c);
         return p ? { lng: p.lng, lat: p.lat } : null;
-      }, coords);
-      setCorridor({
-        incidents,
-        cameras,
-        controls,
-        incidentsTotal: inc.total,
-        camerasTotal: cam.total,
-        controlsTotal: ctl.total,
-        partial: inc.mode !== "live" || cam.mode !== "live" || ctl.mode !== "live",
-        error: [inc.apiError, cam.apiError, ctl.apiError].filter(Boolean).join(" · ") || undefined,
       });
+      setCorridor({ incidents, cameras, controls });
     } catch (err) {
       if (ctrl.signal.aborted) return;
-      setCorridor({
-        incidents: [], cameras: [], controls: [],
-        incidentsTotal: 0, camerasTotal: 0, controlsTotal: 0,
-        partial: true, error: err instanceof Error ? err.message : "No se pudo cargar el contexto del trayecto",
-      });
+      const failure = {
+        matches: [],
+        availability: {
+          available: false, partial: false, truncated: false,
+          error: err instanceof Error ? err.message : "No se pudo cargar el contexto del trayecto",
+          total: 0,
+        },
+      };
+      setCorridor({ incidents: failure, cameras: { ...failure }, controls: { ...failure } });
     } finally {
       if (!ctrl.signal.aborted) setCorridorLoading(false);
     }
@@ -409,7 +406,37 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
 
   useEffect(() => () => calcCtrlRef.current?.abort(), []);
 
-  const corridorCount = corridor ? corridor.incidents.length + corridor.cameras.length + corridor.controls.length : 0;
+  const corridorCount = corridor ? corridor.incidents.matches.length + corridor.cameras.matches.length + corridor.controls.matches.length : 0;
+
+  // Per-category availability summary for the corridor banner. Unavailable
+  // catalogues are named (never presented as empty proof); partial ones are
+  // flagged so counts are read as lower bounds.
+  const corridorNotice = useMemo(() => {
+    if (!corridor) return null;
+    const names: Record<"incidents" | "cameras" | "controls", string> = {
+      incidents: "incidencias",
+      cameras: "cámaras",
+      controls: "controles",
+    };
+    const unavailable = (Object.keys(names) as Array<keyof typeof names>).filter(
+      (k) => !corridor[k].availability.available,
+    );
+    const partial = (Object.keys(names) as Array<keyof typeof names>).filter(
+      (k) => corridor[k].availability.available && corridor[k].availability.partial,
+    );
+    if (unavailable.length === 0 && partial.length === 0) return null;
+    const bits: string[] = [];
+    if (unavailable.length > 0) {
+      const reasons = unavailable
+        .map((k) => `${names[k]} (${corridor[k].availability.error ?? "sin respuesta"})`)
+        .join(" · ");
+      bits.push(`sin información oficial de ${reasons}`);
+    }
+    if (partial.length > 0) {
+      bits.push(`carga incompleta de ${partial.map((k) => names[k]).join(", ")}: los recuentos son mínimos, no totales`);
+    }
+    return bits.join(" · ");
+  }, [corridor]);
 
   return (
     <div className="mx-auto max-w-[1600px] space-y-5 px-4 py-5 sm:px-6 sm:py-6">
@@ -497,7 +524,7 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
             <span>
               Contexto a menos de {(ROUTE_CORRIDOR_M / 1000).toLocaleString("es-ES")} km del trazado, calculado espacialmente por Nomecontroles.
               Proximidad no significa que el elemento esté en tu calzada ni que bloquee la ruta.
-              {corridor?.partial && <> <span className="text-warning">Carga parcial de catálogos{corridor.error ? `: ${corridor.error}` : ""}.</span></>}
+              {corridorNotice && <> <span className="text-warning">Atención: {corridorNotice}.</span></>}
             </span>
           </div>
 
@@ -513,10 +540,11 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
           {corridor && (
             <>
               <p className="text-xs text-text-secondary" role="status">
-                {corridorCount === 0
-                  ? "Ningún elemento oficial a menos de 5 km del trazado en los catálogos cargados."
-                  : `${corridorCount} elemento${corridorCount === 1 ? "" : "s"} próximos al trazado.`}
-              </p>
+                {![corridor.incidents, corridor.cameras, corridor.controls].every((c) => c.availability.available)
+                  ? "No se puede concluir el contexto del trayecto: algún catálogo no está disponible (ver avisos)."
+                  : corridorCount === 0
+                    ? "Ningún elemento oficial a menos de 5 km del trazado en los catálogos cargados."
+                    : `${corridorCount} elemento${corridorCount === 1 ? "" : "s"} próximos al trazado.`}</p>
 
               {selectedDetail && (
                 <Panel className="border-brand/25">
@@ -536,12 +564,19 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
 
               <div className="grid gap-5 lg:grid-cols-3">
                 <Panel>
-                  <PanelHeader title={`Incidencias próximas (${corridor.incidents.length})`} description="Oficiales DGT. Cercanía ≠ corte de tu ruta." />
-                  {corridor.incidents.length === 0 ? (
+                  <PanelHeader
+                    title={corridor.incidents.availability.available ? `Incidencias próximas (${corridor.incidents.matches.length})` : "Incidencias: no disponibles"}
+                    description="Oficiales DGT. Cercanía ≠ corte de tu ruta."
+                  />
+                  {!corridor.incidents.availability.available ? (
+                    <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Catálogo de incidencias no disponible{corridor.incidents.availability.error ? `: ${corridor.incidents.availability.error}` : ""}. No se puede concluir si hay elementos próximos.</p>
+                  ) : corridor.incidents.availability.partial ? (
+                    <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Carga incompleta ({corridor.incidents.matches.length} de {corridor.incidents.availability.total} cargadas): puede haber más elementos próximos.</p>
+                  ) : corridor.incidents.matches.length === 0 ? (
                     <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Sin incidencias próximas al trazado.</p>
                   ) : (
                     <ul className="divide-y divide-border">
-                      {corridor.incidents.slice(0, 20).map(({ item: incident, distanceM, point }) => (
+                      {corridor.incidents.matches.slice(0, 20).map(({ item: incident, distanceM, point }) => (
                         <li key={incident.id} className="px-4 py-3 sm:px-5">
                           <div className="flex items-start justify-between gap-2">
                             <button type="button" onClick={() => { setSelected({ kind: "incident", id: incident.id }); flyTo(point.lng, point.lat); }} className="text-left text-sm font-medium text-text-primary hover:text-brand">
@@ -561,12 +596,19 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
                 </Panel>
 
                 <Panel>
-                  <PanelHeader title={`Cámaras próximas (${corridor.cameras.length})`} description="Catálogo DGT. Estado operativo desconocido." />
-                  {corridor.cameras.length === 0 ? (
+                  <PanelHeader
+                    title={corridor.cameras.availability.available ? `Cámaras próximas (${corridor.cameras.matches.length})` : "Cámaras: no disponibles"}
+                    description="Catálogo DGT. Estado operativo desconocido."
+                  />
+                  {!corridor.cameras.availability.available ? (
+                    <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Catálogo de cámaras no disponible{corridor.cameras.availability.error ? `: ${corridor.cameras.availability.error}` : ""}. No se puede concluir si hay elementos próximos.</p>
+                  ) : corridor.cameras.availability.partial ? (
+                    <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Carga incompleta ({corridor.cameras.matches.length} de {corridor.cameras.availability.total} cargadas): puede haber más elementos próximos.</p>
+                  ) : corridor.cameras.matches.length === 0 ? (
                     <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Sin cámaras próximas al trazado.</p>
                   ) : (
                     <ul className="divide-y divide-border">
-                      {corridor.cameras.slice(0, 20).map(({ item: camera, distanceM, point }) => (
+                      {corridor.cameras.matches.slice(0, 20).map(({ item: camera, distanceM, point }) => (
                         <li key={camera.id} className="px-4 py-3 sm:px-5">
                           <div className="flex items-start justify-between gap-2">
                             <button type="button" onClick={() => { setSelected({ kind: "camera", id: camera.id }); flyTo(point.lng, point.lat); }} className="text-left text-sm font-medium text-text-primary hover:text-brand">
@@ -585,12 +627,19 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
                 </Panel>
 
                 <Panel>
-                  <PanelHeader title={`Controles próximos (${corridor.controls.length})`} description="Cabinas y tramos publicados. No son radares confirmados." />
-                  {corridor.controls.length === 0 ? (
+                  <PanelHeader
+                    title={corridor.controls.availability.available ? `Controles próximos (${corridor.controls.matches.length})` : "Controles: no disponibles"}
+                    description="Cabinas y tramos publicados. No son radares confirmados."
+                  />
+                  {!corridor.controls.availability.available ? (
+                    <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Catálogo de controles no disponible{corridor.controls.availability.error ? `: ${corridor.controls.availability.error}` : ""}. No se puede concluir si hay elementos próximos.</p>
+                  ) : corridor.controls.availability.partial ? (
+                    <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Carga incompleta ({corridor.controls.matches.length} de {corridor.controls.availability.total} cargadas): puede haber más elementos próximos.</p>
+                  ) : corridor.controls.matches.length === 0 ? (
                     <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Sin controles publicados próximos al trazado.</p>
                   ) : (
                     <ul className="divide-y divide-border">
-                      {corridor.controls.slice(0, 20).map(({ item: control, distanceM, point }) => (
+                      {corridor.controls.matches.slice(0, 20).map(({ item: control, distanceM, point }) => (
                         <li key={control.id} className="px-4 py-3 sm:px-5">
                           <div className="flex items-start justify-between gap-2">
                             <button type="button" onClick={() => { setSelected({ kind: "control", id: control.id }); flyTo(point.lng, point.lat); }} className="text-left text-sm font-medium text-text-primary hover:text-brand">

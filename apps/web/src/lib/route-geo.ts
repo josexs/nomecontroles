@@ -1,4 +1,5 @@
 import type { GeoPoint } from "./geo";
+import type { DataMode } from "./api";
 
 export interface CorridorMatch<T> {
   item: T;
@@ -117,4 +118,68 @@ export function polylineMidpoint(coords: LonLat[]): { lng: number; lat: number }
   const mid = coords[Math.floor(coords.length / 2)];
   if (!Array.isArray(mid) || !Number.isFinite(mid[0]) || !Number.isFinite(mid[1])) return null;
   return { lng: mid[0], lat: mid[1] };
+}
+
+export interface CorridorLoad<T> {
+  items: T[];
+  mode: DataMode;
+  isDemoFallback: boolean;
+  isPartial?: boolean;
+  isTruncated?: boolean;
+  apiError?: string;
+  total: number;
+}
+
+export interface CorridorAvailability {
+  /** Live records usable as official corridor context. Never true on demo-fallback. */
+  available: boolean;
+  /** Available but incomplete: truncated by cap or failed pagination. */
+  partial: boolean;
+  /** The catalogue hit its loading cap (a form of incompleteness). */
+  truncated: boolean;
+  error?: string;
+  total: number;
+}
+
+/**
+ * Single decision point for corridor catalogue states. Demo fixtures are
+ * never usable as official context (available: false, no matches), a failed
+ * API is reported as unavailable (never as an empty proof of nothing), and
+ * any truncation — by safety cap or by paged failure — marks the catalogue
+ * as partial, never complete.
+ */
+export function corridorAvailability<T>(load: CorridorLoad<T>): CorridorAvailability {
+  if (load.mode !== "live" || load.isDemoFallback) {
+    return {
+      available: false,
+      partial: false,
+      truncated: false,
+      error: load.apiError ?? "Catálogo no disponible",
+      total: 0,
+    };
+  }
+  const truncated = load.isTruncated === true;
+  const partial = load.isPartial === true || truncated;
+  return { available: true, partial, truncated, error: load.apiError, total: load.total };
+}
+
+export interface CorridorResult<T> {
+  matches: Array<CorridorMatch<T>>;
+  availability: CorridorAvailability;
+}
+
+/**
+ * Build one corridor category: matches only from live API records. On
+ * demo-fallback (fixtures) or any outage the result carries zero matches and
+ * the unavailability — fixtures never appear as official route context.
+ */
+export function buildCorridor<T>(
+  load: CorridorLoad<T>,
+  coords: LonLat[],
+  getPoint: (item: T) => { lng: number; lat: number } | null,
+  radiusM: number = ROUTE_CORRIDOR_M,
+): CorridorResult<T> {
+  const availability = corridorAvailability(load);
+  if (!availability.available) return { matches: [], availability };
+  return { matches: corridorMatches(load.items, getPoint, coords, radiusM), availability };
 }

@@ -259,7 +259,7 @@ Query params:
 - `q` (required, 1–200 chars)
 - `limit` (default 5, max 10)
 
-Response item: `{ id, name, detail, lat, lon, kind, source }` where `kind` is `locality | road | area | place`. Provider failures surface as sanitized `502` (never raw provider messages).
+Response item: `{ id, name, detail, lat, lon, kind, source }` where `kind` is `locality | road | area | place`. Provider failures surface as sanitized `502` (never raw provider messages). `source.kind` is `demo`: Photon/OSRM are third-party calculation services, never official DGT traffic sources (DGT incidents/cameras/speed-controls keep `official`).
 
 `GET /api/v1/routes`
 
