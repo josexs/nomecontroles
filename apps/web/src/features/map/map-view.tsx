@@ -32,7 +32,7 @@ import {
   zoneCenterFromCameras,
   type GeoPoint,
 } from "@/lib/geo";
-import { useGeolocation, GPS_PRIVACY_NOTE, TILE_PROVIDER_NOTE } from "@/lib/geolocation";
+import { useGeolocation, GPS_PRIVACY_NOTE, tileProviderNote } from "@/lib/geolocation";
 
 type LayerKey = "incidents" | "cameras" | "radars";
 
@@ -918,7 +918,7 @@ export function MapView(initial: MapViewProps) {
                     </p>
                   )}
                   <p className="text-[11px] leading-relaxed text-text-secondary/80">
-                    {GPS_PRIVACY_NOTE} {TILE_PROVIDER_NOTE}
+                    {GPS_PRIVACY_NOTE} {tileProviderNote(styleUrl)}
                   </p>
                 </>
               )}

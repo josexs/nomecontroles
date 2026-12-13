@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   GPS_PRIVACY_NOTE,
-  TILE_PROVIDER_NOTE,
+  tileProviderNote,
   requestGeolocation,
   type GeoProvider,
 } from "./geolocation";
@@ -28,11 +28,33 @@ describe("privacy disclosure wording", () => {
   });
 
   it("discloses approximate zone inference without claiming exact sharing", () => {
-    expect(TILE_PROVIDER_NOTE).toMatch(/OpenFreeMap/);
-    expect(TILE_PROVIDER_NOTE).toMatch(/teselas/);
-    expect(TILE_PROVIDER_NOTE).toMatch(/aproximada/);
-    expect(TILE_PROVIDER_NOTE).toMatch(/nunca.*exactas/i);
-    expect(TILE_PROVIDER_NOTE.toLowerCase()).not.toMatch(/coordenadas exactas.*(recibe|env[ií]a)/);
+    for (const note of [
+      tileProviderNote(undefined),
+      tileProviderNote("https://tiles.openfreemap.org/styles/dark"),
+      tileProviderNote("https://tiles.example.com/style.json"),
+      tileProviderNote("not a url"),
+    ]) {
+      expect(note).toMatch(/aproximada/);
+      expect(note).toMatch(/nunca.*exactas/i);
+      expect(note.toLowerCase()).not.toMatch(/coordenadas exactas.*(recibe|env[ií]a)/);
+    }
+  });
+
+  it("names OpenFreeMap for the default style", () => {
+    expect(tileProviderNote(undefined)).toMatch(/proveedor cartográfico/);
+    expect(tileProviderNote("https://tiles.openfreemap.org/styles/dark")).toMatch(/OpenFreeMap/);
+    expect(tileProviderNote("https://tiles.openfreemap.org/styles/dark")).not.toMatch(/configurado/);
+  });
+
+  it("uses a generic wording with the real host for custom styles", () => {
+    const note = tileProviderNote("https://tiles.example.com/style.json");
+    expect(note).toMatch(/proveedor cartográfico configurado \(tiles\.example\.com\)/);
+    expect(note).not.toMatch(/OpenFreeMap/);
+  });
+
+  it("falls back to generic wording when the style cannot be identified", () => {
+    expect(tileProviderNote("not a url")).toBe(tileProviderNote(undefined));
+    expect(tileProviderNote("")).toBe(tileProviderNote(undefined));
   });
 });
 

@@ -96,8 +96,38 @@ export function statusFromRequestError(err: unknown): Exclude<GeoPermissionState
 export const GPS_PRIVACY_NOTE =
   "Tus coordenadas GPS no se envían a nuestra API ni se guardan en ningún sitio.";
 
-export const TILE_PROVIDER_NOTE =
-  "Al mover o centrar el mapa, el proveedor cartográfico (OpenFreeMap) recibe peticiones de teselas de la zona visible, por lo que puede inferirla de forma aproximada. Nunca recibe tus coordenadas exactas.";
+function styleHostname(styleUrl: string | null | undefined): string | null {
+  if (!styleUrl) return null;
+  try {
+    const host = new URL(styleUrl).hostname.toLowerCase();
+    return host || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Tile-provider disclosure naming the real provider when identifiable.
+ * The effective style URL comes from the map view (default OpenFreeMap
+ * unless NEXT_PUBLIC_MAP_STYLE_URL overrides it): an OpenFreeMap host is
+ * named directly, any other host is named factually as the configured
+ * provider, and a missing/unparseable URL falls back to a generic wording.
+ * Never claims exact GPS coordinates are shared — only tile requests for
+ * the visible area, from which the approximate zone can be inferred.
+ */
+export function tileProviderNote(styleUrl?: string | null): string {
+  const host = styleHostname(styleUrl);
+  const provider =
+    host === null
+      ? "el proveedor cartográfico"
+      : host === "openfreemap.org" || host.endsWith(".openfreemap.org")
+        ? "OpenFreeMap"
+        : `el proveedor cartográfico configurado (${host})`;
+  return (
+    `Al mover o centrar el mapa, ${provider} recibe peticiones de teselas de la zona ` +
+    `visible, por lo que puede inferirla de forma aproximada. Nunca recibe tus coordenadas exactas.`
+  );
+}
 
 /**
  * Thin React wrapper: owns status/position state, delegates the read to
