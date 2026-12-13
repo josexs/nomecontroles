@@ -23,6 +23,16 @@ import {
   type CameraMapFilter,
   type IncidentMapFilter,
 } from "@/lib/map-data";
+import {
+  accuracyRing,
+  formatDistance,
+  nearbyCameras,
+  nearbyIncidents,
+  RADIUS_OPTIONS,
+  zoneCenterFromCameras,
+  type GeoPoint,
+} from "@/lib/geo";
+import { useGeolocation, GPS_PRIVACY_NOTE, tileProviderNote } from "@/lib/geolocation";
 
 type LayerKey = "incidents" | "cameras" | "radars";
 
@@ -81,6 +91,7 @@ const DEFAULT_STYLE = "https://tiles.openfreemap.org/styles/dark";
 const INCIDENTS_SOURCE = "incidents-src";
 const CAMERAS_SOURCE = "cameras-src";
 const SELECTED_SOURCE = "selected-src";
+const USER_SOURCE = "user-src";
 
 function laneLabel(laneInfo: string | null | undefined): string | null {
   if (!laneInfo) return null;
@@ -157,12 +168,84 @@ export function MapView(initial: MapViewProps) {
 
   const filteredIncidents = useMemo(() => filterIncidents(incidents, incidentFilter), [incidents, incidentFilter]);
   const filteredCameras = useMemo(() => filterCameras(cameras, cameraFilter), [cameras, cameraFilter]);
+  // Nearby ("cerca de mí"): GPS on demand or manual zone, never combined
+  // with anything else. Coordinates stay in browser memory only.
+  const geo = useGeolocation();
+  const [nearbyMode, setNearbyMode] = useState<"gps" | "zone" | null>(null);
+  const [nearbyRadiusM, setNearbyRadiusM] = useState(5000);
+  const [nearbyOn, setNearbyOn] = useState(true);
+  const [zoneProvince, setZoneProvince] = useState("");
 
-  const incidentCollection = useMemo(() => buildIncidentCollection(filteredIncidents), [filteredIncidents]);
-  const cameraCollection = useMemo(() => buildCameraCollection(filteredCameras), [filteredCameras]);
+  const zoneCenter = useMemo(
+    () => (zoneProvince ? zoneCenterFromCameras(cameras, zoneProvince) : null),
+    [cameras, zoneProvince],
+  );
+  const activeCenter: GeoPoint | null = useMemo(
+    () =>
+      nearbyMode === "gps"
+        ? geo.position ? { lat: geo.position.lat, lng: geo.position.lng } : null
+        : nearbyMode === "zone" ? zoneCenter : null,
+    [nearbyMode, geo.position, zoneCenter],
+  );
+  const proximityOn = nearbyOn && activeCenter !== null;
 
-  const incidentById = useMemo(() => new Map(filteredIncidents.map((i) => [i.id, i])), [filteredIncidents]);
-  const cameraById = useMemo(() => new Map(filteredCameras.map((c) => [c.id, c])), [filteredCameras]);
+  const nearIncidents = useMemo(
+    () => (proximityOn && activeCenter ? nearbyIncidents(filteredIncidents, activeCenter, nearbyRadiusM) : []),
+    [filteredIncidents, activeCenter, nearbyRadiusM, proximityOn],
+  );
+  const nearCameras = useMemo(
+    () => (proximityOn && activeCenter ? nearbyCameras(filteredCameras, activeCenter, nearbyRadiusM) : []),
+    [filteredCameras, activeCenter, nearbyRadiusM, proximityOn],
+  );
+  // Markers narrow to the radius while proximity is on (same data as the list).
+  const proxIncidents = useMemo(
+    () => (proximityOn ? nearIncidents.map((n) => n.incident) : filteredIncidents),
+    [proximityOn, nearIncidents, filteredIncidents],
+  );
+  const proxCameras = useMemo(
+    () => (proximityOn ? nearCameras.map((n) => n.camera) : filteredCameras),
+    [proximityOn, nearCameras, filteredCameras],
+  );
+
+  const nearbyRows = useMemo(() => {
+    const rows: Array<{
+      kind: "incident" | "camera";
+      id: string;
+      title: string;
+      sub: string;
+      distanceM: number;
+      color: string;
+      point: { lng: number; lat: number };
+    }> = [
+      ...nearIncidents.map((n) => ({
+        kind: "incident" as const,
+        id: n.incident.id,
+        title: `${n.incident.road} · ${formatCategory(n.incident.category)}`,
+        sub: [n.incident.province, n.incident.municipality].filter(Boolean).join(" · "),
+        distanceM: n.distanceM,
+        color: markerColorForIncident(n.incident.severity),
+        point: n.point,
+      })),
+      ...nearCameras.map((n) => ({
+        kind: "camera" as const,
+        id: n.camera.id,
+        title: n.camera.name,
+        sub: [n.camera.road, n.camera.province].filter(Boolean).join(" · "),
+        distanceM: n.distanceM,
+        color: "#38BDF8",
+        point: n.point,
+      })),
+    ];
+    rows.sort((a, b) => a.distanceM - b.distanceM);
+    return rows;
+  }, [nearIncidents, nearCameras]);
+
+
+  const incidentCollection = useMemo(() => buildIncidentCollection(proxIncidents), [proxIncidents]);
+  const cameraCollection = useMemo(() => buildCameraCollection(proxCameras), [proxCameras]);
+
+  const incidentById = useMemo(() => new Map(proxIncidents.map((i) => [i.id, i])), [proxIncidents]);
+  const cameraById = useMemo(() => new Map(proxCameras.map((c) => [c.id, c])), [proxCameras]);
   const radarById = useMemo(() => new Map(radars.map((r, idx) => [`rad-${idx + 1}`, r])), []);
   const detailRef = useRef<HTMLDivElement | null>(null);
   const lastSelectedKey = useRef<string | null>(null);
@@ -241,6 +324,7 @@ export function MapView(initial: MapViewProps) {
         map.addSource(INCIDENTS_SOURCE, { type: "geojson", data: empty, cluster: true, clusterRadius: 48, clusterMaxZoom: 13 });
         map.addSource(CAMERAS_SOURCE, { type: "geojson", data: empty, cluster: true, clusterRadius: 60, clusterMaxZoom: 14 });
         map.addSource(SELECTED_SOURCE, { type: "geojson", data: empty });
+        map.addSource(USER_SOURCE, { type: "geojson", data: empty });
 
         map.addLayer({
           id: "inc-clusters", type: "circle", source: INCIDENTS_SOURCE, filter: ["has", "point_count"],
@@ -285,6 +369,17 @@ export function MapView(initial: MapViewProps) {
           paint: {
             "circle-color": "rgba(255,107,53,0.15)", "circle-stroke-color": "#FF6B35",
             "circle-stroke-width": 3, "circle-radius": 16,
+          },
+        });
+        map.addLayer({
+          id: "user-accuracy", type: "fill", source: USER_SOURCE, filter: ["==", ["get", "kind"], "accuracy"],
+          paint: { "fill-color": "#38BDF8", "fill-opacity": 0.15 },
+        });
+        map.addLayer({
+          id: "user-dot", type: "circle", source: USER_SOURCE, filter: ["==", ["get", "kind"], "user"],
+          paint: {
+            "circle-color": "#38BDF8", "circle-radius": 8,
+            "circle-stroke-color": "#FFFFFF", "circle-stroke-width": 3,
           },
         });
 
@@ -402,6 +497,39 @@ export function MapView(initial: MapViewProps) {
     }
   }, [selected, incidentCollection, cameraCollection, incidentById, mapReady]);
 
+  // User position marker + accuracy disc (GPS only, memory-only, no tracking).
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady || !layersReadyRef.current) return;
+    const source = map.getSource(USER_SOURCE) as maplibregl.GeoJSONSource | undefined;
+    if (!source) return;
+    const features: Array<{ type: "Feature"; geometry: object; properties: Record<string, string> }> = [];
+    if (nearbyMode === "gps" && geo.position) {
+      const { lat, lng, accuracy } = geo.position;
+      features.push({
+        type: "Feature",
+        geometry: { type: "Point", coordinates: [lng, lat] },
+        properties: { kind: "user" },
+      });
+      const ring = accuracy != null ? accuracyRing({ lat, lng }, accuracy) : [];
+      if (ring.length > 0) {
+        features.push({
+          type: "Feature",
+          geometry: { type: "Polygon", coordinates: [ring] },
+          properties: { kind: "accuracy" },
+        });
+      }
+    }
+    try {
+      source.setData({
+        type: "FeatureCollection",
+        features,
+      } as unknown as GeoJSON.FeatureCollection);
+    } catch {
+      // Ignore transient style states; the next update re-applies.
+    }
+  }, [nearbyMode, geo.position, mapReady]);
+
   // Demo radar markers (no real source yet): a handful of DOM markers.
   useEffect(() => {
     const map = mapRef.current;
@@ -452,7 +580,32 @@ export function MapView(initial: MapViewProps) {
 
   const toggleLayer = (key: LayerKey) => setLayers((prev) => ({ ...prev, [key]: !prev[key] }));
 
-  const incidentsWithoutGeometry = filteredIncidents.length - incidentCollection.features.length;
+  const incidentsWithoutGeometry = proxIncidents.length - incidentCollection.features.length;
+
+  // "Mi ubicación": first tap requests the position, later taps recenter.
+  // Geolocation is always user-initiated; nothing is tracked or stored.
+  const locateMe = useCallback(() => {
+    const map = mapRef.current;
+    if (geo.status === "available" && geo.position && nearbyMode === "gps") {
+      if (map) map.easeTo({ center: [geo.position.lng, geo.position.lat], zoom: Math.max(map.getZoom(), 12), duration: 600 });
+      return;
+    }
+    setNearbyMode("gps");
+    void geo.request();
+  }, [geo, nearbyMode]);
+
+  // Center on each new GPS fix (first grant and manual refreshes).
+  useEffect(() => {
+    if (nearbyMode !== "gps" || !geo.position) return;
+    const map = mapRef.current;
+    if (map) map.easeTo({ center: [geo.position.lng, geo.position.lat], zoom: Math.max(map.getZoom(), 12), duration: 600 });
+  }, [nearbyMode, geo.position]);
+
+  const selectNearbyRow = useCallback((row: { kind: "incident" | "camera"; id: string; point: { lng: number; lat: number } }) => {
+    setSelected({ kind: row.kind, id: row.id });
+    const map = mapRef.current;
+    if (map) map.easeTo({ center: [row.point.lng, row.point.lat], zoom: Math.max(map.getZoom(), 10), duration: 450 });
+  }, []);
 
   const selectClass = "h-9 w-full rounded-lg border border-border bg-background/50 px-2 text-xs text-text-primary focus:border-brand/60 focus:outline-none";
 
@@ -709,6 +862,148 @@ export function MapView(initial: MapViewProps) {
             </div>
           </Panel>
 
+          <Panel>
+            <div className="border-b border-border px-4 py-4 sm:px-5">
+              <div className="flex items-center gap-2">
+                <MapPin className="h-4 w-4 text-brand" aria-hidden="true" />
+                <h2 className="font-display text-base font-semibold text-text-primary">Cerca de mí</h2>
+              </div>
+              <p className="mt-1 text-sm text-text-secondary">Incidencias y cámaras próximas, por distancia.</p>
+            </div>
+            <div className="space-y-3 p-4 sm:p-5">
+              {!activeCenter && (
+                <>
+                  <button
+                    type="button"
+                    onClick={locateMe}
+                    disabled={geo.status === "requesting"}
+                    className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-brand px-4 text-sm font-semibold text-[#11161C] transition-colors hover:bg-brand-soft disabled:opacity-60"
+                  >
+                    {geo.status === "requesting" ? (
+                      <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <LocateFixed className="h-4 w-4" aria-hidden="true" />
+                    )}
+                    {geo.status === "requesting" ? "Solicitando ubicación…" : "Usar mi ubicación"}
+                  </button>
+                  {geo.status === "requesting" && (
+                    <p className="text-xs text-text-secondary">El navegador te pedirá permiso. Sin tu confirmación no se hace nada.</p>
+                  )}
+                  {(geo.status === "denied" || geo.status === "unavailable") && (
+                    <p className="text-xs text-warning">{geo.error ?? "Ubicación no disponible."}</p>
+                  )}
+                  <div className="flex items-center gap-3 text-[11px] text-text-secondary" aria-hidden="true">
+                    <span className="h-px flex-1 bg-border-subtle" />
+                    <span>o elige una zona</span>
+                    <span className="h-px flex-1 bg-border-subtle" />
+                  </div>
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] text-text-secondary">Provincia (centro aproximado)</span>
+                    <select
+                      className={selectClass}
+                      value={zoneProvince}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setZoneProvince(v);
+                        setNearbyMode(v ? "zone" : null);
+                      }}
+                    >
+                      <option value="">Sin zona</option>
+                      {cameraOptions.provinces.map((p) => <option key={p} value={p}>{p}</option>)}
+                    </select>
+                  </label>
+                  {zoneCenter && (
+                    <p className="text-xs text-text-secondary">
+                      Centro aproximado ({zoneCenter.count} cámaras con datos en {zoneProvince}). No es una localidad confirmada.
+                    </p>
+                  )}
+                  <p className="text-[11px] leading-relaxed text-text-secondary/80">
+                    {GPS_PRIVACY_NOTE} {tileProviderNote()}
+                  </p>
+                </>
+              )}
+
+              {activeCenter && (
+                <>
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-border-subtle bg-background/40 px-3 py-2">
+                    <p className="min-w-0 truncate text-xs text-text-primary">
+                      {nearbyMode === "gps"
+                        ? <>Centro: tu ubicación{geo.position?.accuracy != null && <> (±{Math.round(geo.position.accuracy)} m)</>}</>
+                        : <>Centro: zona aprox. {zoneProvince}{zoneCenter && <> ({zoneCenter.count} cámaras)</>}</>}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => { setNearbyMode(null); setZoneProvince(""); geo.clear(); }}
+                      className="shrink-0 text-xs font-medium text-brand hover:text-brand-soft"
+                    >
+                      Quitar
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 items-end gap-2">
+                    <label className="block">
+                      <span className="mb-1 block text-[11px] text-text-secondary">Radio</span>
+                      <select
+                        className={selectClass}
+                        value={String(nearbyRadiusM)}
+                        onChange={(e) => setNearbyRadiusM(Number(e.target.value))}
+                      >
+                        {RADIUS_OPTIONS.map((r) => <option key={r.meters} value={r.meters}>{r.label}</option>)}
+                      </select>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setNearbyOn((v) => !v)}
+                      aria-pressed={proximityOn}
+                      className={cn("flex h-9 items-center justify-between rounded-lg border px-3 text-left transition-colors", proximityOn ? "border-brand/40 bg-brand/10" : "border-border text-text-secondary opacity-80 hover:opacity-100")}
+                    >
+                      <span className="text-xs font-medium text-text-primary">Cercanía</span>
+                      <span className={cn("relative h-5 w-9 rounded-full border transition-colors", proximityOn ? "border-brand/40 bg-brand/30" : "border-border bg-background")} aria-hidden="true">
+                        <span className={cn("absolute top-0.5 h-3.5 w-3.5 rounded-full transition-transform", proximityOn ? "left-[18px] bg-brand" : "left-0.5 bg-text-secondary")} />
+                      </span>
+                    </button>
+                  </div>
+                  {proximityOn ? (
+                    <>
+                      <p className="text-xs text-text-secondary" role="status">
+                        {nearbyRows.length === 0
+                          ? `Sin elementos en ${RADIUS_OPTIONS.find((r) => r.meters === nearbyRadiusM)?.label ?? ""}. Prueba con un radio mayor.`
+                          : `${nearIncidents.length} incidencias · ${nearCameras.length} cámaras en ${RADIUS_OPTIONS.find((r) => r.meters === nearbyRadiusM)?.label ?? ""}.`}
+                      </p>
+                      {nearbyRows.length > 0 && (
+                        <ul className="max-h-72 space-y-1 overflow-y-auto pr-1 scrollbar-thin">
+                          {nearbyRows.slice(0, 100).map((row) => (
+                            <li key={`${row.kind}:${row.id}`}>
+                              <button
+                                type="button"
+                                onClick={() => selectNearbyRow(row)}
+                                className="flex w-full items-center gap-2.5 rounded-lg border border-transparent px-2 py-2 text-left transition-colors hover:border-border-subtle hover:bg-surface-raised/50"
+                              >
+                                <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: row.color }} aria-hidden="true" />
+                                <span className="min-w-0 flex-1">
+                                  <span className="flex items-center gap-1.5 truncate text-xs font-medium text-text-primary">
+                                    {row.kind === "camera" && <Camera className="h-3 w-3 shrink-0 text-information" aria-hidden="true" />}
+                                    <span className="truncate">{row.title}</span>
+                                  </span>
+                                  {row.sub && <span className="block truncate text-[11px] text-text-secondary">{row.sub}</span>}
+                                </span>
+                                <span className="shrink-0 text-[11px] font-medium text-text-secondary">{formatDistance(row.distanceM)}</span>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {nearbyRows.length > 100 && (
+                        <p className="text-[11px] text-text-secondary">Mostrando 100 de {nearbyRows.length} resultados.</p>
+                      )}
+                    </>
+                  ) : (
+                    <p className="text-xs text-text-secondary">Proximidad en pausa: el mapa vuelve a mostrar todo el catálogo filtrado.</p>
+                  )}
+                </>
+              )}
+            </div>
+          </Panel>
+
         </div>
 
         <div className="order-1 xl:order-2 xl:col-span-8">
@@ -716,7 +1011,7 @@ export function MapView(initial: MapViewProps) {
             <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-5">
               <div className="flex items-center gap-2 text-sm text-text-secondary">
                 <MapPin className="h-4 w-4" aria-hidden="true" />
-                <span>España · {incidentCollection.features.length + cameraCollection.features.length} puntos visibles{filtersActive ? " (filtrado)" : ""} · {filteredIncidents.length}/{total} incidencias cargadas</span>
+                <span>España · {incidentCollection.features.length + cameraCollection.features.length} puntos visibles{filtersActive || proximityOn ? " (filtrado)" : ""} · {filteredIncidents.length}/{total} incidencias cargadas</span>
               </div>
               <div className="flex flex-wrap gap-2 text-[11px]">
                 <span className="inline-flex items-center gap-1.5 text-text-secondary"><span className="h-2 w-2 rounded-full bg-critical" />Crítica</span>
@@ -740,6 +1035,26 @@ export function MapView(initial: MapViewProps) {
                   <div className="rounded-lg border border-border bg-surface/95 px-4 py-3 text-sm text-text-secondary">Cargando mapa...</div>
                 </div>
               )}
+              <div className="absolute bottom-3 left-3 z-10">
+                <button
+                  type="button"
+                  onClick={locateMe}
+                  title={geo.position && nearbyMode === "gps" ? "Centrar en mi ubicación" : "Usar mi ubicación"}
+                  aria-label={geo.position && nearbyMode === "gps" ? "Centrar en mi ubicación" : "Usar mi ubicación"}
+                  className={cn(
+                    "flex h-10 w-10 items-center justify-center rounded-full border shadow-lg transition-colors",
+                    nearbyMode === "gps" && geo.position
+                      ? "border-brand/50 bg-brand/20 text-brand"
+                      : "border-border bg-[#0F141A]/90 text-text-secondary hover:text-text-primary",
+                  )}
+                >
+                  {geo.status === "requesting" ? (
+                    <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <LocateFixed className="h-4 w-4" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
             </div>
             <div className="border-t border-border px-4 py-3 text-[11px] leading-relaxed text-text-secondary sm:px-5">
               {usingDefaultStyle ? (

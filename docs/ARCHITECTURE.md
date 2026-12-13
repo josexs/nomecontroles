@@ -55,6 +55,21 @@ apps/web/src/
 - Filters (incident type/province/road/freshness, camera province/road) apply to markers and counts; records without geometry stay available via `/incidencias`.
 - Selection survives refreshes while the record exists; network errors keep last-good data with an explicit warning.
 
+### Geolocation and nearby ("Cerca de mí")
+
+- On-demand browser Geolocation only (never on entry, no tracking): a floating control requests the position, centers the map (zoom ≥ 12) and shows a distinct user dot + accuracy disc. Re-tapping recenters. States: idle/requesting/available/denied/unavailable.
+- Radius selector (1/5/10/25/50 km) + proximity toggle: narrows markers, counts and a distance-sorted nearby list (incident/camera rows reuse the existing selection + detail panel). Combines with all active filters. Incidents without valid geometry are never assigned a distance.
+- Distances use Haversine on real coordinates; incident LineStrings use the representative midpoint from `incident-geo.ts`.
+- "Mi zona" fallback without GPS permission: pick a province; the center is the mean of that province's real camera positions, explicitly labeled approximate — no geocoding service, no invented localities.
+- Privacy by design, stated precisely: GPS coordinates are kept only temporarily in browser (React) memory for the session. They are never sent to our API, never persistently stored (no MongoDB/localStorage/cookies/IndexedDB), never logged, never placed in URLs, never used for analytics (the app ships no analytics or trackers). The map instance is created once; position updates flow through GeoJSON `setData`.
+- Tile-provider caveat (disclosed in the UI next to the locate control, deliberately generic): rendering the map inherently fetches cartography for the visible area, so whichever hosts serve the configured style's tiles/glyphs/sprites (default style: OpenFreeMap; override via `NEXT_PUBLIC_MAP_STYLE_URL`) receive requests from which the approximate viewed zone can be inferred. The style JSON host does not necessarily serve the tiles, so no host is named as the confirmed recipient. Exact GPS coordinates are never shared.
+- Third parties that receive browser requests and what they can see:
+  - Cartography hosts (default style served from `tiles.openfreemap.org`, or the style configured via `NEXT_PUBLIC_MAP_STYLE_URL`): a MapLibre style may reference tile/glyph/sprite sources on other domains, so the style host does not necessarily receive the tile requests. Whichever hosts serve the visible viewport's resources see those requests → approximate viewed zone. No coordinates are sent explicitly.
+  - `etraffic.dgt.es`: camera still images, only when the user opens a camera with `imageUrl` → which fixed camera was viewed, never the user's position.
+  - Our API (`API_BASE_URL`): user-typed filters (road/province), status/catalogue queries. Nearby filtering runs client-side, so GPS coordinates are never included.
+  - Attribution links (OpenStreetMap/OpenMapTiles/OpenFreeMap): only contacted if the user clicks them.
+- Limitations: browser permission model (HTTPS/localhost), GPS accuracy varies indoors, zone centers are data-derived approximations.
+
 ## Phase 3 — implemented (backend incidents, local dev)
 
 Implemented in `apps/api/` (no deployment):
