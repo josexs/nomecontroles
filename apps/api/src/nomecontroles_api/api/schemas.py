@@ -231,3 +231,48 @@ def route_to_out(route: RoutePath) -> RouteOut:
         waypoints=route.waypoints,
         source=route.source.model_dump(),
     )
+
+
+class AdminLoginIn(BaseModel):
+    """Login credentials. Bounded so oversized bodies fail fast as 422."""
+
+    username: str = Field(min_length=1, max_length=128)
+    password: str = Field(min_length=1, max_length=512)
+
+
+class AdminSessionData(BaseModel):
+    username: str
+    authenticated: bool = True
+
+
+class AdminMongoData(BaseModel):
+    backend: str
+    connected: bool
+    latencyMs: Optional[float] = None
+
+
+class AdminSourceData(BaseModel):
+    sourceKey: str
+    name: str
+    enabled: bool = True
+    lastAttemptAt: Optional[datetime] = None
+    lastSuccessAt: Optional[datetime] = None
+    lastErrorAt: Optional[datetime] = None
+    lastError: Optional[str] = None
+    lastRecordCount: Optional[int] = None
+    lastDurationMs: Optional[int] = None
+    lastRunStatus: Optional[str] = None
+    freshness: Freshness
+
+
+class AdminCountsData(BaseModel):
+    incidents: int
+    cameras: int
+    speedControls: int
+
+
+class AdminOverviewData(BaseModel):
+    api: HealthData
+    mongo: AdminMongoData
+    sources: list[AdminSourceData]
+    counts: AdminCountsData

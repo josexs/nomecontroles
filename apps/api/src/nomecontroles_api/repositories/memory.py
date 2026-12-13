@@ -80,6 +80,9 @@ class InMemoryIncidentRepository:
                 return deepcopy(item)
         return None
 
+    def count(self) -> int:
+        return len(self._items)
+
     def mark_missing_as_cleared(self, source_key: str, seen_source_ids: set[str], observed_at: datetime) -> int:
         changed = 0
         for k, item in self._items.items():
@@ -156,6 +159,9 @@ class InMemoryCameraRepository:
                 return deepcopy(item)
         return None
 
+    def count(self) -> int:
+        return len(self._items)
+
 
 class InMemorySpeedControlRepository:
     def __init__(self) -> None:
@@ -206,3 +212,6 @@ class InMemorySpeedControlRepository:
             if item.id == control_id:
                 return deepcopy(item)
         return None
+
+    def count(self) -> int:
+        return len(self._items)

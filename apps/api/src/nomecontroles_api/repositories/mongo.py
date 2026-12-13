@@ -97,6 +97,9 @@ class MongoIncidentRepository:
         doc = self.col.find_one({"id": incident_id})
         return _incident_from_doc(doc) if doc else None
 
+    def count(self) -> int:
+        return self.col.count_documents({})
+
     def mark_missing_as_cleared(self, source_key: str, seen_source_ids: set[str], observed_at: datetime) -> int:
         res = self.col.update_many(
             {
@@ -183,6 +186,9 @@ class MongoCameraRepository:
         doc = self.col.find_one({"id": camera_id})
         return _camera_from_doc(doc) if doc else None
 
+    def count(self) -> int:
+        return self.col.count_documents({})
+
 
 def _speed_control_doc(control: SpeedControl) -> dict[str, Any]:
     return control.model_dump(mode="python")
@@ -254,6 +260,9 @@ class MongoSpeedControlRepository:
     def get_speed_control(self, control_id: str) -> Optional[SpeedControl]:
         doc = self.col.find_one({"id": control_id})
         return _speed_control_from_doc(doc) if doc else None
+
+    def count(self) -> int:
+        return self.col.count_documents({})
 
 
 class MongoSourceStatusRepository:

@@ -1,8 +1,61 @@
 # Admin de Nomecontroles — alcance y roadmap
 
-**Estado:** definición inicial aprobada  
-**Objetivo:** construir un panel privado, pequeño y útil para supervisar y operar Nomecontroles.  
+**Estado:** Fase 1 implementada (ver §0); Fases 2 y 3 pendientes según uso real.
+**Objetivo:** construir un panel privado, pequeño y útil para supervisar y operar Nomecontroles.
 **Criterio principal:** implementar lo básico ahora y ampliar únicamente cuando exista una necesidad real.
+
+## 0. Fase 1 — implementado
+
+Un único administrador accede con usuario + contraseña a un dashboard operativo con datos reales. Sin fixtures, sin RBAC, sin acciones manuales.
+
+### Arquitectura
+
+```text
+apps/
+├── web/       # Aplicación pública (sin cambios en Fase 1)
+├── admin/     # Nueva app Next.js privada (puerto 3101)
+└── api/       # + auth por sesión y GET /api/v1/admin/overview
+```
+
+- `apps/admin` es una app Next.js independiente (App Router, React, TypeScript, Tailwind, Dark Command Center). Solo tiene `/login` y `/` (dashboard). `X-Robots-Tag: noindex, nofollow` global + `robots: noindex`.
+- El navegador habla con la API directamente (`NEXT_PUBLIC_API_BASE_URL`, p. ej. `http://127.0.0.1:8000`) con `credentials: "include"`. La cookie de sesión vive en el origen de la API.
+- El middleware de `apps/admin` redirige a `/login` cuando no hay cookie de sesión (vía rápida); cada página revalida la sesión en el backend vía `/me`. La API es la única autoridad.
+
+### Autenticación y seguridad (backend)
+
+- Login `POST /api/v1/admin/login` `{username, password}` → cookie `nome_admin_session` (`HttpOnly`, `SameSite=Lax`, `Secure` en producción, `Path=/`, 12 h). Logout `POST /api/v1/admin/logout` revoca en servidor y limpia la cookie (idempotente). `GET /api/v1/admin/me` devuelve la sesión.
+- Contraseña verificada contra `ADMIN_PASSWORD_HASH` (PBKDF2-SHA256 de la stdlib, comparación constante). Usuario incorrecto y contraseña incorrecta devuelven el mismo `401 Invalid credentials`.
+- Sin `ADMIN_USERNAME`/`ADMIN_PASSWORD_HASH` configurados, el login devuelve `503` y el resto de endpoints admin `401`.
+- Rate limit de login por IP (defecto 10 intentos / 5 min, en memoria) → `429`. CSRF: los POST con cookie exigen `Origin` dentro de `CORS_ORIGINS` cuando el navegador lo envía.
+- Sesiones en memoria del proceso (límite conocido: reiniciar la API invalida sesiones; sin sticky sessions no es multi-worker). Sin secretos en el navegador, ni en `localStorage`, ni en logs (los errores 500 son genéricos; `unhandled_error` solo registra tipo + endpoint normalizado).
+- CORS con `allow_credentials=True` y orígenes explícitos (nunca `*`): el origen del admin debe estar en `CORS_ORIGINS`.
+
+### Endpoints
+
+| Método | Ruta | Auth | Descripción |
+|---|---|---|---|
+| POST | `/api/v1/admin/login` | no (rate limit) | Crea sesión |
+| POST | `/api/v1/admin/logout` | no (idempotente) | Revoca sesión |
+| GET | `/api/v1/admin/me` | sesión | Sesión actual |
+| GET | `/api/v1/admin/overview` | sesión | API + Mongo + fuentes + recuentos |
+| POST | `/api/v1/admin/ingest/*` | `X-Admin-Key` | Triggers manuales preexistentes (sin cambios; fuera de Fase 1) |
+
+### Dashboard (datos 100 % reales)
+
+`GET /api/v1/admin/overview` devuelve: estado de la API; MongoDB con **ping real** (`{backend, connected, latencyMs}`; `memory` se muestra como Desconocido, nunca como sano); las 3 fuentes conocidas (`dgt_incidents_v37`, `dgt_cameras_v37`, `dgt_radars_v1`) con frescura recalculada al leer y última ejecución/resultado/error (fuente sin registro → `unavailable`/Desconocido); recuentos reales vía `count()` (`incidents`, `cameras`, `speed_controls`). Estados: Correcto / Degradado / Desconocido / Error, siempre con texto además de color. Sin datos inventados.
+
+### Acceso inicial
+
+1. Generar el hash: `python3 -c "from nomecontroles_api.core.admin_auth import hash_password; print(hash_password('...'))"`.
+2. Configurar en el servidor `ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH` (y `CORS_ORIGINS` incluyendo el origen del admin). Ver `apps/api/.env.example` y `apps/admin/.env.example` (solo ficticios).
+3. Arrancar API y `apps/admin` (`npm run dev`, puerto 3101), abrir `/`, entrar con las credenciales.
+
+### Limitaciones conocidas (Fase 1)
+
+- Un único administrador; sin RBAC, MFA ni gestión de usuarios.
+- Sesiones en memoria: se pierden al reiniciar y no se comparten entre workers.
+- Sin historial de ejecuciones (solo última por fuente vía `source_status`), sin lanzamiento manual desde el panel, sin consulta de catálogos (Fases 2 y 3).
+- Producción exige mismo-site entre admin y API para la cookie `Lax` (o servir ambos bajo el mismo dominio).
 
 ## 1. Objetivo del MVP
 

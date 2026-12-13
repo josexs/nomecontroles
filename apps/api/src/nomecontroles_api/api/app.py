@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import FastAPI, Header, HTTPException, Query, Request
+from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -14,6 +14,12 @@ from nomecontroles_api.adapters.dgt_cameras import DGTCameraAdapter, SOURCE_KEY 
 from nomecontroles_api.adapters.dgt_datex2 import DGTDatex2IncidentAdapter, SOURCE_KEY as INCIDENTS_SOURCE_KEY
 from nomecontroles_api.adapters.dgt_radars import DGTRadarAdapter, SOURCE_KEY as RADARS_SOURCE_KEY
 from nomecontroles_api.api.schemas import (
+    AdminCountsData,
+    AdminLoginIn,
+    AdminMongoData,
+    AdminOverviewData,
+    AdminSessionData,
+    AdminSourceData,
     CameraOut,
     Envelope,
     ErrorBody,
@@ -30,6 +36,12 @@ from nomecontroles_api.api.schemas import (
     place_to_out,
     route_to_out,
     speed_control_to_out,
+)
+from nomecontroles_api.core.admin_auth import (
+    SESSION_COOKIE_NAME,
+    AdminSessionStore,
+    LoginRateLimiter,
+    verify_password,
 )
 from nomecontroles_api.core.config import Settings, settings as default_settings
 from nomecontroles_api.core.logging import setup_logging
@@ -373,10 +385,21 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
 
     app.add_middleware(
         CORSMiddleware,
+        # Explicit origins only (never "*"): the private admin frontend needs
+        # credentialed browser calls (session cookie), so allow_credentials is
+        # on. Add the admin origin to CORS_ORIGINS when serving it.
         allow_origins=app_settings.cors_origins_list(),
-        allow_credentials=False,
+        allow_credentials=True,
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["*"],
+    )
+
+    # Private admin auth state (no I/O): in-process session registry + login
+    # rate limiter, both keyed from the fixed app settings.
+    app.state.admin_sessions = AdminSessionStore()
+    app.state.admin_limiter = LoginRateLimiter(
+        max_attempts=app_settings.admin_login_max_attempts,
+        window_seconds=app_settings.admin_login_window_seconds,
     )
 
     @app.exception_handler(HTTPException)
@@ -631,6 +654,194 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"Router unavailable: {_safe_error(exc)}")
         return Envelope(data=route_to_out(route), meta=Meta(generatedAt=_now()))
+
+    # ------------------------------------------------------------------
+    # Private admin (Phase 1: single administrator, session cookie auth).
+    # Every endpoint below validates the session in the backend; hiding UI
+    # in the frontend is never sufficient.
+    # ------------------------------------------------------------------
+
+    def _client_ip(request: Request) -> str:
+        if request.client is not None and request.client.host:
+            return request.client.host
+        return "unknown"
+
+    def _origin_allowed(request: Request) -> bool:
+        """CSRF guard for cookie-authenticated POSTs.
+
+        Browsers always send ``Origin`` on POST fetch. When present it must
+        match the configured CORS origins; non-browser callers send no
+        ``Origin`` and are unaffected.
+        """
+        origin = request.headers.get("origin")
+        if not origin:
+            return True
+        return origin in app_settings.cors_origins_list()
+
+    def _current_admin(request: Request) -> Optional[str]:
+        store = request.app.state.admin_sessions
+        if store is None:
+            return None
+        return store.get(request.cookies.get(SESSION_COOKIE_NAME))
+
+    def _require_admin(request: Request) -> str:
+        username = _current_admin(request)
+        if not username:
+            raise HTTPException(status_code=401, detail="Authentication required")
+        return username
+
+    def _set_session_cookie(response: Response, token: str) -> None:
+        response.set_cookie(
+            SESSION_COOKIE_NAME,
+            token,
+            max_age=app_settings.admin_session_max_age_seconds,
+            path="/",
+            httponly=True,
+            samesite="lax",
+            secure=app_settings.app_env == "production",
+        )
+
+    def _clear_session_cookie(response: Response) -> None:
+        response.delete_cookie(
+            SESSION_COOKIE_NAME,
+            path="/",
+            httponly=True,
+            samesite="lax",
+            secure=app_settings.app_env == "production",
+        )
+
+    @app.post("/api/v1/admin/login", response_model=Envelope[AdminSessionData], tags=["admin"])
+    def admin_login(credentials: AdminLoginIn, request: Request, response: Response) -> Envelope[AdminSessionData]:
+        if not _origin_allowed(request):
+            raise HTTPException(status_code=403, detail="Forbidden")
+        if not app_settings.admin_auth_is_configured():
+            # Operational state, not a credential hint: the deploy has no
+            # admin user configured at all.
+            raise HTTPException(status_code=503, detail="Admin authentication is not configured")
+        limiter: LoginRateLimiter = request.app.state.admin_limiter
+        client_ip = _client_ip(request)
+        if not limiter.allowed(client_ip):
+            raise HTTPException(status_code=429, detail="Too many login attempts")
+        limiter.register(client_ip)
+        import hmac as _hmac
+
+        try:
+            user_ok = _hmac.compare_digest(credentials.username, app_settings.admin_username)
+        except (TypeError, ValueError):
+            user_ok = False
+        pass_ok = verify_password(credentials.password, app_settings.admin_password_hash)
+        if not (user_ok and pass_ok):
+            # Same message for unknown user and wrong password.
+            raise HTTPException(status_code=401, detail="Invalid credentials")
+        store: AdminSessionStore = request.app.state.admin_sessions
+        token = store.create(
+            app_settings.admin_username,
+            ttl_seconds=app_settings.admin_session_max_age_seconds,
+        )
+        _set_session_cookie(response, token)
+        return Envelope(
+            data=AdminSessionData(username=app_settings.admin_username),
+            meta=Meta(generatedAt=_now()),
+        )
+
+    @app.post("/api/v1/admin/logout", response_model=Envelope[AdminSessionData], tags=["admin"])
+    def admin_logout(request: Request, response: Response) -> Envelope[AdminSessionData]:
+        if not _origin_allowed(request):
+            raise HTTPException(status_code=403, detail="Forbidden")
+        store: AdminSessionStore = request.app.state.admin_sessions
+        if store is not None:
+            store.revoke(request.cookies.get(SESSION_COOKIE_NAME))
+        _clear_session_cookie(response)
+        # Idempotent: always 200 so a stale/expired cookie still "logs out".
+        return Envelope(
+            data=AdminSessionData(username="", authenticated=False),
+            meta=Meta(generatedAt=_now()),
+        )
+
+    @app.get("/api/v1/admin/me", response_model=Envelope[AdminSessionData], tags=["admin"])
+    def admin_me(request: Request) -> Envelope[AdminSessionData]:
+        username = _require_admin(request)
+        return Envelope(data=AdminSessionData(username=username), meta=Meta(generatedAt=_now()))
+
+    @app.get("/api/v1/admin/overview", response_model=Envelope[AdminOverviewData], tags=["admin"])
+    def admin_overview(request: Request) -> Envelope[AdminOverviewData]:
+        _require_admin(request)
+        services = _services(request)
+        now = _now()
+
+        # --- MongoDB: real connectivity probe, never inferred. ---
+        if services.mongo_client is None:
+            mongo = AdminMongoData(backend="memory", connected=False)
+        else:
+            import time as _time
+
+            started = _time.perf_counter()
+            try:
+                services.mongo_client.admin.command("ping")
+                latency_ms = (_time.perf_counter() - started) * 1000.0
+                mongo = AdminMongoData(backend="mongodb", connected=True, latencyMs=latency_ms)
+            except Exception:
+                # Sanitized: never expose URI, credentials or driver detail.
+                logger.warning("admin.mongo.ping_failed")
+                mongo = AdminMongoData(backend="mongodb", connected=False)
+
+        # --- Sources: known keys always present; missing status = unknown. ---
+        known_sources = (
+            (INCIDENTS_SOURCE_KEY, "DGT (NAP DATEX2 v3.7 incidents)", app_settings.dgt_incidents_stale_after_seconds),
+            (CAMERAS_SOURCE_KEY, "DGT (NAP DATEX2 v3.7 cameras)", app_settings.dgt_cameras_stale_after_seconds),
+            (RADARS_SOURCE_KEY, "DGT (NAP DATEX2 radares fijos y tramos)", app_settings.dgt_radars_stale_after_seconds),
+        )
+        sources: list[AdminSourceData] = []
+        for key, fallback_name, stale_after in known_sources:
+            stored = services.source_status_repo.get(key)
+            if stored is None:
+                sources.append(
+                    AdminSourceData(
+                        sourceKey=key,
+                        name=fallback_name,
+                        enabled=True,
+                        freshness="unavailable",
+                    )
+                )
+                continue
+            freshness = compute_freshness(
+                last_success_at=stored.lastSuccessAt,
+                stale_after_seconds=stored.staleAfterSeconds or stale_after,
+                now=now,
+            )
+            sources.append(
+                AdminSourceData(
+                    sourceKey=stored.sourceKey,
+                    name=stored.name or fallback_name,
+                    enabled=stored.enabled,
+                    lastAttemptAt=stored.lastAttemptAt,
+                    lastSuccessAt=stored.lastSuccessAt,
+                    lastErrorAt=stored.lastErrorAt,
+                    # Stored sanitized at write time (see _safe_error).
+                    lastError=stored.lastError,
+                    lastRecordCount=stored.lastRecordCount,
+                    lastDurationMs=stored.lastDurationMs,
+                    lastRunStatus=stored.lastRunStatus,
+                    freshness=freshness,
+                )
+            )
+
+        # --- Counts: real collection totals (count_documents / len). ---
+        counts = AdminCountsData(
+            incidents=services.incident_repo.count(),
+            cameras=services.camera_repo.count(),
+            speedControls=services.speed_control_repo.count() if services.speed_control_repo else 0,
+        )
+
+        return Envelope(
+            data=AdminOverviewData(
+                api=HealthData(status="ok", service="nomecontroles-api", time=now),
+                mongo=mongo,
+                sources=sources,
+                counts=counts,
+            ),
+            meta=Meta(generatedAt=now),
+        )
 
     @app.post("/api/v1/admin/ingest/dgt-incidents", response_model=Envelope[dict], tags=["admin"])
     def trigger_ingestion(request: Request, x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key")) -> Envelope[dict]:
