@@ -52,6 +52,7 @@ Status codes: `200`, `400`, `404`, `422`, `429`, `500`, `503`.
 - `limit` (int, default 20, max 100)
 - `offset` (int, default 0)
 - `sort` (endpoint-specific)
+- `q` (string, max 100 chars): free-text search, case-insensitive substring over endpoint-specific fields (incidents: road/title/description/location/province/municipality; cameras: name/road/roadDestination/province; speed-controls: name/road/province). Blank `q` means no filter. Regex metacharacters match literally and overlong `q` is rejected with `422`.
 
 ### Freshness / timestamps fields
 

@@ -17,6 +17,7 @@ const MapView = dynamic(() => import("@/features/map/map-view").then((m) => m.Ma
 
 export function MapPageClient({
   initialLayer,
+  focusId,
   incidents,
   total,
   isTruncated,
@@ -35,6 +36,7 @@ export function MapPageClient({
   sourceStatus,
 }: {
   initialLayer: string;
+  focusId: string;
   incidents: Incident[];
   total: number;
   isTruncated: boolean;
@@ -52,5 +54,5 @@ export function MapPageClient({
   speedControlsError?: string;
   sourceStatus: SourceStatus[];
 }) {
-  return <MapView initialLayer={initialLayer} incidents={incidents} total={total} isTruncated={isTruncated} mode={mode} error={error} cameras={cameras} camerasTotal={camerasTotal} camerasTruncated={camerasTruncated} camerasMode={camerasMode} camerasError={camerasError} speedControls={speedControls} speedControlsTotal={speedControlsTotal} speedControlsTruncated={speedControlsTruncated} speedControlsMode={speedControlsMode} speedControlsError={speedControlsError} sourceStatus={sourceStatus} />;
+  return <MapView initialLayer={initialLayer} focusId={focusId} incidents={incidents} total={total} isTruncated={isTruncated} mode={mode} error={error} cameras={cameras} camerasTotal={camerasTotal} camerasTruncated={camerasTruncated} camerasMode={camerasMode} camerasError={camerasError} speedControls={speedControls} speedControlsTotal={speedControlsTotal} speedControlsTruncated={speedControlsTruncated} speedControlsMode={speedControlsMode} speedControlsError={speedControlsError} sourceStatus={sourceStatus} />;
 }

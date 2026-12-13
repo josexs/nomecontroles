@@ -44,6 +44,8 @@ type LayerKey = "incidents" | "cameras" | "radars";
 
 type MapViewProps = {
   initialLayer?: string;
+  /** Record id to center + select on load (from /buscar "Ver en mapa"). */
+  focusId?: string;
 } & LiveMapSnapshot;
 
 type RoadContrastOverride = {
@@ -140,7 +142,7 @@ function markerColorForIncident(severity: Incident["severity"]): string {
 }
 
 export function MapView(initial: MapViewProps) {
-  const { initialLayer, ...snapshot } = initial;
+  const { initialLayer, focusId, ...snapshot } = initial;
   const live = useLiveMapData(snapshot);
   const {
     incidents, total, isTruncated, mode, error,
@@ -604,10 +606,46 @@ export function MapView(initial: MapViewProps) {
   // Published speed controls render through the clustered GeoJSON source
   // (same pattern as incidents/cameras). No DOM markers, no demo positions.
 
+  // Deep link from global search (?centrar=<id>): center, enable the layer
+  // and select the record. Only records present in the loaded map data can
+  // be focused; anything else is ignored (never an invented position).
+  const focusDoneRef = useRef(false);
+  useEffect(() => {
+    if (!mapReady || focusDoneRef.current || !focusId) return;
+    const map = mapRef.current;
+    if (!map) return;
+    const inCollection = (
+      col: { features: Array<{ properties: { id: string }; geometry: { coordinates: [number, number] } }> },
+      kind: "incident" | "camera" | "radar",
+    ) => {
+      const f = col.features.find((x) => x.properties.id === focusId);
+      return f ? { kind, coords: f.geometry.coordinates } : null;
+    };
+    const hit =
+      inCollection(incidentCollection, "incident") ??
+      inCollection(cameraCollection, "camera") ??
+      inCollection(speedControlCollection, "radar");
+    if (!hit) return;
+    focusDoneRef.current = true;
+    setLayers((prev) => ({
+      ...prev,
+      incidents: hit.kind === "incident" ? true : prev.incidents,
+      cameras: hit.kind === "camera" ? true : prev.cameras,
+      radars: hit.kind === "radar" ? true : prev.radars,
+    }));
+    setSelected({ kind: hit.kind, id: focusId });
+    map.easeTo({ center: hit.coords, zoom: Math.max(map.getZoom(), 10), duration: 600 });
+  }, [mapReady, focusId, incidentCollection, cameraCollection, speedControlCollection]);
+
   // Fit bounds once when incident points are available.
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady || hasFitRef.current) return;
+    // A search deep link owns the initial viewport; don't fight it.
+    if (focusId) {
+      hasFitRef.current = true;
+      return;
+    }
     if (incidentCollection.features.length === 0) return;
     hasFitRef.current = true;
     if (incidentCollection.features.length === 1) {
@@ -617,7 +655,7 @@ export function MapView(initial: MapViewProps) {
     const bounds = new maplibregl.LngLatBounds();
     for (const f of incidentCollection.features) bounds.extend(f.geometry.coordinates);
     map.fitBounds(bounds, { padding: 50, maxZoom: 8, duration: 400 });
-  }, [incidentCollection, mapReady]);
+  }, [incidentCollection, mapReady, focusId]);
 
   const toggleLayer = (key: LayerKey) => setLayers((prev) => ({ ...prev, [key]: !prev[key] }));
 
