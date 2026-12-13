@@ -1,0 +1,1 @@
+self.__REACT_LOADABLE_MANIFEST='{"app/mapa/map-page-client.tsx -> @/features/map/map-view":{"id":5065,"files":["static/css/7dfd643b849ac952.css","static/chunks/05f6971a.1fa1b92dda9551c1.js","static/chunks/619-ba102abea3e3d0e4.js","static/chunks/65.df9fb59b21f9bdc5.js"]}}';

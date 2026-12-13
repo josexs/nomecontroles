@@ -97,6 +97,7 @@ def _make_app(monkeypatch, client, **overrides):
         MONGODB_URI="mongodb://testhost:27017/db",
         DGT_INCIDENTS_POLL_INTERVAL_SECONDS=0,
         DGT_CAMERAS_POLL_INTERVAL_SECONDS=0,
+        DGT_RADARS_POLL_INTERVAL_SECONDS=0,
     )
     base.update(overrides)
     return create_app(Settings(**base))

@@ -1,0 +1,15 @@
+{
+  "headers": {
+    "x-nextjs-stale-time": "300",
+    "x-nextjs-prerender": "1",
+    "x-next-cache-tags": "_N_T_/layout,_N_T_/nome-ai/layout,_N_T_/nome-ai/page,_N_T_/nome-ai"
+  },
+  "routeCache": {
+    "key": "/route-cache/APP_PAGE/5da6428476a4dcfa9953baac563a4420aba75577bf15760dc3a063cb3f934c9c/$/nome-ai",
+    "owner": {
+      "kind": "APP_PAGE",
+      "sourceRoute": "/nome-ai/page"
+    },
+    "isFallback": false
+  }
+}

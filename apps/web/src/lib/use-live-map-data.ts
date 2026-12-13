@@ -5,7 +5,7 @@ import { getSourceStatus, type DataMode, type SourceStatus } from "./api";
 import { loadAllCameras } from "./cameras";
 import { loadAllIncidentsForMap } from "./incidents";
 import { MAP_REFRESH_INTERVALS, lastSuccessOf, runRefreshCycle, INCIDENTS_SOURCE_KEY, CAMERAS_SOURCE_KEY } from "./live-refresh";
-import type { Camera, Incident } from "@/types/traffic";
+import type { Camera, Incident, SpeedControl } from "@/types/traffic";
 
 export interface LiveMapSnapshot {
   incidents: Incident[];
@@ -18,6 +18,12 @@ export interface LiveMapSnapshot {
   camerasTruncated: boolean;
   camerasMode: DataMode;
   camerasError?: string;
+  /** Published speed controls (static catalogue: loaded once, no live refresh). */
+  speedControls: SpeedControl[];
+  speedControlsTotal: number;
+  speedControlsTruncated: boolean;
+  speedControlsMode: DataMode;
+  speedControlsError?: string;
   sourceStatus: SourceStatus[];
   statusError?: string;
 }

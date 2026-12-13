@@ -14,8 +14,9 @@ import {
 import { Panel, PanelHeader, EmptyState } from "@/components/ui/panel";
 import { SeverityBadge, DemoDataBanner, CameraStatusBadge } from "@/components/ui/status";
 import { cn, formatCategory } from "@/lib/utils";
-import { cameras, radars } from "@/data/demo";
-import type { Incident } from "@/types/traffic";
+import { cameras } from "@/data/demo";
+import { formatSpeedControlKind, SPEED_CONTROLS_SOURCE_KEY } from "@/lib/speed-controls";
+import type { Incident, SpeedControl } from "@/types/traffic";
 import type { SourceStatus, DataMode } from "@/lib/api";
 
 interface DashboardViewProps {
@@ -25,6 +26,9 @@ interface DashboardViewProps {
   sourceStatus: SourceStatus[];
   error?: string;
   isEmpty: boolean;
+  controls: SpeedControl[];
+  controlsTotal: number;
+  controlsMode: DataMode;
 }
 
 function MetricCard({
@@ -81,10 +85,13 @@ function freshnessLabel(status: SourceStatus | undefined): { label: string; tone
   return { label: "No disponible", tone: "text-text-secondary" };
 }
 
-export function DashboardView({ incidents, total, mode, sourceStatus, error, isEmpty }: DashboardViewProps) {
+export function DashboardView({ incidents, total, mode, sourceStatus, error, isEmpty, controls, controlsTotal, controlsMode }: DashboardViewProps) {
   const isDemo = mode === "demo-fallback";
   const primarySource = sourceStatus.find((s) => s.sourceKey === "dgt_incidents_v37") ?? sourceStatus[0];
+  const controlsSource = sourceStatus.find((s) => s.sourceKey === SPEED_CONTROLS_SOURCE_KEY);
   const freshness = freshnessLabel(primarySource);
+  const controlsFreshness = freshnessLabel(controlsSource);
+  const controlsLive = controlsMode !== "demo-fallback";
 
   const activeIncidents = incidents.filter((i) => i.status === "active");
   const critical = incidents.filter((i) => i.severity === "critical").length;
@@ -121,10 +128,12 @@ export function DashboardView({ incidents, total, mode, sourceStatus, error, isE
     },
     {
       id: "radars-published",
-      label: "Radares publicados",
-      value: "—",
-      detail: "Fuente oficial pendiente de integrar y validar",
-      tone: "neutral",
+      label: "Controles publicados",
+      value: controlsLive ? String(controlsTotal) : "—",
+      detail: controlsLive
+        ? `${controls.filter((c) => c.kind === "fixed").length} cabinas fijas · ${controls.filter((c) => c.kind === "section").length} tramos publicados`
+        : "Fuente oficial pendiente de integrar y validar",
+      tone: controlsLive ? "brand" : "neutral",
     },
   ] as const;
 
@@ -139,7 +148,7 @@ export function DashboardView({ incidents, total, mode, sourceStatus, error, isE
             Situación del tráfico en España
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-text-secondary sm:text-[15px]">
-            Vista general de incidencias y estado de fuentes. Cámaras/radares/rutas permanecen en modo demo hasta su integración.
+            Vista general de incidencias y estado de fuentes. {controlsLive ? "Controles publicados DGT integrados." : "Controles pendientes de integración."} Cámaras/rutas permanecen en modo demo hasta su integración.
           </p>
         </div>
         <div className="flex items-center gap-2 text-xs text-text-secondary">
@@ -270,7 +279,7 @@ export function DashboardView({ incidents, total, mode, sourceStatus, error, isE
               <div className="rounded-lg border border-border-subtle bg-background/40 p-4">
                 <p className="text-sm font-medium text-text-primary">Ir al mapa interactivo</p>
                 <p className="mt-1 text-sm text-text-secondary">
-                  El mapa muestra marcadores a partir de la geometría de incidencias (Point/LineString). Las capas de cámaras/radares siguen en modo demo.
+                  El mapa muestra marcadores a partir de la geometría de incidencias (Point/LineString). {controlsLive ? "La capa de controles publicados está activa; la de cámaras sigue en modo demo." : "Las capas de cámaras/radares siguen en modo demo."}
                 </p>
                 <Link href="/mapa" className="mt-4 inline-flex items-center gap-2 rounded-lg bg-brand px-4 py-2.5 text-sm font-semibold text-[#11161C] transition-colors hover:bg-brand-soft">
                   Abrir mapa <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -331,25 +340,36 @@ export function DashboardView({ incidents, total, mode, sourceStatus, error, isE
         </div>
         <div className="space-y-5 xl:col-span-5">
           <Panel className="flex h-full flex-col">
-            <PanelHeader title="Radares publicados" description="Formato previsto. Sin integración oficial en esta fase." action={{ label: "Ver en mapa", href: "/mapa?capa=radares" }} />
+            <PanelHeader title="Controles publicados" description={controlsLive ? `DGT · ${controlsTotal} ubicaciones publicadas.` : "Formato previsto. Sin integración oficial en esta fase."} action={{ label: "Ver catálogo", href: "/controles" }} />
             <div className="divide-y divide-border">
-              {radars.map((radar) => (
-                <div key={radar.id} className="px-4 py-4 sm:px-5">
+              {(controlsLive ? controls.slice(0, 3) : []).map((control) => (
+                <div key={control.id} className="px-4 py-4 sm:px-5">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <Radar className="h-4 w-4 text-text-secondary" aria-hidden="true" />
-                        <p className="text-sm font-medium text-text-primary">{radar.name}</p>
+                        <p className="truncate text-sm font-medium text-text-primary">{control.name}</p>
                       </div>
-                      <p className="mt-1 text-xs leading-relaxed text-text-secondary">{radar.location}</p>
+                      <p className="mt-1 text-xs leading-relaxed text-text-secondary">{control.road} · {control.province || "Provincia no indicada"}</p>
                     </div>
-                    <span className="shrink-0 rounded-md border border-border bg-surface-raised px-2 py-1 text-[11px] text-text-secondary">{radar.type === "fixed" ? "Fijo" : "Tramo"}</span>
+                    <span className="shrink-0 rounded-md border border-border bg-surface-raised px-2 py-1 text-[11px] text-text-secondary">{formatSpeedControlKind(control.kind)}</span>
                   </div>
                 </div>
               ))}
+              {!controlsLive && (
+                <div className="px-4 py-4 sm:px-5">
+                  <p className="text-sm text-text-secondary">Catálogo no disponible sin backend.</p>
+                </div>
+              )}
             </div>
             <div className="mt-auto border-t border-border px-4 py-3 sm:px-5">
-              <p className="text-xs leading-relaxed text-text-secondary"><span className="font-medium text-warning">Aviso:</span> fichas de ejemplo, no ubicaciones reales verificadas.</p>
+              <p className="text-xs leading-relaxed text-text-secondary">
+                {controlsLive ? (
+                  <>Fuente: DGT (NAP DATEX2) · frescura <span className={controlsFreshness.tone}>{controlsFreshness.label}</span>. Cabinas publicadas, no radares confirmados.</>
+                ) : (
+                  <><span className="font-medium text-warning">Aviso:</span> sin datos oficiales en esta fase.</>
+                )}
+              </p>
             </div>
           </Panel>
         </div>

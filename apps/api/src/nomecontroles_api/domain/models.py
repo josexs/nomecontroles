@@ -22,6 +22,10 @@ Category = Literal[
 SourceKind = Literal["official", "demo", "community"]
 Freshness = Literal["live", "stale", "unavailable", "demo"]
 CameraStatus = Literal["available", "unavailable", "unknown"]
+#: Published speed-control device kinds (DGT radars catalogue).
+#: ``fixed`` = published cinemometer cabin (CabinasCinemometro point);
+#: ``section`` = average-speed controlled stretch (CinemometrosVelocidadMedia linear).
+SpeedControlKind = Literal["fixed", "section"]
 
 
 class SourceRef(BaseModel):
@@ -87,6 +91,41 @@ class Camera(BaseModel):
     # Direct image URL published by the feed (hotlink only, may be absent).
     # Only https://etraffic.dgt.es is accepted (see adapter validation).
     imageUrl: Optional[str] = None
+    freshness: Freshness = "unavailable"
+    raw: dict[str, Any] = Field(default_factory=dict)
+
+
+class SpeedControl(BaseModel):
+    """Officially published speed-control location (DGT radars catalogue).
+
+    The NAP DATEX2 v1.0 ``PredefinedLocationsPublication`` feed publishes two
+    device sets: ``CabinasCinemometro`` (fixed cinemometer cabins, Point) and
+    ``CinemometrosVelocidadMedia`` (average-speed controlled stretches,
+    Linear). ``kind`` distinguishes them explicitly.
+
+    Honesty constraints, enforced by the adapter and surfaced in the UI:
+    - A ``fixed`` record is a *published cabin*, not proof that a working
+      radar is installed or active there.
+    - The feed carries no speed limits: ``speedLimitKmh`` is always None.
+    - Kilometre points derive from ``referencePointDistance`` (meters / 1000).
+    - ``feedPublicationTime`` is the DGT publication timestamp of the fetched
+      snapshot (may be old); ``observedAt`` is our own observation time.
+    """
+
+    id: str
+    sourceId: str
+    kind: SpeedControlKind
+    name: str
+    road: str
+    kilometerPoint: Optional[float] = None
+    kilometerPointEnd: Optional[float] = None
+    province: Optional[str] = None
+    provinceIne: Optional[str] = None
+    direction: Optional[str] = None
+    geometry: Optional[GeoJSONGeometry] = None
+    source: SourceRef
+    observedAt: Optional[datetime] = None
+    feedPublicationTime: Optional[datetime] = None
     freshness: Freshness = "unavailable"
     raw: dict[str, Any] = Field(default_factory=dict)
 

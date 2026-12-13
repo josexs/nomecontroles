@@ -87,6 +87,36 @@ export interface Radar {
   publishedAt: string;
 }
 
+export type SpeedControlKind = "fixed" | "section";
+
+/**
+ * Officially published speed-control location (DGT radars catalogue).
+ * `fixed` = published cinemometer cabin (not proof of an installed/active
+ * radar); `section` = average-speed controlled stretch. The source feed
+ * provides no speed limits, so `speedLimitKmh` is always null — clients must
+ * never invent one.
+ */
+export interface SpeedControl {
+  id: string;
+  sourceId?: string;
+  kind: SpeedControlKind;
+  name: string;
+  road: string;
+  kilometerPoint?: number | null;
+  kilometerPointEnd?: number | null;
+  province: string | null;
+  provinceIne?: string | null;
+  direction?: string | null;
+  /** Always null: the DGT feed publishes no speed limits. */
+  speedLimitKmh?: number | null;
+  geometry?: GeoJSONGeometry | null;
+  source: DataSource;
+  freshness: FreshnessState;
+  observedAt?: string | null;
+  /** DGT publication timestamp of the fetched catalogue snapshot (may be old). */
+  feedPublicationTime?: string | null;
+}
+
 export interface Metric {
   id: string;
   label: string;

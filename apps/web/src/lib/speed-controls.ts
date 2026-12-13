@@ -1,0 +1,161 @@
+import { getSpeedControls, type SpeedControlsQuery, type SpeedControlsResult, type StatusResult, type SourceStatus, type DataMode } from "@/lib/api";
+import { getSourceStatus } from "@/lib/api";
+import { formatKilometerPoint } from "@/lib/utils";
+import type { SpeedControl } from "@/types/traffic";
+
+export interface SpeedControlsViewData {
+  controls: SpeedControl[];
+  total: number;
+  limit: number;
+  offset: number;
+  mode: DataMode;
+  apiError?: string;
+  isDemoFallback: boolean;
+  isEmpty: boolean;
+}
+
+export interface SpeedControlStatusViewData {
+  sources: SourceStatus[];
+  mode: DataMode;
+  apiError?: string;
+  isDemoFallback: boolean;
+}
+
+export const SPEED_CONTROLS_SOURCE_KEY = "dgt_radars_v1";
+
+/** Normalize a backend speed-control record into the frontend shape. */
+export function normalizeLiveSpeedControl(item: SpeedControl): SpeedControl {
+  return {
+    ...item,
+    province: item.province ?? null,
+  };
+}
+
+export async function loadSpeedControls(query: SpeedControlsQuery = {}): Promise<SpeedControlsViewData> {
+  const result: SpeedControlsResult = await getSpeedControls(query);
+
+  if (result.mode === "demo-fallback") {
+    // No demo fixtures for speed controls: fixture locations would be
+    // invented positions presented as official data. Return empty + error.
+    return {
+      controls: [],
+      total: 0,
+      limit: query.limit ?? 50,
+      offset: query.offset ?? 0,
+      mode: "demo-fallback",
+      apiError: result.error,
+      isDemoFallback: true,
+      isEmpty: true,
+    };
+  }
+
+  return {
+    controls: result.items.map(normalizeLiveSpeedControl),
+    total: result.total,
+    limit: result.limit,
+    offset: result.offset,
+    mode: "live",
+    isDemoFallback: false,
+    isEmpty: result.items.length === 0,
+  };
+}
+
+export async function loadSpeedControlStatus(): Promise<SpeedControlStatusViewData> {
+  const result: StatusResult = await getSourceStatus();
+  return {
+    sources: result.sources,
+    mode: result.mode,
+    apiError: result.error,
+    isDemoFallback: result.mode === "demo-fallback",
+  };
+}
+
+/**
+ * Loads the whole published speed-control catalog with a defensive upper
+ * bound. The catalog is small (~740 locations); callers showing counts must
+ * use `total` and warn when `isTruncated` is true.
+ *
+ * Same paged pattern as the camera catalogue (backend caps `limit` at 100).
+ * An aborted signal rejects immediately without fallback: cancellation is
+ * user intent, not outage. There is no demo fallback: without backend data
+ * the result is empty, never fixtures.
+ */
+export async function loadAllSpeedControls(maxItems = 2000, signal?: AbortSignal): Promise<SpeedControlsViewData & { isTruncated: boolean }> {
+  const pageSize = 100;
+  const concurrency = 5;
+  signal?.throwIfAborted();
+  const first = await getSpeedControls({ limit: pageSize, offset: 0, signal });
+
+  if (first.mode === "demo-fallback") {
+    return {
+      controls: [],
+      total: 0,
+      limit: 0,
+      offset: 0,
+      mode: "live",
+      apiError: first.error ?? "No se pudo conectar con la API.",
+      isDemoFallback: false,
+      isEmpty: true,
+      isTruncated: false,
+    };
+  }
+
+  const items = [...first.items];
+  const total = first.total;
+  const offsets: number[] = [];
+  for (let offset = first.items.length; offset < Math.min(total, maxItems); offset += pageSize) {
+    offsets.push(offset);
+  }
+
+  let done = false;
+  for (let i = 0; i < offsets.length && !done; i += concurrency) {
+    signal?.throwIfAborted();
+    const batch = offsets.slice(i, i + concurrency);
+    const pages = await Promise.all(
+      batch.map((offset) => getSpeedControls({ limit: Math.min(pageSize, maxItems - offset), offset, signal })),
+    );
+    for (const next of pages) {
+      if (next.mode !== "live") {
+        return {
+          controls: items.map(normalizeLiveSpeedControl),
+          total,
+          limit: items.length,
+          offset: 0,
+          mode: "live",
+          apiError: next.error ?? "La carga paginada se interrumpió.",
+          isDemoFallback: false,
+          isEmpty: items.length === 0,
+          isTruncated: true,
+        };
+      }
+      if (next.items.length === 0) {
+        done = true;
+        break;
+      }
+      items.push(...next.items);
+    }
+  }
+
+  return {
+    controls: items.map(normalizeLiveSpeedControl),
+    total,
+    limit: items.length,
+    offset: 0,
+    mode: "live",
+    isDemoFallback: false,
+    isEmpty: items.length === 0,
+    isTruncated: items.length < total,
+  };
+}
+
+/** Human label for a device kind (matches the DGT device-set semantics). */
+export function formatSpeedControlKind(kind: SpeedControl["kind"] | string | null | undefined): string {
+  if (kind === "fixed") return "Fijo (cabina publicada)";
+  if (kind === "section") return "Tramo (velocidad media)";
+  return "Control publicado";
+}
+
+/** Display name for a kilometre point; null when the source provides none. */
+export function formatSpeedControlKm(km: unknown): string | null {
+  return formatKilometerPoint(km);
+}

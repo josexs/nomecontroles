@@ -1,0 +1,13 @@
+{
+  "/_not-found/page": "app/_not-found/page.js",
+  "/manifest.webmanifest/route": "app/manifest.webmanifest/route.js",
+  "/robots.txt/route": "app/robots.txt/route.js",
+  "/sitemap.xml/route": "app/sitemap.xml/route.js",
+  "/incidencias/page": "app/incidencias/page.js",
+  "/mapa/page": "app/mapa/page.js",
+  "/camaras/page": "app/camaras/page.js",
+  "/page": "app/page.js",
+  "/rutas/page": "app/rutas/page.js",
+  "/nome-ai/page": "app/nome-ai/page.js",
+  "/incidencias/[id]/page": "app/incidencias/[id]/page.js"
+}

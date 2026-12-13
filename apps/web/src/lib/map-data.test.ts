@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { filterCameras, filterIncidents } from "./map-data";
-import type { Camera, Incident } from "@/types/traffic";
+import { buildSpeedControlCollection, filterCameras, filterIncidents, filterSpeedControls, speedControlColor } from "./map-data";
+import type { Camera, Incident, SpeedControl } from "@/types/traffic";
 
 describe("filterIncidents", () => {
   const base = (over: Partial<Incident>): Incident =>
@@ -190,5 +190,56 @@ describe("map pipeline on live-shaped records", () => {
     expect(mid?.[1]).toBeCloseTo(41.725, 9);
     expect(col.features.find((f) => f.properties.id === "1")?.properties.color).toBe("#9CA3AF");
     expect(col.features.find((f) => f.properties.id === "2")?.properties.opacity).toBe(0.45);
+  });
+});
+
+describe("filterSpeedControls", () => {
+  const base = (over: Partial<SpeedControl>): SpeedControl =>
+    ({
+      id: "s",
+      kind: "fixed",
+      name: "A-2 · km 202,3",
+      road: "A-2",
+      kilometerPoint: 202.33,
+      province: "Zaragoza",
+      direction: "positive",
+      geometry: { type: "Point", coordinates: [-1.94, 41.3] },
+      source: { name: "DGT", kind: "official" },
+      freshness: "live",
+      ...over,
+    }) as SpeedControl;
+
+  it("filters by kind, road and province case-insensitively", () => {
+    const items = [
+      base({ id: "1", kind: "fixed", road: "A-2", province: "Zaragoza" }),
+      base({ id: "2", kind: "section", road: "Z-40", province: "Zaragoza" }),
+      base({ id: "3", kind: "fixed", road: "AP-6", province: "Segovia" }),
+    ];
+    expect(filterSpeedControls(items, { kind: "section" }).map((i) => i.id)).toEqual(["2"]);
+    expect(filterSpeedControls(items, { road: "a-2" }).map((i) => i.id)).toEqual(["1"]);
+    expect(filterSpeedControls(items, { province: "SEGOVIA" }).map((i) => i.id)).toEqual(["3"]);
+    expect(filterSpeedControls(items, { kind: "fixed", province: "zaragoza" }).map((i) => i.id)).toEqual(["1"]);
+  });
+});
+
+describe("buildSpeedControlCollection", () => {
+  it("colors fixed cabins violet and stretches teal, dims stale", () => {
+    const fixed = {
+      id: "f", kind: "fixed", name: "A-2", road: "A-2", province: "Zaragoza",
+      geometry: { type: "Point", coordinates: [-1.94, 41.3] },
+      source: { name: "DGT", kind: "official" }, freshness: "live",
+    } as SpeedControl;
+    const section = {
+      id: "s", kind: "section", name: "Z-40 tramo", road: "Z-40", province: "Zaragoza",
+      geometry: { type: "LineString", coordinates: [[-0.91, 41.6], [-0.94, 41.61]] },
+      source: { name: "DGT", kind: "official" }, freshness: "stale",
+    } as SpeedControl;
+    const col = buildSpeedControlCollection([fixed, section, { ...fixed, id: "nogeo", geometry: null }]);
+    expect(col.features.map((f) => f.properties.id).sort()).toEqual(["f", "s"]);
+    expect(col.features.find((f) => f.properties.id === "f")?.properties.color).toBe("#A78BFA");
+    expect(col.features.find((f) => f.properties.id === "s")?.properties.color).toBe("#2DD4B6");
+    expect(col.features.find((f) => f.properties.id === "s")?.properties.opacity).toBe(0.45);
+    expect(speedControlColor("fixed")).toBe("#A78BFA");
+    expect(speedControlColor("section")).toBe("#2DD4B6");
   });
 });

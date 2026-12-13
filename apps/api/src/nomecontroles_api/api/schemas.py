@@ -5,7 +5,7 @@ from typing import Any, Generic, Optional, TypeVar
 
 from pydantic import BaseModel, Field
 
-from nomecontroles_api.domain.models import Camera, Freshness, Incident, SourceStatus
+from nomecontroles_api.domain.models import Camera, Freshness, Incident, SourceStatus, SpeedControl
 
 T = TypeVar("T")
 
@@ -134,4 +134,52 @@ def camera_to_out(camera: Camera) -> CameraOut:
         lastUpdateAt=camera.lastUpdateAt,
         imageUrl=camera.imageUrl,
         freshness=camera.freshness,
+    )
+
+
+class SpeedControlOut(BaseModel):
+    """API response model for officially published speed-control locations.
+
+    ``kind`` is ``fixed`` (published cinemometer cabin — not proof of an
+    installed/active radar) or ``section`` (average-speed controlled stretch).
+    The feed provides no speed limits: ``speedLimitKmh`` is always null and is
+    exposed only so clients never invent one.
+    """
+
+    id: str
+    sourceId: str
+    kind: str
+    name: str
+    road: str
+    kilometerPoint: Optional[float] = None
+    kilometerPointEnd: Optional[float] = None
+    province: Optional[str] = None
+    provinceIne: Optional[str] = None
+    direction: Optional[str] = None
+    speedLimitKmh: Optional[float] = None
+    geometry: Optional[dict[str, Any]] = None
+    source: dict[str, Any]
+    observedAt: Optional[datetime] = None
+    feedPublicationTime: Optional[datetime] = None
+    freshness: Freshness
+
+
+def speed_control_to_out(control: SpeedControl) -> SpeedControlOut:
+    return SpeedControlOut(
+        id=control.id,
+        sourceId=control.sourceId,
+        kind=control.kind,
+        name=control.name,
+        road=control.road,
+        kilometerPoint=control.kilometerPoint,
+        kilometerPointEnd=control.kilometerPointEnd,
+        province=control.province,
+        provinceIne=control.provinceIne,
+        direction=control.direction,
+        speedLimitKmh=None,
+        geometry=control.geometry.model_dump() if control.geometry else None,
+        source=control.source.model_dump(),
+        observedAt=control.observedAt,
+        feedPublicationTime=control.feedPublicationTime,
+        freshness=control.freshness,
     )
