@@ -68,6 +68,7 @@ class MongoIncidentRepository:
         category: Optional[str] = None,
         severity: Optional[str] = None,
         status: Optional[str] = None,
+        q: Optional[str] = None,
         limit: int = 20,
         offset: int = 0,
     ) -> tuple[list[Incident], int]:
@@ -82,6 +83,7 @@ class MongoIncidentRepository:
             query["severity"] = severity
         if status:
             query["status"] = status
+        _apply_text_query(query, q, ["road", "title", "description", "location", "province", "municipality"])
         total = self.col.count_documents(query)
         cursor = (
             self.col.find(query)
@@ -158,6 +160,7 @@ class MongoCameraRepository:
         *,
         road: Optional[str] = None,
         province: Optional[str] = None,
+        q: Optional[str] = None,
         limit: int = 20,
         offset: int = 0,
     ) -> tuple[list[Camera], int]:
@@ -166,6 +169,7 @@ class MongoCameraRepository:
             query["road"] = {"$regex": f"^{_escape_regex(road)}$", "$options": "i"}
         if province:
             query["province"] = {"$regex": f"^{_escape_regex(province)}$", "$options": "i"}
+        _apply_text_query(query, q, ["name", "road", "roadDestination", "province"])
         total = self.col.count_documents(query)
         cursor = (
             self.col.find(query)
@@ -226,6 +230,7 @@ class MongoSpeedControlRepository:
         road: Optional[str] = None,
         province: Optional[str] = None,
         kind: Optional[str] = None,
+        q: Optional[str] = None,
         limit: int = 20,
         offset: int = 0,
     ) -> tuple[list[SpeedControl], int]:
@@ -236,6 +241,7 @@ class MongoSpeedControlRepository:
             query["province"] = {"$regex": f"^{_escape_regex(province)}$", "$options": "i"}
         if kind:
             query["kind"] = kind
+        _apply_text_query(query, q, ["name", "road", "province"])
         total = self.col.count_documents(query)
         cursor = (
             self.col.find(query)
@@ -285,6 +291,19 @@ class MongoSourceStatusRepository:
 def _escape_regex(value: str) -> str:
     import re
     return re.escape(value)
+
+
+def _apply_text_query(query: dict[str, Any], q: Optional[str], fields: list[str]) -> None:
+    """Add a case-insensitive substring match over the given fields.
+
+    Blank queries leave the query untouched (no filter). The needle is
+    regex-escaped so characters like ``-`` or ``/`` in road names ("A-6",
+    "AP-7") match literally and can never alter the query shape.
+    """
+    if not q or not q.strip():
+        return
+    needle = _escape_regex(q.strip())
+    query["$or"] = [{field: {"$regex": needle, "$options": "i"}} for field in fields]
 
 
 def create_mongo_client(uri: str) -> MongoClient:

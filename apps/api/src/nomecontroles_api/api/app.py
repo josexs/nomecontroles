@@ -440,6 +440,7 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         category: Optional[str] = Query(default=None),
         severity: Optional[str] = Query(default=None),
         status: Optional[str] = Query(default=None),
+        q: Optional[str] = Query(default=None, max_length=100, description="Text search over road, title, location and province (case-insensitive substring)"),
         limit: int = Query(default=20, ge=1, le=100),
         offset: int = Query(default=0, ge=0),
     ) -> Envelope[list[IncidentOut]]:
@@ -450,6 +451,7 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
             category=category,
             severity=severity,
             status=status,
+            q=q,
             limit=limit,
             offset=offset,
         )
@@ -491,6 +493,7 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         request: Request,
         road: Optional[str] = Query(default=None, description="Filter by road (exact, case-insensitive)"),
         province: Optional[str] = Query(default=None, description="Filter by province (exact, case-insensitive)"),
+        q: Optional[str] = Query(default=None, max_length=100, description="Text search over name, road and province (case-insensitive substring)"),
         limit: int = Query(default=20, ge=1, le=100),
         offset: int = Query(default=0, ge=0),
     ) -> Envelope[list[CameraOut]]:
@@ -498,6 +501,7 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         items, total = services.camera_repo.list_cameras(
             road=road,
             province=province,
+            q=q,
             limit=limit,
             offset=offset,
         )
@@ -538,6 +542,7 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         road: Optional[str] = Query(default=None, description="Filter by road (exact, case-insensitive)"),
         province: Optional[str] = Query(default=None, description="Filter by province (exact, case-insensitive)"),
         kind: Optional[str] = Query(default=None, description="Filter by kind: fixed | section"),
+        q: Optional[str] = Query(default=None, max_length=100, description="Text search over name, road and province (case-insensitive substring)"),
         limit: int = Query(default=20, ge=1, le=100),
         offset: int = Query(default=0, ge=0),
     ) -> Envelope[list[SpeedControlOut]]:
@@ -548,6 +553,7 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
             road=road,
             province=province,
             kind=kind,
+            q=q,
             limit=limit,
             offset=offset,
         )

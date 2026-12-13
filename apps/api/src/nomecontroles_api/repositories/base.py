@@ -17,6 +17,7 @@ class IncidentRepository(Protocol):
         category: Optional[str] = None,
         severity: Optional[str] = None,
         status: Optional[str] = None,
+        q: Optional[str] = None,
         limit: int = 20,
         offset: int = 0,
     ) -> tuple[list[Incident], int]:
@@ -49,6 +50,7 @@ class CameraRepository(Protocol):
         *,
         road: Optional[str] = None,
         province: Optional[str] = None,
+        q: Optional[str] = None,
         limit: int = 20,
         offset: int = 0,
     ) -> tuple[list[Camera], int]:
@@ -68,6 +70,7 @@ class SpeedControlRepository(Protocol):
         road: Optional[str] = None,
         province: Optional[str] = None,
         kind: Optional[str] = None,
+        q: Optional[str] = None,
         limit: int = 20,
         offset: int = 0,
     ) -> tuple[list[SpeedControl], int]:

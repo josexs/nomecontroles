@@ -7,6 +7,24 @@ from typing import Optional
 from nomecontroles_api.domain.models import Camera, Incident, SourceStatus, SpeedControl
 
 
+def _match_text(items: list, q: Optional[str], fields: list[str]) -> list:
+    """Case-insensitive substring match over the given model fields.
+
+    Blank queries match everything (no filter). Field values may be None.
+    """
+    if not q or not q.strip():
+        return items
+    needle = q.strip().lower()
+    out = []
+    for item in items:
+        for field in fields:
+            value = getattr(item, field, None)
+            if value and needle in str(value).lower():
+                out.append(item)
+                break
+    return out
+
+
 class InMemoryIncidentRepository:
     def __init__(self) -> None:
         self._items: dict[str, Incident] = {}  # key: source|sourceId
@@ -34,6 +52,7 @@ class InMemoryIncidentRepository:
         category: Optional[str] = None,
         severity: Optional[str] = None,
         status: Optional[str] = None,
+        q: Optional[str] = None,
         limit: int = 20,
         offset: int = 0,
     ) -> tuple[list[Incident], int]:
@@ -50,6 +69,7 @@ class InMemoryIncidentRepository:
             items = [i for i in items if i.severity == severity]
         if status:
             items = [i for i in items if i.status == status]
+        items = _match_text(items, q, ["road", "title", "description", "location", "province", "municipality"])
         items.sort(key=lambda i: (i.updatedAt or i.reportedAt or datetime.min.replace(tzinfo=timezone.utc)), reverse=True)
         total = len(items)
         return [deepcopy(i) for i in items[offset : offset + limit]], total
@@ -114,6 +134,7 @@ class InMemoryCameraRepository:
         *,
         road: Optional[str] = None,
         province: Optional[str] = None,
+        q: Optional[str] = None,
         limit: int = 20,
         offset: int = 0,
     ) -> tuple[list[Camera], int]:
@@ -124,6 +145,7 @@ class InMemoryCameraRepository:
         if province:
             p = province.lower()
             items = [i for i in items if (i.province or "").lower() == p]
+        items = _match_text(items, q, ["name", "road", "roadDestination", "province"])
         items.sort(key=lambda i: (i.road, i.sourceId))
         total = len(items)
         return [deepcopy(i) for i in items[offset : offset + limit]], total
@@ -161,6 +183,7 @@ class InMemorySpeedControlRepository:
         road: Optional[str] = None,
         province: Optional[str] = None,
         kind: Optional[str] = None,
+        q: Optional[str] = None,
         limit: int = 20,
         offset: int = 0,
     ) -> tuple[list[SpeedControl], int]:
@@ -173,6 +196,7 @@ class InMemorySpeedControlRepository:
             items = [i for i in items if (i.province or "").lower() == p]
         if kind:
             items = [i for i in items if i.kind == kind]
+        items = _match_text(items, q, ["name", "road", "province"])
         items.sort(key=lambda i: (i.road, i.kind, i.sourceId))
         total = len(items)
         return [deepcopy(i) for i in items[offset : offset + limit]], total

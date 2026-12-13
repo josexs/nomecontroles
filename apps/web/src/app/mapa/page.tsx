@@ -24,6 +24,7 @@ export const dynamic = "force-dynamic";
 type PageProps = {
   searchParams: Promise<{
     capa?: string;
+    centrar?: string;
   }>;
 };
 
@@ -38,6 +39,7 @@ export default async function MapaPage({ searchParams }: PageProps) {
   return (
     <MapPageClient
       initialLayer={params.capa ?? ""}
+      focusId={params.centrar ?? ""}
       incidents={incidentsData.incidents}
       total={incidentsData.total}
       isTruncated={incidentsData.isTruncated}

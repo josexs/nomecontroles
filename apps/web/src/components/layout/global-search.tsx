@@ -7,10 +7,10 @@ type GlobalSearchProps = {
 
 export function GlobalSearch({
   className = "",
-  placeholder = "Buscar cámara, carretera o provincia...",
+  placeholder = "Buscar incidencias, cámaras, controles…",
 }: GlobalSearchProps) {
   return (
-    <form action="/camaras" method="get" role="search" className={className}>
+    <form action="/buscar" method="get" role="search" className={className}>
       <label htmlFor="global-search" className="sr-only">
         Buscar en Nomecontroles
       </label>

@@ -35,6 +35,7 @@ export interface IncidentsQuery {
   category?: string;
   severity?: string;
   status?: string;
+  q?: string;
   limit?: number;
   offset?: number;
   /** Cancels the underlying HTTP request (never reported as API outage). */
@@ -113,6 +114,7 @@ export async function getIncidents(query: IncidentsQuery = {}): Promise<Incident
   if (query.category) params.set("category", query.category);
   if (query.severity) params.set("severity", query.severity);
   if (query.status) params.set("status", query.status);
+  if (query.q?.trim()) params.set("q", query.q.trim());
   params.set("limit", String(query.limit ?? 50));
   params.set("offset", String(query.offset ?? 0));
   const qs = params.toString();
@@ -182,6 +184,7 @@ export async function getSourceStatus(signal?: AbortSignal): Promise<StatusResul
 export interface CamerasQuery {
   road?: string;
   province?: string;
+  q?: string;
   limit?: number;
   offset?: number;
   /** Cancels the underlying HTTP request (never reported as API outage). */
@@ -201,6 +204,7 @@ export async function getCameras(query: CamerasQuery = {}): Promise<CamerasResul
   const params = new URLSearchParams();
   if (query.road) params.set("road", query.road);
   if (query.province) params.set("province", query.province);
+  if (query.q?.trim()) params.set("q", query.q.trim());
   params.set("limit", String(query.limit ?? 50));
   params.set("offset", String(query.offset ?? 0));
   const qs = params.toString();
@@ -258,6 +262,7 @@ export interface SpeedControlsQuery {
   road?: string;
   province?: string;
   kind?: "fixed" | "section";
+  q?: string;
   limit?: number;
   offset?: number;
   /** Cancels the underlying HTTP request (never reported as API outage). */
@@ -278,6 +283,7 @@ export async function getSpeedControls(query: SpeedControlsQuery = {}): Promise<
   if (query.road) params.set("road", query.road);
   if (query.province) params.set("province", query.province);
   if (query.kind) params.set("kind", query.kind);
+  if (query.q?.trim()) params.set("q", query.q.trim());
   params.set("limit", String(query.limit ?? 50));
   params.set("offset", String(query.offset ?? 0));
   const qs = params.toString();

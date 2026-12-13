@@ -1,0 +1,320 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { AlertTriangle, Camera as CameraIcon, Gauge, MapPin, Search, X } from "lucide-react";
+import { Panel, PanelHeader, EmptyState } from "@/components/ui/panel";
+import { DemoDataBanner, SeverityBadge, CameraStatusBadge, FreshnessLabel } from "@/components/ui/status";
+import { cn, formatCategory } from "@/lib/utils";
+import {
+  hasSearchGeometry,
+  resultDetailHref,
+  resultMapHref,
+  searchAll,
+  useDebouncedValue,
+  type GlobalSearchResults,
+  type SearchCategory,
+} from "@/lib/global-search";
+import { formatSpeedControlKind } from "@/lib/speed-controls";
+import type { Camera, Incident, SpeedControl } from "@/types/traffic";
+
+const CATEGORY_META: Record<SearchCategory, { title: string; description: string }> = {
+  incidents: { title: "Incidencias", description: "Tráfico en tiempo real (DGT)." },
+  cameras: { title: "Cámaras", description: "Catálogo DGT con imagen directa." },
+  speedControls: { title: "Controles publicados", description: "Cabinas y tramos DGT (no son radares confirmados)." },
+};
+
+function formatDate(value: string | null | undefined): string {
+  if (!value) return "—";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return value;
+  return d.toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" });
+}
+
+function SectionShell({
+  category,
+  count,
+  total,
+  children,
+  action,
+}: {
+  category: SearchCategory;
+  count: number;
+  total: number;
+  children: React.ReactNode;
+  action?: { label: string; href: string };
+}) {
+  const meta = CATEGORY_META[category];
+  return (
+    <Panel>
+      <PanelHeader
+        title={`${meta.title} (${count}${total > count ? ` de ${total}` : ""})`}
+        description={meta.description}
+        action={action}
+      />
+      {children}
+    </Panel>
+  );
+}
+
+function IncidentRow({ incident }: { incident: Incident }) {
+  const withGeo = hasSearchGeometry(incident);
+  return (
+    <div className="px-4 py-3 sm:px-5">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <p className="text-sm font-medium text-text-primary">
+          <Link href={resultDetailHref("incidents", incident.id)} className="hover:text-brand">
+            {incident.title}
+          </Link>
+        </p>
+        <SeverityBadge severity={incident.severity} />
+      </div>
+      <p className="mt-0.5 text-xs text-text-secondary">
+        {incident.road} · {formatCategory(incident.category)} · {incident.province || incident.location || "Ubicación no disponible"}
+      </p>
+      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-secondary">
+        <FreshnessLabel freshness={incident.freshness} updatedAt={incident.observedAt ?? ""} sourceName={incident.source.name} />
+        {withGeo && (
+          <Link href={resultMapHref(incident.id)} className="inline-flex items-center gap-1 font-medium text-brand hover:text-brand-soft">
+            <MapPin className="h-3.5 w-3.5" aria-hidden="true" /> Ver en mapa
+          </Link>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function CameraRow({ camera }: { camera: Camera }) {
+  const withGeo = hasSearchGeometry(camera);
+  return (
+    <div className="px-4 py-3 sm:px-5">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <p className="text-sm font-medium text-text-primary">
+          <Link href={resultDetailHref("cameras", camera.id)} className="hover:text-brand">
+            {camera.name}
+          </Link>
+        </p>
+        <CameraStatusBadge status={camera.status} />
+      </div>
+      <p className="mt-0.5 text-xs text-text-secondary">{camera.road} · {camera.province || "Provincia no indicada"}</p>
+      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-secondary">
+        <span>Observada: {formatDate(camera.observedAt)}</span>
+        {withGeo && (
+          <Link href={resultMapHref(camera.id)} className="inline-flex items-center gap-1 font-medium text-brand hover:text-brand-soft">
+            <MapPin className="h-3.5 w-3.5" aria-hidden="true" /> Ver en mapa
+          </Link>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function SpeedControlRow({ control }: { control: SpeedControl }) {
+  const withGeo = hasSearchGeometry(control);
+  return (
+    <div className="px-4 py-3 sm:px-5">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <p className="text-sm font-medium text-text-primary">
+          <Link href={resultDetailHref("speedControls", control.id)} className="hover:text-brand">
+            {control.name}
+          </Link>
+        </p>
+        <span className="shrink-0 rounded-md border border-border bg-surface-raised px-2 py-1 text-[11px] text-text-secondary">
+          {formatSpeedControlKind(control.kind)}
+        </span>
+      </div>
+      <p className="mt-0.5 text-xs text-text-secondary">{control.road} · {control.province || "Provincia no indicada"}</p>
+      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-secondary">
+        <FreshnessLabel freshness={control.freshness} updatedAt={control.observedAt ?? ""} sourceName={control.source.name} />
+        {withGeo && (
+          <Link href={resultMapHref(control.id)} className="inline-flex items-center gap-1 font-medium text-brand hover:text-brand-soft">
+            <MapPin className="h-3.5 w-3.5" aria-hidden="true" /> Ver en mapa
+          </Link>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function BuscarView({ initialQuery }: { initialQuery: string }) {
+  const [input, setInput] = useState(initialQuery);
+  const debounced = useDebouncedValue(input, 300);
+  const [results, setResults] = useState<GlobalSearchResults | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [globalError, setGlobalError] = useState<string | null>(null);
+
+  // Keep the input in sync when arriving from the header search (?q=…).
+  useEffect(() => {
+    setInput(initialQuery);
+  }, [initialQuery]);
+
+  useEffect(() => {
+    const q = debounced.trim();
+    if (!q) {
+      setResults(null);
+      setSearching(false);
+      setGlobalError(null);
+      return;
+    }
+    const ctrl = new AbortController();
+    setSearching(true);
+    setGlobalError(null);
+    searchAll(q, ctrl.signal)
+      .then((res) => {
+        setResults(res);
+        setSearching(false);
+      })
+      .catch((err) => {
+        // Aborted keystrokes are superseded searches, never errors.
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (ctrl.signal.aborted) return;
+        setGlobalError(err instanceof Error ? err.message : "No se pudo completar la búsqueda");
+        setSearching(false);
+      });
+    return () => ctrl.abort();
+  }, [debounced]);
+
+  const q = debounced.trim();
+  const failed = results
+    ? (["incidents", "cameras", "speedControls"] as const).filter((c) => results[c].mode !== "live")
+    : [];
+  const succeeded = results
+    ? (["incidents", "cameras", "speedControls"] as const).filter((c) => results[c].mode === "live")
+    : [];
+  const totalHits = results ? succeeded.reduce((n, c) => n + results[c].items.length, 0) : 0;
+
+  return (
+    <div className="mx-auto max-w-[1600px] space-y-5 px-4 py-5 sm:px-6 sm:py-6">
+      <div>
+        <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-brand">Búsqueda global</p>
+        <h1 className="mt-2 font-display text-2xl font-semibold tracking-tight text-text-primary sm:text-3xl">
+          Buscar en Nomecontroles
+        </h1>
+        <p className="mt-2 max-w-2xl text-sm leading-relaxed text-text-secondary sm:text-[15px]">
+          Incidencias, cámaras y controles publicados oficialmente. Solo datos reales del backend; sin backend no hay resultados.
+        </p>
+      </div>
+
+      <form action="/buscar" method="get" role="search" className="flex gap-2">
+        <label htmlFor="buscar-q" className="sr-only">Buscar incidencias, cámaras o controles</label>
+        <div className="relative flex-1">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-secondary" aria-hidden="true" />
+          <input
+            id="buscar-q"
+            name="q"
+            type="search"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="Ej. A-6, Zaragoza, túnel…"
+            autoComplete="off"
+            className="h-11 w-full rounded-lg border border-border bg-surface/70 py-2 pl-9 pr-9 text-sm text-text-primary placeholder:text-text-secondary/80 focus:border-brand/60 focus:bg-surface focus:outline-none"
+          />
+          {input && (
+            <button
+              type="button"
+              onClick={() => setInput("")}
+              aria-label="Limpiar búsqueda"
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-text-secondary hover:text-text-primary"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+        <button type="submit" className="inline-flex h-11 items-center rounded-lg bg-brand px-4 text-sm font-semibold text-[#11161C] transition-colors hover:bg-brand-soft">
+          Buscar
+        </button>
+      </form>
+
+      {!q ? (
+        <Panel>
+          <EmptyState
+            title="Escribe para buscar"
+            description="Busca por carretera (A-6, Z-40), provincia, localidad o palabra del título. Los resultados se agrupan por categoría con enlace a su detalle."
+          />
+        </Panel>
+      ) : searching && !results ? (
+        <Panel>
+          <div className="space-y-3 p-4 sm:p-5" role="status" aria-label="Buscando">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="h-12 animate-pulse rounded-lg bg-surface-raised/60" />
+            ))}
+            <p className="text-xs text-text-secondary">Buscando «{q}» en incidencias, cámaras y controles…</p>
+          </div>
+        </Panel>
+      ) : globalError ? (
+        <DemoDataBanner message={`No se pudo completar la búsqueda: ${globalError}. No se muestran resultados parciales inventados; reintenta en unos segundos.`} />
+      ) : results ? (
+        <>
+          {failed.length === 3 ? (
+            <DemoDataBanner
+              message={`Ninguna categoría respondió (${failed.map((c) => results[c].error ?? c).join(" · ")}). Sin backend no hay resultados: no se muestran datos de ejemplo.`}
+            />
+          ) : (
+            <>
+              {failed.length > 0 && (
+                <div className="flex items-start gap-3 rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary" role="status">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+                  <span>
+                    Disponibilidad parcial: {failed.map((c) => `${CATEGORY_META[c].title} (${results[c].error ?? "sin respuesta"})`).join(" · ")}. Se muestran solo las categorías disponibles.
+                  </span>
+                </div>
+              )}
+              <p className="text-xs text-text-secondary" role="status">
+                {totalHits === 0
+                  ? `Sin resultados para «${q}». Prueba con una carretera (A-6), una provincia o una palabra del título.`
+                  : `${totalHits} resultado${totalHits === 1 ? "" : "s"} para «${q}»${searching ? " (actualizando…)" : ""}.`}
+              </p>
+
+              {results.incidents.mode === "live" && (
+                <SectionShell category="incidents" count={results.incidents.items.length} total={results.incidents.total} action={{ label: "Ver listado", href: "/incidencias" }}>
+                  {results.incidents.items.length === 0 ? (
+                    <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Sin incidencias para este texto.</p>
+                  ) : (
+                    <div className="divide-y divide-border">
+                      {results.incidents.items.map((incident) => <IncidentRow key={incident.id} incident={incident} />)}
+                    </div>
+                  )}
+                </SectionShell>
+              )}
+
+              {results.cameras.mode === "live" && (
+                <SectionShell category="cameras" count={results.cameras.items.length} total={results.cameras.total} action={{ label: "Ver en cámaras", href: `/camaras?q=${encodeURIComponent(q)}` }}>
+                  {results.cameras.items.length === 0 ? (
+                    <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Sin cámaras para este texto.</p>
+                  ) : (
+                    <div className="divide-y divide-border">
+                      {results.cameras.items.map((camera) => <CameraRow key={camera.id} camera={camera} />)}
+                    </div>
+                  )}
+                </SectionShell>
+              )}
+
+              {results.speedControls.mode === "live" && (
+                <SectionShell category="speedControls" count={results.speedControls.items.length} total={results.speedControls.total} action={{ label: "Ver en controles", href: `/controles?q=${encodeURIComponent(q)}` }}>
+                  {results.speedControls.items.length === 0 ? (
+                    <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Sin controles publicados para este texto.</p>
+                  ) : (
+                    <div className="divide-y divide-border">
+                      {results.speedControls.items.map((control) => <SpeedControlRow key={control.id} control={control} />)}
+                    </div>
+                  )}
+                </SectionShell>
+              )}
+            </>
+          )}
+        </>
+      ) : null}
+
+      <p className="pb-2 text-center text-xs text-text-secondary">
+        La búsqueda consulta los catálogos oficiales (DGT) con el texto exacto que escribes. Cobertura: red estatal salvo Cataluña y País Vasco.
+      </p>
+    </div>
+  );
+}
+
+export function SearchResultIcon({ category }: { category: SearchCategory }) {
+  const cls = "h-4 w-4 shrink-0";
+  if (category === "incidents") return <AlertTriangle className={cn(cls, "text-brand")} aria-hidden="true" />;
+  if (category === "cameras") return <CameraIcon className={cn(cls, "text-information")} aria-hidden="true" />;
+  return <Gauge className={cn(cls, "text-[#A78BFA]")} aria-hidden="true" />;
+}
