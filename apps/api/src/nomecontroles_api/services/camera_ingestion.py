@@ -8,9 +8,16 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from nomecontroles_api.adapters.dgt_cameras import DGTCameraAdapter, SOURCE_KEY, SOURCE_NAME, SOURCE_URL
-from nomecontroles_api.domain.models import SourceStatus, compute_freshness
-from nomecontroles_api.repositories.base import CameraRepository, SourceStatusRepository
-from nomecontroles_api.services.ingestion import _safe_error
+from nomecontroles_api.domain.models import RunTrigger, SourceStatus, compute_freshness
+from nomecontroles_api.repositories.base import IngestionRunRepository, CameraRepository, SourceStatusRepository
+from nomecontroles_api.services.ingestion import (
+    AlreadyRunningError,
+    _finish_run_error,
+    _finish_run_ok,
+    _new_run,
+    _safe_error,
+    _save_run_quietly,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -31,31 +38,26 @@ class CameraIngestionService:
         source_status_repo: SourceStatusRepository,
         adapter: DGTCameraAdapter,
         stale_after_seconds: int = 7200,
+        run_repo: IngestionRunRepository | None = None,
     ) -> None:
         self.camera_repo = camera_repo
         self.source_status_repo = source_status_repo
         self.adapter = adapter
         self.stale_after_seconds = stale_after_seconds
+        self.run_repo: IngestionRunRepository | None = run_repo
         self._lock = threading.Lock()
 
-    def run_dgt_cameras_once(self) -> SourceStatus:
+    def run_dgt_cameras_once(self, *, trigger: RunTrigger = "scheduled", run_id: str | None = None) -> SourceStatus:
         if not self._lock.acquire(blocking=False):
-            existing = self.source_status_repo.get(SOURCE_KEY)
-            if existing:
-                logger.info("ingestion.skip source=%s reason=already_running", SOURCE_KEY)
-                return existing
-            return SourceStatus(
-                sourceKey=SOURCE_KEY,
-                name=SOURCE_NAME,
-                url=SOURCE_URL,
-                freshness="unavailable",
-                staleAfterSeconds=self.stale_after_seconds,
-                lastError="Ingestion already running",
-                lastRunStatus="error",
-            )
+            logger.info("ingestion.skip source=%s reason=already_running", SOURCE_KEY)
+            raise AlreadyRunningError(SOURCE_KEY)
 
         started = time.monotonic()
         attempt_at = datetime.now(timezone.utc)
+        run = _new_run(
+            source_key=SOURCE_KEY, source_name=SOURCE_NAME, trigger=trigger, started_at=attempt_at, run_id=run_id
+        )
+        _save_run_quietly(self.run_repo, run)
         try:
             logger.info("ingestion.start source=%s", SOURCE_KEY)
             last_exc: Exception | None = None
@@ -84,6 +86,9 @@ class CameraIngestionService:
                 len(seen_ids),
             )
             duration_ms = int((time.monotonic() - started) * 1000)
+            finished_at = datetime.now(timezone.utc)
+            _finish_run_ok(run, records=cameras, counts=counts, finished_at=finished_at)
+            _save_run_quietly(self.run_repo, run)
 
             status = SourceStatus(
                 sourceKey=SOURCE_KEY,
@@ -114,6 +119,9 @@ class CameraIngestionService:
             return status
         except Exception as exc:
             duration_ms = int((time.monotonic() - started) * 1000)
+            finished_at = datetime.now(timezone.utc)
+            _finish_run_error(run, exc, finished_at)
+            _save_run_quietly(self.run_repo, run)
             prev = self.source_status_repo.get(SOURCE_KEY)
             status = SourceStatus(
                 sourceKey=SOURCE_KEY,
@@ -153,7 +161,11 @@ class CameraIngestionService:
         while True:
             # Off the event loop: a catalogue fetch with retries/backoff can
             # take ~1 minute and must never stall serving requests.
-            await asyncio.to_thread(self.run_dgt_cameras_once)
+            try:
+                await asyncio.to_thread(self.run_dgt_cameras_once)
+            except AlreadyRunningError:
+                # Overlap with a manual trigger: skip this cycle, keep polling.
+                logger.info("ingestion.skip source=%s reason=already_running", SOURCE_KEY)
             if stop_event is not None:
                 try:
                     await asyncio.wait_for(stop_event.wait(), timeout=interval)

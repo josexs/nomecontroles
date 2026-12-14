@@ -1,6 +1,6 @@
 # Admin de Nomecontroles — alcance y roadmap
 
-**Estado:** Fase 1 implementada (ver §0); Fases 2 y 3 pendientes según uso real.
+**Estado:** Fases 1 y 2 implementadas (ver §0 y §0.2); Fase 3 pendiente según uso real.
 **Objetivo:** construir un panel privado, pequeño y útil para supervisar y operar Nomecontroles.
 **Criterio principal:** implementar lo básico ahora y ampliar únicamente cuando exista una necesidad real.
 
@@ -38,7 +38,7 @@ apps/
 | POST | `/api/v1/admin/logout` | no (idempotente) | Revoca sesión |
 | GET | `/api/v1/admin/me` | sesión | Sesión actual |
 | GET | `/api/v1/admin/overview` | sesión | API + Mongo + fuentes + recuentos |
-| POST | `/api/v1/admin/ingest/*` | `X-Admin-Key` | Triggers manuales preexistentes (sin cambios; fuera de Fase 1) |
+| POST | `/api/v1/admin/ingest/*` | `X-Admin-Key` | Triggers manuales preexistentes (registran `manual`; `409` si ya hay ejecución en curso) |
 
 ### Dashboard (datos 100 % reales)
 
@@ -56,6 +56,47 @@ apps/
 - Sesiones en memoria: se pierden al reiniciar y no se comparten entre workers.
 - Sin historial de ejecuciones (solo última por fuente vía `source_status`), sin lanzamiento manual desde el panel, sin consulta de catálogos (Fases 2 y 3).
 - Producción exige mismo-site entre admin y API para la cookie `Lax` (o servir ambos bajo el mismo dominio).
+
+## 0.2. Fase 2 — implementado
+
+Historial consultable de ejecuciones y lanzamiento manual de las ingestas que el backend ya soporta. Sin colas, workers, Redis ni infraestructura nueva.
+
+### Qué incluye
+
+- **Historial** (`/ingestas`): ejecuciones en orden cronológico inverso con paginación real (`limit`/`offset`, `total`), filtros por fuente y resultado, y estados de carga/vacío/error. Sin campos inventados: solo lo persistido.
+- **Detalle** (`/ingestas/[id]`): identificador, fuente, inicio/fin, duración, resultado, contadores (procesados/insertados/actualizados) y error sanitizado. `404` claro si no existe. Sin stack traces ni datos sensibles.
+- **Lanzamiento manual**: botones por fuente con confirmación explícita, estado "en curso", prevención de doble envío en la UI y refresco del historial + estado de la fuente tras ejecutar.
+
+### Endpoints nuevos (todos con sesión de administrador)
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| GET | `/api/v1/admin/runs?source=&status=&limit=&offset=` | Historial paginado (status ∈ `running\|ok\|error`, si no → `422`) |
+| GET | `/api/v1/admin/runs/{id}` | Detalle (`404` si no existe) |
+| POST | `/api/v1/admin/ingest/{source_key}` | Ejecuta una ingesta; devuelve la ejecución registrada |
+
+Los triggers legacy `X-Admin-Key` (`/ingest/dgt-*`) siguen intactos y ahora también registran su ejecución como `trigger="manual"`.
+
+### Fuentes con ejecución manual
+
+Las tres (`dgt_incidents_v37`, `dgt_cameras_v37`, `dgt_radars_v1`): reutilizan los servicios y adaptadores existentes sin duplicar lógica. No hay fuentes solo-lectura en esta fase porque las tres comparten el mismo patrón seguro.
+
+### Concurrencia
+
+- Cada servicio mantiene su `threading.Lock` en proceso (no bloqueante). Una segunda ejecución concurrente de la misma fuente **no se ejecuta**: el servicio lanza `AlreadyRunningError`; los bucles periódicos la capturan y saltan el ciclo; el endpoint manual la traduce a **`409`**. El frontend nunca es la garantía (también deshabilita el botón).
+- Una ejecución se registra como `running` al empezar y solo pasa a `ok`/`error` al terminar de verdad (con contadores o error sanitizado).
+- La ejecución lanzada por `POST /ingest/{source_key}` se identifica por un id generado en la petición: si su registro exacto no puede recuperarse se devuelve un `500` controlado, nunca una ejecución anterior.
+- **Limitación:** la exclusión es en proceso (válida con un único worker). Con múltiples workers habría que añadir un lock externo; documentado, no implementado (coste cero).
+
+### Persistencia
+
+Nueva colección `ingestion_runs` (índices: `id` único; `(sourceKey, startedAt)`; `(status, startedAt)`), reutilizando MongoDB Atlas / memoria según el backend activo. `source_status` y la semántica de frescura no cambian. Fallos al registrar un run se registran en el log y nunca rompen la ingesta.
+
+### Limitaciones conocidas (Fase 2)
+
+- Sin "parcial": los servicios son todo-o-nada por ejecución (los adaptadores no reportan omitidos), así que los estados son `running`/`ok`/`error`.
+- El historial empieza a existir desde el despliegue de esta fase (sin backfill de ejecuciones anteriores).
+- `trigger` distingue `scheduled`/`manual` desde esta fase; ejecuciones anteriores no existen como registros.
 
 ## 1. Objetivo del MVP
 
@@ -133,7 +174,7 @@ Antes de implementar cada endpoint, revisar qué capacidades existen ya en la AP
 
 **Criterio de finalización:** el administrador puede entrar de forma segura y conocer el estado real del sistema. Los estados desconocidos o fallidos se muestran como tales; nunca se sustituyen por datos ficticios.
 
-### Fase 2 — Operaciones de ingesta
+### Fase 2 — Operaciones de ingesta (implementada, ver §0.2)
 
 - Historial consultable de ejecuciones.
 - Detalle de resultado, duración, recuentos y errores.

@@ -6,7 +6,7 @@ from typing import Any, Optional
 from pymongo import ASCENDING, DESCENDING, MongoClient, GEOSPHERE
 from pymongo.collection import Collection
 
-from nomecontroles_api.domain.models import Camera, Incident, SourceStatus, SpeedControl
+from nomecontroles_api.domain.models import Camera, Incident, IngestionRun, SourceStatus, SpeedControl
 
 
 def _dt(value: Any) -> Optional[datetime]:
@@ -295,6 +295,54 @@ class MongoSourceStatusRepository:
                 doc[k] = _dt(doc.get(k))
             items.append(SourceStatus.model_validate(doc))
         return items
+
+
+def _run_from_doc(doc: dict[str, Any]) -> IngestionRun:
+    doc = dict(doc)
+    doc.pop("_id", None)
+    for key in ["startedAt", "finishedAt"]:
+        doc[key] = _dt(doc.get(key))
+    return IngestionRun.model_validate(doc)
+
+
+class MongoIngestionRunRepository:
+    def __init__(self, db):
+        self.col: Collection = db["ingestion_runs"]
+
+    def ensure_indexes(self) -> None:
+        self.col.create_index([("id", ASCENDING)], unique=True)
+        self.col.create_index([("sourceKey", ASCENDING), ("startedAt", DESCENDING)])
+        self.col.create_index([("status", ASCENDING), ("startedAt", DESCENDING)])
+
+    def save_run(self, run: IngestionRun) -> None:
+        doc = run.model_dump(mode="python")
+        self.col.update_one({"id": run.id}, {"$set": doc}, upsert=True)
+
+    def get_run(self, run_id: str) -> Optional[IngestionRun]:
+        doc = self.col.find_one({"id": run_id})
+        return _run_from_doc(doc) if doc else None
+
+    def list_runs(
+        self,
+        *,
+        source: Optional[str] = None,
+        status: Optional[str] = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[list[IngestionRun], int]:
+        query: dict[str, Any] = {}
+        if source:
+            query["sourceKey"] = source
+        if status:
+            query["status"] = status
+        total = self.col.count_documents(query)
+        cursor = (
+            self.col.find(query)
+            .sort([("startedAt", DESCENDING), ("_id", DESCENDING)])
+            .skip(offset)
+            .limit(limit)
+        )
+        return [_run_from_doc(doc) for doc in cursor], total
 
 
 def _escape_regex(value: str) -> str:

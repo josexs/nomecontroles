@@ -26,6 +26,7 @@ from nomecontroles_api.api.schemas import (
     ErrorEnvelope,
     HealthData,
     IncidentOut,
+    IngestionRunOut,
     Meta,
     PlaceOut,
     RouteOut,
@@ -33,6 +34,7 @@ from nomecontroles_api.api.schemas import (
     StatusData,
     camera_to_out,
     incident_to_out,
+    ingestion_run_to_out,
     place_to_out,
     route_to_out,
     speed_control_to_out,
@@ -49,17 +51,19 @@ from nomecontroles_api.domain.models import compute_freshness
 from nomecontroles_api.repositories.base import (
     CameraRepository,
     IncidentRepository,
+    IngestionRunRepository,
     SourceStatusRepository,
     SpeedControlRepository,
 )
 from nomecontroles_api.repositories.memory import (
     InMemoryCameraRepository,
     InMemoryIncidentRepository,
+    InMemoryIngestionRunRepository,
     InMemorySourceStatusRepository,
     InMemorySpeedControlRepository,
 )
 from nomecontroles_api.services.camera_ingestion import CameraIngestionService
-from nomecontroles_api.services.ingestion import IngestionService, _safe_error
+from nomecontroles_api.services.ingestion import AlreadyRunningError, IngestionService, _safe_error
 from nomecontroles_api.services.radar_ingestion import RadarIngestionService
 
 logger = logging.getLogger(__name__)
@@ -105,6 +109,7 @@ class Services:
         source_status_repo: SourceStatusRepository,
         ingestion: IngestionService,
         camera_ingestion: CameraIngestionService,
+        run_repo: IngestionRunRepository | None = None,
         speed_control_repo: SpeedControlRepository | None = None,
         radar_ingestion: RadarIngestionService | None = None,
         mongo_client=None,
@@ -113,6 +118,7 @@ class Services:
         self.camera_repo = camera_repo
         self.speed_control_repo = speed_control_repo
         self.source_status_repo = source_status_repo
+        self.run_repo = run_repo
         self.ingestion = ingestion
         self.camera_ingestion = camera_ingestion
         self.radar_ingestion = radar_ingestion
@@ -180,6 +186,7 @@ def build_services(app_settings: Settings) -> Services:
         from nomecontroles_api.repositories.mongo import (
             MongoCameraRepository,
             MongoIncidentRepository,
+            MongoIngestionRunRepository,
             MongoSourceStatusRepository,
             MongoSpeedControlRepository,
             create_mongo_client,
@@ -203,10 +210,12 @@ def build_services(app_settings: Settings) -> Services:
             camera_repo = MongoCameraRepository(db)
             speed_control_repo = MongoSpeedControlRepository(db)
             source_status_repo = MongoSourceStatusRepository(db)
+            run_repo = MongoIngestionRunRepository(db)
             incident_repo.ensure_indexes()
             camera_repo.ensure_indexes()
             speed_control_repo.ensure_indexes()
             source_status_repo.ensure_indexes()
+            run_repo.ensure_indexes()
             logger.info("storage.backend=mongodb db=%s", app_settings.mongodb_db)
             mongo_client = client
         except Exception:
@@ -220,6 +229,7 @@ def build_services(app_settings: Settings) -> Services:
         camera_repo = InMemoryCameraRepository()
         speed_control_repo = InMemorySpeedControlRepository()
         source_status_repo = InMemorySourceStatusRepository()
+        run_repo = InMemoryIngestionRunRepository()
         logger.info("storage.backend=memory")
         mongo_client = None
 
@@ -237,6 +247,7 @@ def build_services(app_settings: Settings) -> Services:
             source_status_repo=source_status_repo,
             adapter=adapter,
             stale_after_seconds=app_settings.dgt_incidents_stale_after_seconds,
+            run_repo=run_repo,
         )
         camera_adapter = DGTCameraAdapter(
             url=app_settings.dgt_cameras_url,
@@ -248,6 +259,7 @@ def build_services(app_settings: Settings) -> Services:
             source_status_repo=source_status_repo,
             adapter=camera_adapter,
             stale_after_seconds=app_settings.dgt_cameras_stale_after_seconds,
+            run_repo=run_repo,
         )
         radar_adapter = DGTRadarAdapter(
             url=app_settings.dgt_radars_url,
@@ -259,12 +271,14 @@ def build_services(app_settings: Settings) -> Services:
             source_status_repo=source_status_repo,
             adapter=radar_adapter,
             stale_after_seconds=app_settings.dgt_radars_stale_after_seconds,
+            run_repo=run_repo,
         )
         return Services(
             incident_repo=incident_repo,
             camera_repo=camera_repo,
             speed_control_repo=speed_control_repo,
             source_status_repo=source_status_repo,
+            run_repo=run_repo,
             ingestion=ingestion,
             camera_ingestion=camera_ingestion,
             radar_ingestion=radar_ingestion,
@@ -843,6 +857,35 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
             meta=Meta(generatedAt=now),
         )
 
+    @app.get("/api/v1/admin/runs", response_model=Envelope[list[IngestionRunOut]], tags=["admin"])
+    def admin_list_runs(
+        request: Request,
+        source: Optional[str] = Query(default=None, max_length=100, description="Filter by source key"),
+        status: Optional[str] = Query(default=None, description="Filter by run status: running | ok | error"),
+        limit: int = Query(default=20, ge=1, le=100),
+        offset: int = Query(default=0, ge=0),
+    ) -> Envelope[list[IngestionRunOut]]:
+        _require_admin(request)
+        if status is not None and status not in {"running", "ok", "error"}:
+            raise HTTPException(status_code=422, detail="Invalid status (expected running | ok | error)")
+        services = _services(request)
+        runs, total = services.run_repo.list_runs(source=source, status=status, limit=limit, offset=offset)
+        return Envelope(
+            data=[ingestion_run_to_out(r) for r in runs],
+            meta=Meta(generatedAt=_now(), total=total, limit=limit, offset=offset),
+        )
+
+    @app.get("/api/v1/admin/runs/{run_id}", response_model=Envelope[IngestionRunOut], tags=["admin"])
+    def admin_get_run(run_id: str, request: Request) -> Envelope[IngestionRunOut]:
+        _require_admin(request)
+        if len(run_id) > 128:
+            raise HTTPException(status_code=404, detail="Run not found")
+        services = _services(request)
+        run = services.run_repo.get_run(run_id)
+        if not run:
+            raise HTTPException(status_code=404, detail="Run not found")
+        return Envelope(data=ingestion_run_to_out(run), meta=Meta(generatedAt=_now()))
+
     @app.post("/api/v1/admin/ingest/dgt-incidents", response_model=Envelope[dict], tags=["admin"])
     def trigger_ingestion(request: Request, x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key")) -> Envelope[dict]:
         # Disabled by default. When enabled, requires a matching admin key.
@@ -853,7 +896,10 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         expected = app_settings.admin_ingest_key.encode("utf-8")
         if not hmac.compare_digest(provided, expected):
             raise HTTPException(status_code=403, detail="Forbidden")
-        result = _services(request).ingestion.run_dgt_incidents_once()
+        try:
+            result = _services(request).ingestion.run_dgt_incidents_once(trigger="manual")
+        except AlreadyRunningError:
+            raise HTTPException(status_code=409, detail="Ingestion already running for this source")
         return Envelope(data=result.model_dump(mode="json"), meta=Meta(generatedAt=_now()))
 
     @app.post("/api/v1/admin/ingest/dgt-cameras", response_model=Envelope[dict], tags=["admin"])
@@ -866,7 +912,10 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         expected = app_settings.admin_ingest_key.encode("utf-8")
         if not hmac.compare_digest(provided, expected):
             raise HTTPException(status_code=403, detail="Forbidden")
-        result = _services(request).camera_ingestion.run_dgt_cameras_once()
+        try:
+            result = _services(request).camera_ingestion.run_dgt_cameras_once(trigger="manual")
+        except AlreadyRunningError:
+            raise HTTPException(status_code=409, detail="Ingestion already running for this source")
         return Envelope(data=result.model_dump(mode="json"), meta=Meta(generatedAt=_now()))
 
     @app.post("/api/v1/admin/ingest/dgt-radars", response_model=Envelope[dict], tags=["admin"])
@@ -879,7 +928,51 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         expected = app_settings.admin_ingest_key.encode("utf-8")
         if not hmac.compare_digest(provided, expected):
             raise HTTPException(status_code=403, detail="Forbidden")
-        result = _services(request).radar_ingestion.run_dgt_radars_once()
+        try:
+            result = _services(request).radar_ingestion.run_dgt_radars_once(trigger="manual")
+        except AlreadyRunningError:
+            raise HTTPException(status_code=409, detail="Ingestion already running for this source")
         return Envelope(data=result.model_dump(mode="json"), meta=Meta(generatedAt=_now()))
+
+    # Manual triggers (Phase 2) only allow these sources: each maps to an
+    # existing ingestion service guarded by the same in-process exclusive
+    # lock as the periodic loops. No new execution path is invented and
+    # nothing outside the allowlist can be dispatched dynamically.
+    _MANUAL_TRIGGER_ALLOWLIST = {INCIDENTS_SOURCE_KEY, CAMERAS_SOURCE_KEY, RADARS_SOURCE_KEY}
+
+    @app.post("/api/v1/admin/ingest/{source_key}", response_model=Envelope[IngestionRunOut], tags=["admin"])
+    def admin_trigger_ingestion(source_key: str, request: Request) -> Envelope[IngestionRunOut]:
+        _require_admin(request)
+        if not _origin_allowed(request):
+            raise HTTPException(status_code=403, detail="Forbidden")
+        if source_key not in _MANUAL_TRIGGER_ALLOWLIST:
+            raise HTTPException(status_code=404, detail="Unknown source")
+        services = _services(request)
+        runners = {
+            INCIDENTS_SOURCE_KEY: services.ingestion.run_dgt_incidents_once,
+            CAMERAS_SOURCE_KEY: services.camera_ingestion.run_dgt_cameras_once,
+            RADARS_SOURCE_KEY: services.radar_ingestion.run_dgt_radars_once if services.radar_ingestion else None,
+        }
+        runner = runners[source_key]
+        if runner is None:  # pragma: no cover - wiring guarantees it
+            raise HTTPException(status_code=404, detail="Unknown source")
+        # The run id is generated here and handed to the service so the
+        # record can be identified unequivocally afterwards. Recording
+        # failures never interrupt the ingestion itself (they are only
+        # warned in the logs), so a missing record must surface as a
+        # controlled 500 — never as an older run from this source.
+        import uuid as _uuid
+
+        run_id = _uuid.uuid4().hex
+        try:
+            runner(trigger="manual", run_id=run_id)
+        except AlreadyRunningError:
+            raise HTTPException(status_code=409, detail="Ingestion already running for this source")
+        run = services.run_repo.get_run(run_id) if services.run_repo else None
+        if run is None:
+            logger.warning("admin.run_record_missing source=%s", source_key)
+            raise HTTPException(status_code=500, detail="Ingestion ran but its record is unavailable")
+        return Envelope(data=ingestion_run_to_out(run), meta=Meta(generatedAt=_now()))
+
 
     return app

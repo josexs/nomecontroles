@@ -1,11 +1,11 @@
 import { cookies } from "next/headers";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { Activity, Camera, Database, Gauge, Radio, ShieldCheck } from "lucide-react";
+import { Activity, Camera, Database, Gauge, Radio } from "lucide-react";
 import { AdminApiError, adminMe, adminOverview } from "@/lib/api";
 import { formatDateTime, timeAgo } from "@/lib/format";
 import { apiState, mongoState, sourceState, type AdminOverview as Overview } from "@/lib/status";
-import { LogoutButton } from "@/components/logout-button";
+import { AdminHeader } from "@/components/admin-header";
 import { StatusPill } from "@/components/status-pill";
 
 export const metadata = {
@@ -80,18 +80,7 @@ export default async function DashboardPage() {
 
   return (
     <main className="mx-auto w-full max-w-5xl px-4 py-6 sm:py-8">
-      <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-brand/15 text-brand">
-            <ShieldCheck className="h-5 w-5" aria-hidden="true" />
-          </span>
-          <div>
-            <h1 className="font-display text-xl font-semibold tracking-tight">Panel de operación</h1>
-            <p className="text-xs text-text-secondary">Estado real del sistema · {formatDateTime(overview.api.time)}</p>
-          </div>
-        </div>
-        <LogoutButton />
-      </header>
+      <AdminHeader title="Panel de operación" subtitle={`Estado real del sistema · ${formatDateTime(overview.api.time)}`} />
 
       <div className="grid gap-4 md:grid-cols-2">
         <Panel title="Estado general">

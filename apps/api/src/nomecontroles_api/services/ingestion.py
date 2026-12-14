@@ -8,10 +8,70 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from nomecontroles_api.adapters.dgt_datex2 import DGTDatex2IncidentAdapter, SOURCE_KEY, SOURCE_NAME, SOURCE_URL
-from nomecontroles_api.domain.models import SourceStatus, compute_freshness
-from nomecontroles_api.repositories.base import IncidentRepository, SourceStatusRepository
+from nomecontroles_api.domain.models import IngestionRun, RunTrigger, SourceStatus, compute_freshness
+from nomecontroles_api.repositories.base import IncidentRepository, IngestionRunRepository, SourceStatusRepository
 
 logger = logging.getLogger(__name__)
+
+
+class AlreadyRunningError(Exception):
+    """Raised when an ingestion starts while the same source is already running.
+
+    Callers that overlap by design (periodic loops) catch it and skip the
+    cycle; callers that require exclusivity (manual admin triggers) map it
+    to HTTP 409.
+    """
+
+
+def _new_run(
+    *,
+    source_key: str,
+    source_name: str,
+    trigger: RunTrigger,
+    started_at: datetime,
+    run_id: str | None = None,
+) -> IngestionRun:
+    import uuid as _uuid
+
+    return IngestionRun(
+        id=run_id or _uuid.uuid4().hex,
+        sourceKey=source_key,
+        sourceName=source_name,
+        trigger=trigger,
+        startedAt=started_at,
+    )
+
+
+def _save_run_quietly(run_repo: IngestionRunRepository | None, run: IngestionRun) -> None:
+    """Persist a run record without ever breaking the ingestion itself."""
+    if run_repo is None:
+        return
+    try:
+        run_repo.save_run(run)
+    except Exception as exc:
+        logger.warning(
+            "ingestion.run_record_failed source=%s error_type=%s",
+            run.sourceKey,
+            type(exc).__name__,
+        )
+
+
+def _finish_run_ok(run: IngestionRun, *, records: list, counts: dict, finished_at: datetime) -> None:
+    run.status = "ok"
+    run.finishedAt = finished_at
+    run.durationMs = int((finished_at - run.startedAt).total_seconds() * 1000)
+    run.recordsProcessed = len(records)
+    inserted = counts.get("inserted")
+    updated = counts.get("updated")
+    run.recordsInserted = inserted if isinstance(inserted, int) else None
+    run.recordsUpdated = updated if isinstance(updated, int) else None
+
+
+def _finish_run_error(run: IngestionRun, exc: Exception, finished_at: datetime) -> None:
+    run.status = "error"
+    run.finishedAt = finished_at
+    run.durationMs = int((finished_at - run.startedAt).total_seconds() * 1000)
+    run.error = _safe_error(exc)
 
 
 class IngestionService:
@@ -22,31 +82,26 @@ class IngestionService:
         source_status_repo: SourceStatusRepository,
         adapter: DGTDatex2IncidentAdapter,
         stale_after_seconds: int = 300,
+        run_repo: Optional[IngestionRunRepository] = None,
     ) -> None:
         self.incident_repo = incident_repo
         self.source_status_repo = source_status_repo
         self.adapter = adapter
         self.stale_after_seconds = stale_after_seconds
+        self.run_repo = run_repo
         self._lock = threading.Lock()
 
-    def run_dgt_incidents_once(self) -> SourceStatus:
+    def run_dgt_incidents_once(self, *, trigger: RunTrigger = "scheduled", run_id: str | None = None) -> SourceStatus:
         if not self._lock.acquire(blocking=False):
-            existing = self.source_status_repo.get(SOURCE_KEY)
-            if existing:
-                logger.info("ingestion.skip source=%s reason=already_running", SOURCE_KEY)
-                return existing
-            return SourceStatus(
-                sourceKey=SOURCE_KEY,
-                name=SOURCE_NAME,
-                url=SOURCE_URL,
-                freshness="unavailable",
-                staleAfterSeconds=self.stale_after_seconds,
-                lastError="Ingestion already running",
-                lastRunStatus="error",
-            )
+            logger.info("ingestion.skip source=%s reason=already_running", SOURCE_KEY)
+            raise AlreadyRunningError(SOURCE_KEY)
 
         started = time.monotonic()
         attempt_at = datetime.now(timezone.utc)
+        run = _new_run(
+            source_key=SOURCE_KEY, source_name=SOURCE_NAME, trigger=trigger, started_at=attempt_at, run_id=run_id
+        )
+        _save_run_quietly(self.run_repo, run)
         try:
             logger.info("ingestion.start source=%s", SOURCE_KEY)
             last_exc: Exception | None = None
@@ -79,6 +134,9 @@ class IngestionService:
                 len(seen_ids),
             )
             duration_ms = int((time.monotonic() - started) * 1000)
+            finished_at = datetime.now(timezone.utc)
+            _finish_run_ok(run, records=incidents, counts=counts, finished_at=finished_at)
+            _save_run_quietly(self.run_repo, run)
 
             status = SourceStatus(
                 sourceKey=SOURCE_KEY,
@@ -109,6 +167,9 @@ class IngestionService:
             return status
         except Exception as exc:
             duration_ms = int((time.monotonic() - started) * 1000)
+            finished_at = datetime.now(timezone.utc)
+            _finish_run_error(run, exc, finished_at)
+            _save_run_quietly(self.run_repo, run)
             prev = self.source_status_repo.get(SOURCE_KEY)
             status = SourceStatus(
                 sourceKey=SOURCE_KEY,
@@ -146,7 +207,11 @@ class IngestionService:
         interval = max(10, int(interval_seconds))
         logger.info("ingestion.loop.start source=%s interval_seconds=%s", SOURCE_KEY, interval)
         while True:
-            await asyncio.to_thread(self.run_dgt_incidents_once)
+            try:
+                await asyncio.to_thread(self.run_dgt_incidents_once)
+            except AlreadyRunningError:
+                # Overlap with a manual trigger: skip this cycle, keep polling.
+                logger.info("ingestion.skip source=%s reason=already_running", SOURCE_KEY)
             if stop_event is not None:
                 try:
                     await asyncio.wait_for(stop_event.wait(), timeout=interval)

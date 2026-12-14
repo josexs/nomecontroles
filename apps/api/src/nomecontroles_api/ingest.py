@@ -5,6 +5,7 @@ import asyncio
 import sys
 
 from nomecontroles_api.api.app import build_services
+from nomecontroles_api.services.ingestion import AlreadyRunningError
 from nomecontroles_api.core.config import settings
 from nomecontroles_api.core.logging import setup_logging
 
@@ -68,7 +69,7 @@ def check_db() -> int:
             "database": settings.mongodb_db,
             "collections": {
                 name: db[name].estimated_document_count()
-                for name in ("incidents", "cameras", "speed_controls", "source_status")
+                for name in ("incidents", "cameras", "speed_controls", "source_status", "ingestion_runs")
             },
         }
         print(json.dumps(report, indent=2))
@@ -116,7 +117,13 @@ def main(argv: list[str] | None = None) -> int:
             run_once = svc.run_dgt_cameras_once if args.cameras else svc.run_dgt_incidents_once
 
         if args.once:
-            status = run_once()
+            try:
+                status = run_once()
+            except AlreadyRunningError:
+                # Only reachable if another thread in this process holds the
+                # source lock (the CLI runs a single shot in one process).
+                print('{"skipped": "already_running"}')
+                return 0
             print(status.model_dump_json(indent=2))
             return 0
 

@@ -5,7 +5,7 @@ from typing import Any, Generic, Optional, TypeVar
 
 from pydantic import BaseModel, Field
 
-from nomecontroles_api.domain.models import Camera, Freshness, Incident, Place, RoutePath, SourceStatus, SpeedControl
+from nomecontroles_api.domain.models import Camera, Freshness, Incident, IngestionRun, Place, RoutePath, SourceStatus, SpeedControl
 
 T = TypeVar("T")
 
@@ -269,6 +269,40 @@ class AdminCountsData(BaseModel):
     incidents: int
     cameras: int
     speedControls: int
+
+
+class IngestionRunOut(BaseModel):
+    """One recorded ingestion execution. Only persisted, observed data."""
+
+    id: str
+    sourceKey: str
+    sourceName: str
+    trigger: str
+    startedAt: datetime
+    finishedAt: Optional[datetime] = None
+    durationMs: Optional[int] = None
+    status: str
+    recordsProcessed: Optional[int] = None
+    recordsInserted: Optional[int] = None
+    recordsUpdated: Optional[int] = None
+    error: Optional[str] = None
+
+
+def ingestion_run_to_out(run: IngestionRun) -> IngestionRunOut:
+    return IngestionRunOut(
+        id=run.id,
+        sourceKey=run.sourceKey,
+        sourceName=run.sourceName,
+        trigger=run.trigger,
+        startedAt=run.startedAt,
+        finishedAt=run.finishedAt,
+        durationMs=run.durationMs,
+        status=run.status,
+        recordsProcessed=run.recordsProcessed,
+        recordsInserted=run.recordsInserted,
+        recordsUpdated=run.recordsUpdated,
+        error=run.error,
+    )
 
 
 class AdminOverviewData(BaseModel):

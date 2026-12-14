@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Optional, Protocol
 
-from nomecontroles_api.domain.models import Camera, Incident, SourceStatus, SpeedControl
+from nomecontroles_api.domain.models import Camera, Incident, IngestionRun, SourceStatus, SpeedControl
 
 
 class IncidentRepository(Protocol):
@@ -89,4 +89,24 @@ class SpeedControlRepository(Protocol):
 
     def count(self) -> int:
         """Total records in the collection (no filter)."""
+        ...
+
+
+class IngestionRunRepository(Protocol):
+    def save_run(self, run: IngestionRun) -> None:
+        """Insert a new run or replace the stored record with the same id."""
+        ...
+
+    def get_run(self, run_id: str) -> Optional[IngestionRun]:
+        ...
+
+    def list_runs(
+        self,
+        *,
+        source: Optional[str] = None,
+        status: Optional[str] = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[list[IngestionRun], int]:
+        """Newest first. Returns (page, total matching)."""
         ...

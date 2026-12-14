@@ -177,6 +177,36 @@ class SourceStatus(BaseModel):
     staleAfterSeconds: int = 300
 
 
+RunStatus = Literal["running", "ok", "error"]
+RunTrigger = Literal["scheduled", "manual"]
+
+
+class IngestionRun(BaseModel):
+    """One recorded ingestion execution (Phase 2 history).
+
+    Only what the ingestion services actually observe is stored: no
+    invented fields, no reconstructed results. A run is recorded as
+    ``running`` when it starts and updated to its final status only when
+    it really finishes (success or failure). ``error`` is sanitized at
+    write time (see ``_safe_error``), never a raw exception message.
+    Skipped records are not reported by the adapters, so no such counter
+    exists here by design.
+    """
+
+    id: str
+    sourceKey: str
+    sourceName: str
+    trigger: RunTrigger = "scheduled"
+    startedAt: datetime
+    finishedAt: Optional[datetime] = None
+    durationMs: Optional[int] = None
+    status: RunStatus = "running"
+    recordsProcessed: Optional[int] = None
+    recordsInserted: Optional[int] = None
+    recordsUpdated: Optional[int] = None
+    error: Optional[str] = None
+
+
 def compute_freshness(
     *,
     last_success_at: Optional[datetime],

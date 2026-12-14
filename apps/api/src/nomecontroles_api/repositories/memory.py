@@ -4,7 +4,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from typing import Optional
 
-from nomecontroles_api.domain.models import Camera, Incident, SourceStatus, SpeedControl
+from nomecontroles_api.domain.models import Camera, Incident, IngestionRun, SourceStatus, SpeedControl
 
 
 def _match_text(items: list, q: Optional[str], fields: list[str]) -> list:
@@ -215,3 +215,33 @@ class InMemorySpeedControlRepository:
 
     def count(self) -> int:
         return len(self._items)
+
+
+class InMemoryIngestionRunRepository:
+    def __init__(self) -> None:
+        self._items: dict[str, IngestionRun] = {}  # key: run id
+
+    def save_run(self, run: IngestionRun) -> None:
+        self._items[run.id] = deepcopy(run)
+
+    def get_run(self, run_id: str) -> Optional[IngestionRun]:
+        run = self._items.get(run_id)
+        return deepcopy(run) if run else None
+
+    def list_runs(
+        self,
+        *,
+        source: Optional[str] = None,
+        status: Optional[str] = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[list[IngestionRun], int]:
+        items = list(self._items.values())
+        if source:
+            items = [r for r in items if r.sourceKey == source]
+        if status:
+            items = [r for r in items if r.status == status]
+        # Newest first (stable: equal timestamps keep insertion order).
+        items.sort(key=lambda r: r.startedAt, reverse=True)
+        total = len(items)
+        return [deepcopy(r) for r in items[offset : offset + limit]], total
