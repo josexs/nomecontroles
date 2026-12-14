@@ -896,7 +896,10 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         expected = app_settings.admin_ingest_key.encode("utf-8")
         if not hmac.compare_digest(provided, expected):
             raise HTTPException(status_code=403, detail="Forbidden")
-        result = _services(request).ingestion.run_dgt_incidents_once(trigger="manual")
+        try:
+            result = _services(request).ingestion.run_dgt_incidents_once(trigger="manual")
+        except AlreadyRunningError:
+            raise HTTPException(status_code=409, detail="Ingestion already running for this source")
         return Envelope(data=result.model_dump(mode="json"), meta=Meta(generatedAt=_now()))
 
     @app.post("/api/v1/admin/ingest/dgt-cameras", response_model=Envelope[dict], tags=["admin"])
@@ -909,7 +912,10 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         expected = app_settings.admin_ingest_key.encode("utf-8")
         if not hmac.compare_digest(provided, expected):
             raise HTTPException(status_code=403, detail="Forbidden")
-        result = _services(request).camera_ingestion.run_dgt_cameras_once(trigger="manual")
+        try:
+            result = _services(request).camera_ingestion.run_dgt_cameras_once(trigger="manual")
+        except AlreadyRunningError:
+            raise HTTPException(status_code=409, detail="Ingestion already running for this source")
         return Envelope(data=result.model_dump(mode="json"), meta=Meta(generatedAt=_now()))
 
     @app.post("/api/v1/admin/ingest/dgt-radars", response_model=Envelope[dict], tags=["admin"])
@@ -922,7 +928,10 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         expected = app_settings.admin_ingest_key.encode("utf-8")
         if not hmac.compare_digest(provided, expected):
             raise HTTPException(status_code=403, detail="Forbidden")
-        result = _services(request).radar_ingestion.run_dgt_radars_once(trigger="manual")
+        try:
+            result = _services(request).radar_ingestion.run_dgt_radars_once(trigger="manual")
+        except AlreadyRunningError:
+            raise HTTPException(status_code=409, detail="Ingestion already running for this source")
         return Envelope(data=result.model_dump(mode="json"), meta=Meta(generatedAt=_now()))
 
     # Manual triggers (Phase 2) only allow these sources: each maps to an
@@ -947,19 +956,23 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         runner = runners[source_key]
         if runner is None:  # pragma: no cover - wiring guarantees it
             raise HTTPException(status_code=404, detail="Unknown source")
+        # The run id is generated here and handed to the service so the
+        # record can be identified unequivocally afterwards. Recording
+        # failures never interrupt the ingestion itself (they are only
+        # warned in the logs), so a missing record must surface as a
+        # controlled 500 — never as an older run from this source.
+        import uuid as _uuid
+
+        run_id = _uuid.uuid4().hex
         try:
-            runner(trigger="manual")
+            runner(trigger="manual", run_id=run_id)
         except AlreadyRunningError:
             raise HTTPException(status_code=409, detail="Ingestion already running for this source")
-        # The service holds its exclusive lock for the whole synchronous
-        # run (including run recording), so no other run of this source
-        # could finish in between: the newest record is ours.
-        runs, _ = services.run_repo.list_runs(source=source_key, limit=1, offset=0)
-        if not runs:
-            # Recording failed silently (already warned in logs): the
-            # ingestion itself ran, but there is no run to return.
+        run = services.run_repo.get_run(run_id) if services.run_repo else None
+        if run is None:
+            logger.warning("admin.run_record_missing source=%s", source_key)
             raise HTTPException(status_code=500, detail="Ingestion ran but its record is unavailable")
-        return Envelope(data=ingestion_run_to_out(runs[0]), meta=Meta(generatedAt=_now()))
+        return Envelope(data=ingestion_run_to_out(run), meta=Meta(generatedAt=_now()))
 
 
     return app

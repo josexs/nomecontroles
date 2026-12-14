@@ -38,7 +38,7 @@ apps/
 | POST | `/api/v1/admin/logout` | no (idempotente) | Revoca sesión |
 | GET | `/api/v1/admin/me` | sesión | Sesión actual |
 | GET | `/api/v1/admin/overview` | sesión | API + Mongo + fuentes + recuentos |
-| POST | `/api/v1/admin/ingest/*` | `X-Admin-Key` | Triggers manuales preexistentes (sin cambios; fuera de Fase 1) |
+| POST | `/api/v1/admin/ingest/*` | `X-Admin-Key` | Triggers manuales preexistentes (registran `manual`; `409` si ya hay ejecución en curso) |
 
 ### Dashboard (datos 100 % reales)
 
@@ -85,6 +85,7 @@ Las tres (`dgt_incidents_v37`, `dgt_cameras_v37`, `dgt_radars_v1`): reutilizan l
 
 - Cada servicio mantiene su `threading.Lock` en proceso (no bloqueante). Una segunda ejecución concurrente de la misma fuente **no se ejecuta**: el servicio lanza `AlreadyRunningError`; los bucles periódicos la capturan y saltan el ciclo; el endpoint manual la traduce a **`409`**. El frontend nunca es la garantía (también deshabilita el botón).
 - Una ejecución se registra como `running` al empezar y solo pasa a `ok`/`error` al terminar de verdad (con contadores o error sanitizado).
+- La ejecución lanzada por `POST /ingest/{source_key}` se identifica por un id generado en la petición: si su registro exacto no puede recuperarse se devuelve un `500` controlado, nunca una ejecución anterior.
 - **Limitación:** la exclusión es en proceso (válida con un único worker). Con múltiples workers habría que añadir un lock externo; documentado, no implementado (coste cero).
 
 ### Persistencia

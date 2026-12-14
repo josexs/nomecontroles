@@ -284,6 +284,157 @@ def test_trigger_concurrent_rejected_with_409():
         assert res.status_code == 200
 
 
+# --- run identity: never return a previous execution ------------------------
+
+
+def _seed_old_run(client: TestClient) -> str:
+    repo = client.app.state.services.run_repo
+    old = _run(99, INCIDENTS, "ok")
+    repo.save_run(old)
+    return old.id
+
+
+def test_trigger_never_returns_stale_run_when_recording_fails():
+    app = _make_app()
+    with TestClient(app) as client:
+        _login(client)
+        old_id = _seed_old_run(client)
+        services = client.app.state.services
+        services.ingestion.adapter = _StubAdapter([_incident(1)])
+
+        def _boom(run):
+            raise RuntimeError("db down")
+
+        services.run_repo.save_run = _boom  # type: ignore[method-assign]
+        res = client.post(f"/api/v1/admin/ingest/{INCIDENTS}")
+        assert res.status_code == 500
+        assert old_id not in res.text
+        # The ingestion itself was not interrupted by the recording failure.
+        assert services.ingestion.adapter.calls == 1
+
+
+def test_trigger_recovers_when_only_initial_save_fails():
+    app = _make_app()
+    with TestClient(app) as client:
+        _login(client)
+        old_id = _seed_old_run(client)
+        services = client.app.state.services
+        services.ingestion.adapter = _StubAdapter([_incident(1), _incident(2)])
+        real_save = services.run_repo.save_run
+        calls: list[str] = []
+
+        def _flaky_first(run):
+            calls.append(run.id)
+            if len(calls) == 1:
+                raise RuntimeError("db down")
+            return real_save(run)
+
+        services.run_repo.save_run = _flaky_first  # type: ignore[method-assign]
+        res = client.post(f"/api/v1/admin/ingest/{INCIDENTS}")
+        assert res.status_code == 200
+        data = res.json()["data"]
+        assert data["id"] != old_id
+        assert data["status"] == "ok"
+        assert data["trigger"] == "manual"
+        assert data["recordsProcessed"] == 2
+        # The exact new record is retrievable afterwards.
+        assert client.get(f"/api/v1/admin/runs/{data['id']}").status_code == 200
+
+
+def test_trigger_returns_running_record_when_only_final_save_fails():
+    app = _make_app()
+    with TestClient(app) as client:
+        _login(client)
+        old_id = _seed_old_run(client)
+        services = client.app.state.services
+        services.ingestion.adapter = _StubAdapter([_incident(1)])
+        real_save = services.run_repo.save_run
+        calls: list[str] = []
+
+        def _flaky_after_first(run):
+            calls.append(run.id)
+            if len(calls) > 1:
+                raise RuntimeError("db down")
+            return real_save(run)
+
+        services.run_repo.save_run = _flaky_after_first  # type: ignore[method-assign]
+        res = client.post(f"/api/v1/admin/ingest/{INCIDENTS}")
+        # The exact record exists (initial save succeeded); its completion
+        # could not be recorded, so it honestly reports "running".
+        assert res.status_code == 200
+        data = res.json()["data"]
+        assert data["id"] != old_id
+        assert data["status"] == "running"
+        assert data["finishedAt"] is None
+
+
+# --- legacy X-Admin-Key triggers ------------------------------------------------
+
+LEGACY_PATHS = {
+    INCIDENTS: ("/api/v1/admin/ingest/dgt-incidents", "ingestion"),
+    CAMERAS: ("/api/v1/admin/ingest/dgt-cameras", "camera_ingestion"),
+    RADARS: ("/api/v1/admin/ingest/dgt-radars", "radar_ingestion"),
+}
+
+
+def _make_legacy_app(**overrides):
+    base = dict(ADMIN_INGEST_ENABLED=True, ADMIN_INGEST_KEY="secret")
+    base.update(overrides)
+    return _make_app(**base)
+
+
+def _legacy_headers(key="secret"):
+    return {"X-Admin-Key": key}
+
+
+def test_legacy_triggers_reject_unknown_key_and_unconfigured():
+    for source, (path, _attr) in LEGACY_PATHS.items():
+        app = _make_legacy_app()
+        with TestClient(app) as client:
+            assert client.post(path, headers=_legacy_headers("wrong")).status_code == 403, source
+            assert client.post(path).status_code == 403, source
+    for source, (path, _attr) in LEGACY_PATHS.items():
+        app = _make_app()  # trigger not configured
+        with TestClient(app) as client:
+            assert client.post(path, headers=_legacy_headers()).status_code == 404, source
+
+
+def test_legacy_triggers_reject_concurrent_with_409():
+    for source, (path, attr) in LEGACY_PATHS.items():
+        app = _make_legacy_app()
+        with TestClient(app) as client:
+            service = getattr(client.app.state.services, attr)
+            assert service._lock.acquire(blocking=False)
+            try:
+                res = client.post(path, headers=_legacy_headers())
+                assert res.status_code == 409, source
+                assert "already running" in res.text
+            finally:
+                service._lock.release()
+
+
+def test_legacy_triggers_normal_execution_preserved():
+    for source, (path, attr) in LEGACY_PATHS.items():
+        app = _make_legacy_app()
+        with TestClient(app) as client:
+            _login(client)
+            services = client.app.state.services
+            adapter = _StubAdapter([])
+            if source == INCIDENTS:
+                services.ingestion.adapter = adapter
+            elif source == CAMERAS:
+                services.camera_ingestion.adapter = adapter
+            else:
+                services.radar_ingestion.adapter = adapter
+            res = client.post(path, headers=_legacy_headers())
+            assert res.status_code == 200, source
+            assert res.json()["data"]["lastRunStatus"] == "ok"
+            runs, total = services.run_repo.list_runs(source=source)
+            assert total == 1, source
+            assert runs[0].trigger == "manual"
+            assert services.run_repo.get_run(runs[0].id) is not None
+
+
 def test_service_contention_raises_and_loop_skips():
     import asyncio
 

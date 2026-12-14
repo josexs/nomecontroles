@@ -23,11 +23,18 @@ class AlreadyRunningError(Exception):
     """
 
 
-def _new_run(*, source_key: str, source_name: str, trigger: RunTrigger, started_at: datetime) -> IngestionRun:
+def _new_run(
+    *,
+    source_key: str,
+    source_name: str,
+    trigger: RunTrigger,
+    started_at: datetime,
+    run_id: str | None = None,
+) -> IngestionRun:
     import uuid as _uuid
 
     return IngestionRun(
-        id=_uuid.uuid4().hex,
+        id=run_id or _uuid.uuid4().hex,
         sourceKey=source_key,
         sourceName=source_name,
         trigger=trigger,
@@ -84,14 +91,16 @@ class IngestionService:
         self.run_repo = run_repo
         self._lock = threading.Lock()
 
-    def run_dgt_incidents_once(self, *, trigger: RunTrigger = "scheduled") -> SourceStatus:
+    def run_dgt_incidents_once(self, *, trigger: RunTrigger = "scheduled", run_id: str | None = None) -> SourceStatus:
         if not self._lock.acquire(blocking=False):
             logger.info("ingestion.skip source=%s reason=already_running", SOURCE_KEY)
             raise AlreadyRunningError(SOURCE_KEY)
 
         started = time.monotonic()
         attempt_at = datetime.now(timezone.utc)
-        run = _new_run(source_key=SOURCE_KEY, source_name=SOURCE_NAME, trigger=trigger, started_at=attempt_at)
+        run = _new_run(
+            source_key=SOURCE_KEY, source_name=SOURCE_NAME, trigger=trigger, started_at=attempt_at, run_id=run_id
+        )
         _save_run_quietly(self.run_repo, run)
         try:
             logger.info("ingestion.start source=%s", SOURCE_KEY)
