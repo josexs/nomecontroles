@@ -8,7 +8,7 @@ export function apiBaseUrl(): string {
 
 export class AdminApiError extends Error {
   readonly status: number;
-  readonly code: "unauthorized" | "forbidden" | "rate_limited" | "unavailable" | "http";
+  readonly code: "unauthorized" | "forbidden" | "rate_limited" | "conflict" | "not_found" | "unavailable" | "http";
 
   constructor(status: number, code: AdminApiError["code"], message: string) {
     super(message);
@@ -17,7 +17,12 @@ export class AdminApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit, cookie?: string): Promise<T> {
+interface Envelope<T> {
+  data: T;
+  meta: { generatedAt: string; total: number | null; limit: number | null; offset: number | null };
+}
+
+async function requestEnvelope<T>(path: string, init?: RequestInit, cookie?: string): Promise<Envelope<T>> {
   let res: Response;
   try {
     res = await fetch(`${apiBaseUrl()}${path}`, {
@@ -37,11 +42,17 @@ async function request<T>(path: string, init?: RequestInit, cookie?: string): Pr
   }
   if (res.status === 401) throw new AdminApiError(401, "unauthorized", "Sesión no válida");
   if (res.status === 403) throw new AdminApiError(403, "forbidden", "Acceso denegado");
+  if (res.status === 404) throw new AdminApiError(404, "not_found", "Registro no encontrado");
+  if (res.status === 409) throw new AdminApiError(409, "conflict", "Ya hay una ingesta en curso para esta fuente");
   if (res.status === 429) throw new AdminApiError(429, "rate_limited", "Demasiados intentos. Espera unos minutos.");
   if (res.status === 503) throw new AdminApiError(503, "unavailable", "Administración no disponible");
   if (!res.ok) throw new AdminApiError(res.status, "http", "La API devolvió un error");
-  const body = (await res.json()) as { data: T };
-  return body.data;
+  const body = (await res.json()) as Envelope<T>;
+  return body;
+}
+
+async function request<T>(path: string, init?: RequestInit, cookie?: string): Promise<T> {
+  return (await requestEnvelope<T>(path, init, cookie)).data;
 }
 
 export function adminLogin(username: string, password: string): Promise<{ username: string }> {
@@ -61,4 +72,56 @@ export function adminMe(cookie?: string): Promise<{ username: string }> {
 
 export function adminOverview(cookie?: string): Promise<AdminOverview> {
   return request<AdminOverview>("/api/v1/admin/overview", undefined, cookie);
+}
+
+export interface AdminRun {
+  id: string;
+  sourceKey: string;
+  sourceName: string;
+  trigger: "scheduled" | "manual" | string;
+  startedAt: string;
+  finishedAt: string | null;
+  durationMs: number | null;
+  status: "running" | "ok" | "error" | string;
+  recordsProcessed: number | null;
+  recordsInserted: number | null;
+  recordsUpdated: number | null;
+  error: string | null;
+}
+
+export interface AdminRunsPage {
+  runs: AdminRun[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export async function adminRuns(params?: {
+  source?: string;
+  status?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<AdminRunsPage> {
+  const query = new URLSearchParams();
+  if (params?.source) query.set("source", params.source);
+  if (params?.status) query.set("status", params.status);
+  query.set("limit", String(params?.limit ?? 20));
+  query.set("offset", String(params?.offset ?? 0));
+  const envelope = await requestEnvelope<AdminRun[]>(`/api/v1/admin/runs?${query.toString()}`);
+  return {
+    runs: envelope.data,
+    total: envelope.meta.total ?? 0,
+    limit: envelope.meta.limit ?? params?.limit ?? 20,
+    offset: envelope.meta.offset ?? params?.offset ?? 0,
+  };
+}
+
+export function adminRun(id: string): Promise<AdminRun> {
+  return request<AdminRun>(`/api/v1/admin/runs/${encodeURIComponent(id)}`);
+}
+
+export function adminTriggerIngest(sourceKey: string): Promise<AdminRun> {
+  return request<AdminRun>(`/api/v1/admin/ingest/${encodeURIComponent(sourceKey)}`, {
+    method: "POST",
+  });
 }

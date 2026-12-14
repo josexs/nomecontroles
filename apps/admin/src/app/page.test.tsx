@@ -20,6 +20,7 @@ vi.mock("next/headers", () => ({
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
+  usePathname: () => "/",
   redirect: (url: string) => {
     const err = new Error(`NEXT_REDIRECT ${url}`);
     (err as Error & { digest?: string }).digest = "NEXT_REDIRECT";
