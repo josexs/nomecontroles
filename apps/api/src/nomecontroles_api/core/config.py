@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import ClassVar
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -112,6 +112,17 @@ class Settings(BaseSettings):
     # The value itself is never logged, rendered or returned (see
     # REDACTED_FIELDS); generate one with e.g. ``openssl rand -hex 32``.
     proxy_origin_secret: str = Field(default="", alias="PROXY_ORIGIN_SECRET")
+
+    @field_validator("cors_origins")
+    @classmethod
+    def _validate_cors_origins(cls, v: str) -> str:
+        origins = [o.strip() for o in v.split(",") if o.strip()]
+        if any(o == "*" for o in origins):
+            raise ValueError(
+                "CORS_ORIGINS must not contain '*' because credentialed admin requests are enabled; "
+                "set explicit allowed origins instead."
+            )
+        return v
 
     def cors_origins_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

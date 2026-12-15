@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from fastapi.testclient import TestClient
 
 from nomecontroles_api.api.app import create_app
@@ -207,3 +209,16 @@ def test_lifespan_waits_for_polling_tasks_before_mongo_close(monkeypatch):
         pass
 
     assert waited["count"] == 1
+
+
+def test_cors_origins_reject_wildcard_with_credentials():
+    from pydantic import ValidationError
+    from nomecontroles_api.core.config import Settings
+
+    with pytest.raises(ValidationError) as exc:
+        Settings(CORS_ORIGINS="*")
+    assert "CORS_ORIGINS must not contain '*'" in str(exc.value)
+
+    # Explicit origins remain valid.
+    s = Settings(CORS_ORIGINS="https://admin.example.com,https://web.example.com")
+    assert s.cors_origins_list() == ["https://admin.example.com", "https://web.example.com"]

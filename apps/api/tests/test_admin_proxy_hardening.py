@@ -283,10 +283,20 @@ def test_ingest_endpoints_are_no_store_without_running_ingestion():
         assert res.status_code == 401
         _assert_no_store(res)
         assert _login(client).status_code == 200
+        # Disabled by policy (default) -> 403, still no-store.
         res = client.post("/api/v1/admin/ingest/unknown-source")
-        assert res.status_code == 404
+        assert res.status_code == 403
+        assert res.json()["error"]["message"] == "Manual ingestion is disabled"
         _assert_no_store(res)
         # Legacy key-gated trigger, disabled by default -> 404, still no-store.
         res = client.post("/api/v1/admin/ingest/dgt-incidents")
+        assert res.status_code == 404
+        _assert_no_store(res)
+
+    # When enabled, unknown source is rejected with 404 and no-store.
+    app = _make_app(ADMIN_INGEST_ENABLED=True)
+    with TestClient(app) as client:
+        assert _login(client).status_code == 200
+        res = client.post("/api/v1/admin/ingest/unknown-source")
         assert res.status_code == 404
         _assert_no_store(res)

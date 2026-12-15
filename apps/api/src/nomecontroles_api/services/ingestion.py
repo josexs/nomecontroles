@@ -90,6 +90,7 @@ class IngestionService:
         self.stale_after_seconds = stale_after_seconds
         self.run_repo = run_repo
         self._lock = threading.Lock()
+        self.last_run: IngestionRun | None = None
 
     def run_dgt_incidents_once(self, *, trigger: RunTrigger = "scheduled", run_id: str | None = None) -> SourceStatus:
         if not self._lock.acquire(blocking=False):
@@ -101,6 +102,7 @@ class IngestionService:
         run = _new_run(
             source_key=SOURCE_KEY, source_name=SOURCE_NAME, trigger=trigger, started_at=attempt_at, run_id=run_id
         )
+        self.last_run = run
         _save_run_quietly(self.run_repo, run)
         try:
             logger.info("ingestion.start source=%s", SOURCE_KEY)
@@ -144,6 +146,7 @@ class IngestionService:
             duration_ms = int((time.monotonic() - started) * 1000)
             finished_at = datetime.now(timezone.utc)
             _finish_run_ok(run, records=incidents, counts=counts, finished_at=finished_at)
+            self.last_run = run
             _save_run_quietly(self.run_repo, run)
 
             status = SourceStatus(
@@ -177,6 +180,7 @@ class IngestionService:
             duration_ms = int((time.monotonic() - started) * 1000)
             finished_at = datetime.now(timezone.utc)
             _finish_run_error(run, exc, finished_at)
+            self.last_run = run
             _save_run_quietly(self.run_repo, run)
             prev = self.source_status_repo.get(SOURCE_KEY)
             status = SourceStatus(

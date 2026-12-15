@@ -169,11 +169,18 @@ class MongoIncidentRepository:
                 query["resolvedAt"] = None
                 # status is pinned by the base query when given; the $ne
                 # branch below stays correct either way (uniform conjunction).
-                query["$or"] = [
+                unseen_or = [
                     {"status": {"$ne": "active"}},
                     {"observedAt": None},
                     {"observedAt": {"$lt": fresh_cutoff}},
                 ]
+                # Preserve an existing $or (e.g. text search from _apply_text_query)
+                # by composing both conditions explicitly.
+                if "$or" in query:
+                    existing_or = query.pop("$or")
+                    query.setdefault("$and", []).extend([{"$or": existing_or}, {"$or": unseen_or}])
+                else:
+                    query["$or"] = unseen_or
             elif lifecycle == "resolved":
                 # Inclusive lower bound: exactly 90 days is still resolved.
                 query["resolvedAt"] = {"$gte": historic_cutoff}
@@ -203,24 +210,6 @@ class MongoIncidentRepository:
 
     def count(self) -> int:
         return self.col.count_documents({})
-
-    def mark_missing_as_cleared(self, source_key: str, seen_source_ids: set[str], observed_at: datetime) -> int:
-        res = self.col.update_many(
-            {
-                "raw.sourceKey": source_key,
-                "status": "active",
-                "sourceId": {"$nin": list(seen_source_ids)},
-            },
-            {
-                "$set": {
-                    "status": "cleared",
-                    "freshness": "stale",
-                    "updatedAt": observed_at,
-                    "raw.clearedBy": "missing_from_feed",
-                }
-            },
-        )
-        return res.modified_count
 
 
 def _camera_doc(camera: Camera) -> dict[str, Any]:

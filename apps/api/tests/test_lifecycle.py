@@ -199,3 +199,13 @@ def test_old_record_shape_computes_unseen_and_new_record_current():
         compute_lifecycle(status=fresh.status, observed_at=fresh.observedAt, resolved_at=fresh.resolvedAt, now=NOW)
         == "current"
     )
+
+
+def test_recent_scheduled_or_unknown_are_not_current():
+    # B2 decision: only active observations can be "current". Recent scheduled/
+    # unknown incidents remain "unseen" (not resolved, not actively current).
+    recent = NOW - timedelta(minutes=1)
+    assert compute_lifecycle(status="scheduled", observed_at=recent, resolved_at=None, now=NOW) == "unseen"
+    assert compute_lifecycle(status="unknown", observed_at=recent, resolved_at=None, now=NOW) == "unseen"
+    # Active remains current when fresh.
+    assert compute_lifecycle(status="active", observed_at=recent, resolved_at=None, now=NOW) == "current"

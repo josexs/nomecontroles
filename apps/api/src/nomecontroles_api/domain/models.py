@@ -273,6 +273,11 @@ def compute_lifecycle(
     does not count as an explicit confirmation. Missing or naive dates are
     handled defensively: absent ``observed_at`` can never be ``current``,
     naive datetimes are read as UTC.
+
+    Only ``status == "active"`` can be ``current``. Recent ``scheduled`` or
+    ``unknown`` observations are intentionally classified as ``unseen`` (not
+    resolved, but not actively current) to avoid presenting unconfirmed states
+    as active traffic.
     """
     moment = _as_aware(now) if now is not None else datetime.now(timezone.utc)
     if resolved_at is not None:

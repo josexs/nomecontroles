@@ -139,20 +139,6 @@ class InMemoryIncidentRepository:
     def count(self) -> int:
         return len(self._items)
 
-    def mark_missing_as_cleared(self, source_key: str, seen_source_ids: set[str], observed_at: datetime) -> int:
-        changed = 0
-        for k, item in self._items.items():
-            if item.raw.get("sourceKey") != source_key:
-                continue
-            if item.sourceId not in seen_source_ids and item.status == "active":
-                item.status = "cleared"
-                item.freshness = "stale"
-                item.updatedAt = observed_at
-                item.raw["clearedBy"] = "missing_from_feed"
-                self._items[k] = item
-                changed += 1
-        return changed
-
 
 class InMemorySourceStatusRepository:
     def __init__(self) -> None:

@@ -432,3 +432,103 @@ def test_repo_temporal_and_sort_equivalence_between_backends():
         assert updated_ids[0] == "dgt:8", name
     # Legacy updated sort keeps working on both backends (no crash, stable shape).
     assert memory.count() == mongo.count() == 9
+
+
+def _seed_q_lifecycle_repos():
+    memory = InMemoryIncidentRepository()
+    mongo = MongoIncidentRepository(mongomock.MongoClient()["testdb"])
+    mongo.ensure_indexes()
+    incidents = [
+        _incident(
+            101,
+            id="dgt:unseen-match",
+            sourceId="sit:s:rec:101",
+            status="active",
+            road="A-6",
+            title="Obra en calzada",
+            observedAt=NOW - timedelta(days=3),  # stale active => unseen
+        ),
+        _incident(
+            102,
+            id="dgt:unseen-nomatch",
+            sourceId="sit:s:rec:102",
+            status="active",
+            road="M-30",
+            title="Corte por accidente",
+            observedAt=NOW - timedelta(days=4),  # stale active => unseen
+        ),
+        _incident(
+            103,
+            id="dgt:current-match",
+            sourceId="sit:s:rec:103",
+            status="active",
+            road="A-6",
+            title="Retención",
+            observedAt=NOW - timedelta(minutes=1),  # fresh active => current
+        ),
+        _incident(
+            104,
+            id="dgt:resolved-match",
+            sourceId="sit:s:rec:104",
+            status="cleared",
+            road="A-6",
+            title="Obra finalizada",
+            observedAt=NOW - timedelta(days=1),
+            resolvedAt=NOW - timedelta(hours=2),
+        ),
+        _incident(
+            105,
+            id="dgt:unseen-unknown-status",
+            sourceId="sit:s:rec:105",
+            status="unknown",
+            road="A-6",
+            title="Incidencia sin estado",
+            observedAt=NOW - timedelta(minutes=1),  # recent but not active => unseen
+        ),
+    ]
+    memory.upsert_incidents("dgt_incidents_v37", incidents)
+    mongo.upsert_incidents("dgt_incidents_v37", incidents)
+    return memory, mongo
+
+
+def test_q_and_lifecycle_unseen_compose_on_both_backends():
+    memory, mongo = _seed_q_lifecycle_repos()
+    for name, repo in (("memory", memory), ("mongo", mongo)):
+        # q without lifecycle: matches road A-6 across lifecycles.
+        items, total = repo.list_incidents(q="A-6", limit=100, lifecycle_now=NOW)
+        assert {i.id for i in items} == {
+            "dgt:unseen-match",
+            "dgt:current-match",
+            "dgt:resolved-match",
+            "dgt:unseen-unknown-status",
+        }, name
+        assert total == 4, name
+
+        # lifecycle=unseen without q: returns unseen items regardless of text.
+        items, total = repo.list_incidents(lifecycle="unseen", limit=100, lifecycle_now=NOW)
+        assert {i.id for i in items} == {
+            "dgt:unseen-match",
+            "dgt:unseen-nomatch",
+            "dgt:unseen-unknown-status",
+        }, name
+        assert total == 3, name
+
+        # q combined with lifecycle=unseen: BOTH conditions apply.
+        items, total = repo.list_incidents(q="A-6", lifecycle="unseen", limit=100, lifecycle_now=NOW)
+        ids = {i.id for i in items}
+        assert "dgt:unseen-match" in ids, name  # unseen + matches q
+        assert "dgt:unseen-unknown-status" in ids, name  # unseen (non-active) + matches q
+        assert "dgt:unseen-nomatch" not in ids, name  # unseen but does not match q
+        assert "dgt:current-match" not in ids, name  # matches q but not unseen
+        assert "dgt:resolved-match" not in ids, name  # matches q but resolved
+        assert ids == {"dgt:unseen-match", "dgt:unseen-unknown-status"}, name
+        assert total == 2, name
+
+        # Text match inside an unseen incident field (title) also composes.
+        items, total = repo.list_incidents(q="calzada", lifecycle="unseen", limit=100, lifecycle_now=NOW)
+        assert [i.id for i in items] == ["dgt:unseen-match"], name
+        assert total == 1, name
+
+        # Non-matching text excludes unseen incidents.
+        items, total = repo.list_incidents(q="no-existe", lifecycle="unseen", limit=100, lifecycle_now=NOW)
+        assert items == [] and total == 0, name

@@ -35,6 +35,7 @@ def _make_app(**overrides):
         CORS_ORIGINS="http://localhost:3100,http://127.0.0.1:3100",
         ADMIN_USERNAME="admin",
         ADMIN_PASSWORD_HASH=PASSWORD_HASH,
+        ADMIN_INGEST_ENABLED=True,
     )
     base.update(overrides)
     return create_app(Settings(**base))
@@ -265,6 +266,20 @@ def test_trigger_unknown_source_rejected():
         assert client.get("/api/v1/admin/runs").json()["meta"]["total"] == 0
 
 
+def test_trigger_rejected_when_manual_ingest_disabled():
+    app = _make_app(ADMIN_INGEST_ENABLED=False)
+    with TestClient(app) as client:
+        _login(client)
+        services = client.app.state.services
+        services.ingestion.adapter = _StubAdapter([_incident(1)])
+        res = client.post(f"/api/v1/admin/ingest/{INCIDENTS}")
+        assert res.status_code == 403
+        assert res.json()["error"]["message"] == "Manual ingestion is disabled"
+        # No ingestion executed, no run recorded.
+        assert services.ingestion.adapter.calls == 0
+        assert client.get("/api/v1/admin/runs").json()["meta"]["total"] == 0
+
+
 def test_trigger_concurrent_rejected_with_409():
     app = _make_app()
     with TestClient(app) as client:
@@ -307,9 +322,14 @@ def test_trigger_never_returns_stale_run_when_recording_fails():
 
         services.run_repo.save_run = _boom  # type: ignore[method-assign]
         res = client.post(f"/api/v1/admin/ingest/{INCIDENTS}")
-        assert res.status_code == 500
-        assert old_id not in res.text
-        # The ingestion itself was not interrupted by the recording failure.
+        # Ingestion executed; must not return a stale previous run and must not
+        # claim the ingestion did not run.
+        assert res.status_code == 200
+        data = res.json()["data"]
+        assert data["id"] != old_id
+        assert data["status"] == "ok"
+        assert data["trigger"] == "manual"
+        assert data["recordsProcessed"] == 1
         assert services.ingestion.adapter.calls == 1
 
 
@@ -359,13 +379,15 @@ def test_trigger_returns_running_record_when_only_final_save_fails():
 
         services.run_repo.save_run = _flaky_after_first  # type: ignore[method-assign]
         res = client.post(f"/api/v1/admin/ingest/{INCIDENTS}")
-        # The exact record exists (initial save succeeded); its completion
-        # could not be recorded, so it honestly reports "running".
+        # The ingestion executed; the API must return the truthful finalized
+        # run (not a stale 'running' record) even if final persistence failed.
         assert res.status_code == 200
         data = res.json()["data"]
         assert data["id"] != old_id
-        assert data["status"] == "running"
-        assert data["finishedAt"] is None
+        assert data["status"] == "ok"
+        assert data["finishedAt"] is not None
+        assert data["recordsProcessed"] == 1
+        assert services.ingestion.adapter.calls == 1
 
 
 # --- legacy X-Admin-Key triggers ------------------------------------------------
@@ -475,3 +497,71 @@ def test_service_contention_raises_and_loop_skips():
         asyncio.run(_loop_once())
     finally:
         svc._lock.release()
+
+
+class _FailingRunRepo:
+    """Wrap a run repo and fail selected save operations (simulates DB errors)."""
+
+    def __init__(self, inner, *, fail_start: bool = False, fail_finish: bool = False):
+        self.inner = inner
+        self.fail_start = fail_start
+        self.fail_finish = fail_finish
+        self.saves = 0
+
+    def save_run(self, run):
+        self.saves += 1
+        if self.fail_start and self.saves == 1:
+            raise RuntimeError("db down on start")
+        if self.fail_finish and run.status in ("ok", "error"):
+            raise RuntimeError("db down on finish")
+        return self.inner.save_run(run)
+
+    def get_run(self, run_id):
+        return self.inner.get_run(run_id)
+
+    def list_runs(self, **kwargs):
+        return self.inner.list_runs(**kwargs)
+
+
+def test_trigger_returns_finalized_run_when_start_persistence_fails():
+    app = _make_app()
+    with TestClient(app) as client:
+        _login(client)
+        services = client.app.state.services
+        services.ingestion.adapter = _StubAdapter([_incident(1)])
+        inner = services.run_repo
+        services.run_repo = _FailingRunRepo(inner, fail_start=True, fail_finish=True)
+        res = client.post(f"/api/v1/admin/ingest/{INCIDENTS}")
+        # Ingestion executed; response must not claim it didn't run.
+        assert res.status_code == 200
+        data = res.json()["data"]
+        assert data["id"]
+        assert data["sourceKey"] == INCIDENTS
+        assert data["trigger"] == "manual"
+        assert data["status"] == "ok"
+        assert data["recordsProcessed"] == 1
+        assert data["finishedAt"] is not None
+        # The adapter was actually called (ingestion executed).
+        assert services.ingestion.adapter.calls == 1
+
+
+def test_trigger_returns_finalized_run_when_finish_persistence_fails():
+    app = _make_app()
+    with TestClient(app) as client:
+        _login(client)
+        services = client.app.state.services
+        services.ingestion.adapter = _StubAdapter([_incident(1), _incident(2)])
+        inner = services.run_repo
+        services.run_repo = _FailingRunRepo(inner, fail_start=False, fail_finish=True)
+        res = client.post(f"/api/v1/admin/ingest/{INCIDENTS}")
+        assert res.status_code == 200
+        data = res.json()["data"]
+        assert data["status"] == "ok"
+        assert data["recordsProcessed"] == 2
+        assert data["finishedAt"] is not None
+        assert services.ingestion.adapter.calls == 1
+        # Start record may exist as running in storage (final save failed), but
+        # the API response must reflect the real finalized execution.
+        stored = inner.get_run(data["id"])
+        if stored is not None:
+            assert stored.status in ("running", "ok", "error")

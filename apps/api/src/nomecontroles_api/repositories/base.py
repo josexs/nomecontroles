@@ -37,9 +37,6 @@ class IncidentRepository(Protocol):
         """Total records in the collection (no filter)."""
         ...
 
-    def mark_missing_as_cleared(self, source_key: str, seen_source_ids: set[str], observed_at) -> int:
-        ...
-
 
 class SourceStatusRepository(Protocol):
     def get(self, source_key: str) -> Optional[SourceStatus]:
