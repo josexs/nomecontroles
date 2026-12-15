@@ -213,9 +213,9 @@ Notes:
 
 Returns one camera (`404` with `not_found` when absent).
 
-`POST /api/v1/admin/ingest/dgt-cameras`
+Manual camera ingestion uses the modern session-authenticated endpoint:
 
-Manual trigger (same auth/disabled-by-default rules as the incidents trigger). Runs the camera ingestion inside the API process.
+`POST /api/v1/admin/ingest/dgt_cameras_v37` (admin session + CSRF origin + `ADMIN_INGEST_ENABLED=true`)
 
 ### 4. Published speed controls (implemented)
 
@@ -285,9 +285,9 @@ Query params: `from_lon`, `from_lat`, `to_lon`, `to_lat` (ranges validated; iden
 
 Response: `{ distanceM, durationS, geometry: LineString GeoJSON, waypoints, source }`. Distance/duration are provider driving estimates, not official measurements. Geometry is validated (finite, in-range, ≥ 2 points) before serving; provider failures surface as sanitized `502`.
 
-`POST /api/v1/admin/ingest/dgt-radars`
+Manual radar ingestion uses the modern session-authenticated endpoint:
 
-Manual trigger (same auth/disabled-by-default rules as the other triggers). Runs the radar ingestion inside the API process.
+`POST /api/v1/admin/ingest/dgt_radars_v1` (admin session + CSRF origin + `ADMIN_INGEST_ENABLED=true`)
 
 ### 4b. Execution history (admin session)
 

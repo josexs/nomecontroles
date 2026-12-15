@@ -103,7 +103,7 @@ Implemented in `apps/api/` (no deployment):
 - API endpoints (cameras, Phase 5):
   - `GET /api/v1/cameras` (filters: `road`, `province`; `limit` 1–100, `offset`)
   - `GET /api/v1/cameras/{id}`
-  - `POST /api/v1/admin/ingest/dgt-cameras` (manual/dev trigger)
+  - `POST /api/v1/admin/ingest/dgt_cameras_v37` (manual, session admin, gated by `ADMIN_INGEST_ENABLED`)
 - Camera ingestion (`CameraIngestionService`, independent from incidents):
   - one-shot (`python -m nomecontroles_api.ingest --once --cameras`) / loop (`--loop --cameras`) — disabled by default (`DGT_CAMERAS_POLL_INTERVAL_SECONDS=0`)
   - same conservative integrity policy: cameras missing from a fetch are never deleted; only observed devices are upserted idempotently by `(source.name, sourceId)`
@@ -113,7 +113,7 @@ Implemented in `apps/api/` (no deployment):
   - Honesty rules: fixed = published cabin (not proof of an installed/active radar); no speed limits in the feed, so `speedLimitKmh` is always null; kilometre points from `referencePointDistance` (m/1000); provinces from the static INE code table (unmapped → null, never invented); unknown sets / records without road+geometry are skipped and counted.
   - Repositories: in-memory + MongoDB collection `speed_controls` (same index pattern + sparse 2dsphere geo index).
   - Ingestion (`RadarIngestionService`, independent loop): one-shot (`--once --radars`) / loop (`--loop --radars`); manual-only by default (`DGT_RADARS_POLL_INTERVAL_SECONDS=0`; opt in, e.g. daily `86400`, since the catalogue changes rarely), stale threshold 48h (`DGT_RADARS_STALE_AFTER_SECONDS=172800`); same conservative no-delete policy.
-  - API: `GET /api/v1/speed-controls` (filters: `road`, `province`, `kind=fixed|section`; `limit` 1–100, `offset`), `GET /api/v1/speed-controls/{id}`, `POST /api/v1/admin/ingest/dgt-radars`.
+  - API: `GET /api/v1/speed-controls` (filters: `road`, `province`, `kind=fixed|section`; `limit` 1–100, `offset`), `GET /api/v1/speed-controls/{id}`, `POST /api/v1/admin/ingest/dgt_radars_v1` (manual, session admin).
   - Frontend: clustered map layer with per-kind colors/markers, kind/province/road filters, detail panel with honest caveats, nearby integration, `/controles` catalogue + nav entry, dashboard live section. No fixtures: without backend the catalogue is empty, never invented.
 
 Not implemented: Nome AI, deployment, real-data publication.

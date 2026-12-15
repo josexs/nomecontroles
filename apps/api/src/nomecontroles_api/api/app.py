@@ -994,54 +994,6 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Run not found")
         return Envelope(data=ingestion_run_to_out(run), meta=Meta(generatedAt=_now()))
 
-    @app.post("/api/v1/admin/ingest/dgt-incidents", response_model=Envelope[dict], tags=["admin"])
-    def trigger_ingestion(request: Request, x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key")) -> Envelope[dict]:
-        # Disabled by default. When enabled, requires a matching admin key.
-        if not app_settings.admin_ingest_is_configured():
-            raise HTTPException(status_code=404, detail="Not found")
-        import hmac
-        provided = (x_admin_key or "").encode("utf-8")
-        expected = app_settings.admin_ingest_key.encode("utf-8")
-        if not hmac.compare_digest(provided, expected):
-            raise HTTPException(status_code=403, detail="Forbidden")
-        try:
-            result = _services(request).ingestion.run_dgt_incidents_once(trigger="manual")
-        except AlreadyRunningError:
-            raise HTTPException(status_code=409, detail="Ingestion already running for this source")
-        return Envelope(data=result.model_dump(mode="json"), meta=Meta(generatedAt=_now()))
-
-    @app.post("/api/v1/admin/ingest/dgt-cameras", response_model=Envelope[dict], tags=["admin"])
-    def trigger_camera_ingestion(request: Request, x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key")) -> Envelope[dict]:
-        # Disabled by default. When enabled, requires a matching admin key.
-        if not app_settings.admin_ingest_is_configured():
-            raise HTTPException(status_code=404, detail="Not found")
-        import hmac
-        provided = (x_admin_key or "").encode("utf-8")
-        expected = app_settings.admin_ingest_key.encode("utf-8")
-        if not hmac.compare_digest(provided, expected):
-            raise HTTPException(status_code=403, detail="Forbidden")
-        try:
-            result = _services(request).camera_ingestion.run_dgt_cameras_once(trigger="manual")
-        except AlreadyRunningError:
-            raise HTTPException(status_code=409, detail="Ingestion already running for this source")
-        return Envelope(data=result.model_dump(mode="json"), meta=Meta(generatedAt=_now()))
-
-    @app.post("/api/v1/admin/ingest/dgt-radars", response_model=Envelope[dict], tags=["admin"])
-    def trigger_radar_ingestion(request: Request, x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key")) -> Envelope[dict]:
-        # Disabled by default. When enabled, requires a matching admin key.
-        if not app_settings.admin_ingest_is_configured():
-            raise HTTPException(status_code=404, detail="Not found")
-        import hmac
-        provided = (x_admin_key or "").encode("utf-8")
-        expected = app_settings.admin_ingest_key.encode("utf-8")
-        if not hmac.compare_digest(provided, expected):
-            raise HTTPException(status_code=403, detail="Forbidden")
-        try:
-            result = _services(request).radar_ingestion.run_dgt_radars_once(trigger="manual")
-        except AlreadyRunningError:
-            raise HTTPException(status_code=409, detail="Ingestion already running for this source")
-        return Envelope(data=result.model_dump(mode="json"), meta=Meta(generatedAt=_now()))
-
     # Manual triggers (Phase 2) only allow these sources: each maps to an
     # existing ingestion service guarded by the same in-process exclusive
     # lock as the periodic loops. No new execution path is invented and

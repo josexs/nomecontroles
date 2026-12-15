@@ -288,9 +288,11 @@ def test_ingest_endpoints_are_no_store_without_running_ingestion():
         assert res.status_code == 403
         assert res.json()["error"]["message"] == "Manual ingestion is disabled"
         _assert_no_store(res)
-        # Legacy key-gated trigger, disabled by default -> 404, still no-store.
+        # Legacy path is no longer a key-gated endpoint: it falls through to the
+        # modern session-authenticated route and is rejected by policy (disabled).
         res = client.post("/api/v1/admin/ingest/dgt-incidents")
-        assert res.status_code == 404
+        assert res.status_code == 403
+        assert res.json()["error"]["message"] == "Manual ingestion is disabled"
         _assert_no_store(res)
 
     # When enabled, unknown source is rejected with 404 and no-store.

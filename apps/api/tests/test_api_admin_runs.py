@@ -390,71 +390,36 @@ def test_trigger_returns_running_record_when_only_final_save_fails():
         assert services.ingestion.adapter.calls == 1
 
 
-# --- legacy X-Admin-Key triggers ------------------------------------------------
+# --- legacy X-Admin-Key triggers removed ---------------------------------------
 
 LEGACY_PATHS = {
-    INCIDENTS: ("/api/v1/admin/ingest/dgt-incidents", "ingestion"),
-    CAMERAS: ("/api/v1/admin/ingest/dgt-cameras", "camera_ingestion"),
-    RADARS: ("/api/v1/admin/ingest/dgt-radars", "radar_ingestion"),
+    INCIDENTS: "/api/v1/admin/ingest/dgt-incidents",
+    CAMERAS: "/api/v1/admin/ingest/dgt-cameras",
+    RADARS: "/api/v1/admin/ingest/dgt-radars",
 }
 
 
-def _make_legacy_app(**overrides):
-    base = dict(ADMIN_INGEST_ENABLED=True, ADMIN_INGEST_KEY="secret")
-    base.update(overrides)
-    return _make_app(**base)
+def test_legacy_x_admin_key_triggers_removed():
+    # Old key-based endpoints must not authorize execution anymore.
+    app = _make_app(ADMIN_INGEST_ENABLED=True, ADMIN_INGEST_KEY="secret")
+    with TestClient(app) as client:
+        for source, path in LEGACY_PATHS.items():
+            res = client.post(path, headers={"X-Admin-Key": "secret"})
+            assert res.status_code == 401, (source, res.status_code, res.text)
+            res2 = client.post(path)
+            assert res2.status_code == 401, (source, res2.status_code, res2.text)
 
 
-def _legacy_headers(key="secret"):
-    return {"X-Admin-Key": key}
-
-
-def test_legacy_triggers_reject_unknown_key_and_unconfigured():
-    for source, (path, _attr) in LEGACY_PATHS.items():
-        app = _make_legacy_app()
-        with TestClient(app) as client:
-            assert client.post(path, headers=_legacy_headers("wrong")).status_code == 403, source
-            assert client.post(path).status_code == 403, source
-    for source, (path, _attr) in LEGACY_PATHS.items():
-        app = _make_app()  # trigger not configured
-        with TestClient(app) as client:
-            assert client.post(path, headers=_legacy_headers()).status_code == 404, source
-
-
-def test_legacy_triggers_reject_concurrent_with_409():
-    for source, (path, attr) in LEGACY_PATHS.items():
-        app = _make_legacy_app()
-        with TestClient(app) as client:
-            service = getattr(client.app.state.services, attr)
-            assert service._lock.acquire(blocking=False)
-            try:
-                res = client.post(path, headers=_legacy_headers())
-                assert res.status_code == 409, source
-                assert "already running" in res.text
-            finally:
-                service._lock.release()
-
-
-def test_legacy_triggers_normal_execution_preserved():
-    for source, (path, attr) in LEGACY_PATHS.items():
-        app = _make_legacy_app()
-        with TestClient(app) as client:
-            _login(client)
-            services = client.app.state.services
-            adapter = _StubAdapter([])
-            if source == INCIDENTS:
-                services.ingestion.adapter = adapter
-            elif source == CAMERAS:
-                services.camera_ingestion.adapter = adapter
-            else:
-                services.radar_ingestion.adapter = adapter
-            res = client.post(path, headers=_legacy_headers())
-            assert res.status_code == 200, source
-            assert res.json()["data"]["lastRunStatus"] == "ok"
-            runs, total = services.run_repo.list_runs(source=source)
-            assert total == 1, source
-            assert runs[0].trigger == "manual"
-            assert services.run_repo.get_run(runs[0].id) is not None
+def test_legacy_paths_are_not_modern_source_keys():
+    # Authenticated admin hitting old path gets "Unknown source" (modern route),
+    # proving the legacy handler is gone.
+    app = _make_app(ADMIN_INGEST_ENABLED=True)
+    with TestClient(app) as client:
+        _login(client)
+        for source, path in LEGACY_PATHS.items():
+            res = client.post(path)
+            assert res.status_code == 404, (source, res.status_code, res.text)
+            assert res.json()["error"]["message"] == "Unknown source"
 
 
 def test_service_contention_raises_and_loop_skips():

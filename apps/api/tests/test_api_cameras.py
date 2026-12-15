@@ -158,22 +158,13 @@ def test_status_includes_camera_source_after_ingest_seed():
         assert SOURCE_KEY in keys
 
 
-def test_admin_camera_ingest_disabled_by_default():
-    with TestClient(make_app()) as client:
-        res = client.post("/api/v1/admin/ingest/dgt-cameras")
-        assert res.status_code == 404
-
-
-def test_admin_camera_ingest_rejects_wrong_key():
+def test_legacy_camera_ingest_endpoint_removed():
+    # Legacy X-Admin-Key endpoint removed; old path must not execute via X-Admin-Key.
     with TestClient(make_app(ADMIN_INGEST_ENABLED=True, ADMIN_INGEST_KEY="secret")) as client:
-        res = client.post("/api/v1/admin/ingest/dgt-cameras", headers={"X-Admin-Key": "wrong"})
-        assert res.status_code == 403
-
-
-def test_admin_camera_ingest_rejects_missing_key():
-    with TestClient(make_app(ADMIN_INGEST_ENABLED=True, ADMIN_INGEST_KEY="secret")) as client:
-        res = client.post("/api/v1/admin/ingest/dgt-cameras")
-        assert res.status_code == 403
+        res = client.post("/api/v1/admin/ingest/dgt-cameras", headers={"X-Admin-Key": "secret"})
+        assert res.status_code == 401  # falls through to session-auth route, not legacy handler
+        res2 = client.post("/api/v1/admin/ingest/dgt-cameras")
+        assert res2.status_code == 401
 
 
 def _seed_camera_with_observed_at(app, camera_id: str, observed_at):

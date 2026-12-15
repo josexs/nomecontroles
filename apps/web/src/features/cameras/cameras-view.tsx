@@ -143,6 +143,7 @@ export function CamerasView({ query, road, status, selectedId, view, cameras, to
   useEffect(() => {
     if (typeof IntersectionObserver === "undefined") return;
     observerRef.current?.disconnect();
+    visibleIdsRef.current.clear();
     const obs = new IntersectionObserver((entries) => {
       for (const entry of entries) {
         const id = (entry.target as HTMLElement).dataset.cameraId;
@@ -157,6 +158,7 @@ export function CamerasView({ query, road, status, selectedId, view, cameras, to
     nodes.forEach((n) => obs.observe(n));
     return () => {
       obs.disconnect();
+      visibleIdsRef.current.clear();
       if (observerRef.current === obs) observerRef.current = null;
     };
   }, [isMosaic, mosaicIdsKey, selected?.id]);
@@ -176,6 +178,7 @@ export function CamerasView({ query, road, status, selectedId, view, cameras, to
   const runRefresh = useCallback(async (ids: string[]) => {
     const unique = Array.from(new Set(ids));
     if (unique.length === 0 || refreshInFlightRef.current || !mountedRef.current) return;
+    if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
     refreshInFlightRef.current = true;
     setIsRefreshing(true);
     try {
@@ -183,6 +186,7 @@ export function CamerasView({ query, road, status, selectedId, view, cameras, to
       const concurrency = 4;
       for (let i = 0; i < unique.length; i += concurrency) {
         if (!mountedRef.current) break;
+        if (typeof document !== "undefined" && document.visibilityState !== "visible") break;
         const batch = unique.slice(i, i + concurrency);
         const now = new Date().toISOString();
         setRefreshTokens((prev) => {
@@ -198,6 +202,8 @@ export function CamerasView({ query, road, status, selectedId, view, cameras, to
         // Stagger between batches (except last).
         if (i + concurrency < unique.length) {
           await new Promise((r) => setTimeout(r, 250));
+          if (!mountedRef.current) break;
+          if (typeof document !== "undefined" && document.visibilityState !== "visible") break;
         }
       }
     } finally {

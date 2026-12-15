@@ -85,9 +85,10 @@ class Settings(BaseSettings):
     routing_osrm_url: str = Field(default="https://router.project-osrm.org", alias="ROUTING_OSRM_URL")
     routing_osrm_timeout_seconds: float = Field(default=15.0, alias="ROUTING_OSRM_TIMEOUT_SECONDS")
 
-    # Admin ingestion trigger. Disabled by default.
-    # Set a strong random token to enable manual trigger; send it as X-Admin-Key header.
+    # Manual admin ingestion trigger (session-authenticated modern endpoint).
+    # Disabled by default; set to true to enable POST /api/v1/admin/ingest/{source_key}.
     admin_ingest_enabled: bool = Field(default=False, alias="ADMIN_INGEST_ENABLED")
+    # Legacy field kept for env/config compatibility; no endpoint uses it.
     admin_ingest_key: str = Field(default="", alias="ADMIN_INGEST_KEY")
 
     # Private admin panel (Phase 1: single administrator, session cookie auth).
@@ -126,9 +127,6 @@ class Settings(BaseSettings):
 
     def cors_origins_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
-
-    def admin_ingest_is_configured(self) -> bool:
-        return self.admin_ingest_enabled and bool(self.admin_ingest_key.strip())
 
     def admin_auth_is_configured(self) -> bool:
         return bool(self.admin_username.strip()) and bool(self.admin_password_hash.strip())

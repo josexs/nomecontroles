@@ -200,4 +200,44 @@ describe("CamerasView", () => {
     // advancing time should not throw or cause updates
     await act(async () => { vi.advanceTimersByTime(500_000); });
   });
+
+  it("stops staggered refresh batches when tab becomes hidden mid-refresh", async () => {
+    render(<CamerasView {...baseProps} cameras={Array.from({ length: 9 }, (_, i) => cam(i + 1))} />);
+    fireEvent.change(screen.getByLabelText("Tamaño del mosaico"), { target: { value: "9" } });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Actualizar imágenes" }));
+    });
+    // first batch applied
+    expect(getImgSrcByAlt("Vista de la cámara Camara 1")).toContain("_r=1");
+    expect(getImgSrcByAlt("Vista de la cámara Camara 5")).not.toContain("_r=1");
+
+    // hide tab before next staggered batch
+    await act(async () => { setVisibility("hidden"); });
+    await act(async () => { vi.advanceTimersByTime(1000); });
+
+    // remaining batches must NOT have been applied while hidden
+    expect(getImgSrcByAlt("Vista de la cámara Camara 5")).not.toContain("_r=1");
+    expect(getImgSrcByAlt("Vista de la cámara Camara 9")).not.toContain("_r=1");
+  });
+
+  it("clears stale visibility IDs when observer is rebuilt (filters/mosaic change)", async () => {
+    const { rerender } = render(<CamerasView {...baseProps} cameras={[cam(1), cam(2), cam(3), cam(4)]} />);
+    const io1 = FakeIntersectionObserver.instances.at(-1)!;
+    const cam4Node = io1.observed.find((n) => (n as HTMLElement).dataset.cameraId === "dgtcam:4")!;
+    act(() => { io1.trigger([{ target: cam4Node, isIntersecting: true }]); });
+
+    // Change to size 1 (rebuilds observer; cam4 no longer rendered)
+    fireEvent.change(screen.getByLabelText("Tamaño del mosaico"), { target: { value: "1" } });
+    const io2 = FakeIntersectionObserver.instances.at(-1)!;
+    // mark only cam1 visible in new observer
+    const cam1Node = io2.observed.find((n) => (n as HTMLElement).dataset.cameraId === "dgtcam:1")!;
+    act(() => { io2.trigger([{ target: cam1Node, isIntersecting: true }]); });
+
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Actualizar imágenes" })); });
+
+    expect(getImgSrcByAlt("Vista de la cámara Camara 1")).toContain("_r=1");
+    // cam4 is no longer rendered at all; ensure no stale refresh happened by checking it's absent
+    expect(screen.queryByAltText("Vista de la cámara Camara 4")).not.toBeInTheDocument();
+  });
 });
