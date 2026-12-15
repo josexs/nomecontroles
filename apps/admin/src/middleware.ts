@@ -11,5 +11,8 @@ export function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon.svg).*)"],
+  // The /api/* paths are proxied to the backend via vercel.json routes and
+  // must never be intercepted here: login POSTs carry no cookie yet, and API
+  // errors must stay JSON (401/403/...) instead of HTML redirects.
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon.svg|api/).*)"],
 };

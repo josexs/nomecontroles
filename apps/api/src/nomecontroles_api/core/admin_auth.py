@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import secrets
 import time
 from collections import deque
@@ -28,6 +29,16 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 SESSION_COOKIE_NAME = "nome_admin_session"
+
+#: Request header carrying the reverse-proxy origin secret. Injected by the
+#: proxy itself (Vercel route transform, from a private env variable);
+#: browsers can never present a valid value.
+PROXY_ORIGIN_SECRET_HEADER = "x-origin-secret"
+
+#: Request header carrying the real visitor IP. Only honoured when the
+#: proxy origin secret verifies (see ``proxy_secret_matches``); otherwise
+#: it is untrusted input and must be ignored.
+PROXY_REAL_IP_HEADER = "x-real-ip"
 
 #: Bound on accepted password length. PBKDF2 work scales with the stored
 #: iteration count (operator-controlled), but the input buffer itself is
@@ -111,6 +122,38 @@ class AdminSessionStore:
         for token in expired:
             del self._sessions[token]
         return len(expired)
+
+
+def proxy_secret_matches(provided: str | None, *, expected_secret: str) -> bool:
+    """Timing-safe check of the reverse-proxy origin secret.
+
+    Returns False when no secret is configured (fail-closed: proxy headers
+    are never trusted) or when the presented value is missing/wrong.
+    ``hmac.compare_digest`` on UTF-8 bytes never raises on length mismatch.
+    """
+    if not expected_secret or not provided:
+        return False
+    return hmac.compare_digest(provided.encode("utf-8"), expected_secret.encode("utf-8"))
+
+
+def parse_proxy_client_ip(value: str | None) -> Optional[str]:
+    """Return ``value`` when it is a well-formed IPv4/IPv6 address, else None.
+
+    Guards the rate-limiter key against malformed, oversized or otherwise
+    unusable header values even after the proxy origin verified. Only
+    ``x-real-ip`` (never ``x-forwarded-for`` chains) is eligible, and only
+    through this validator.
+    """
+    if not value:
+        return None
+    candidate = value.strip()
+    if not candidate or len(candidate) > 64:
+        return None
+    try:
+        ipaddress.ip_address(candidate)
+    except ValueError:
+        return None
+    return candidate
 
 
 @dataclass

@@ -12,7 +12,7 @@ class Settings(BaseSettings):
     #: Field names whose values must never appear in repr/str/logs.
     #: Usernames, hosts, ports and intervals stay visible for diagnostics.
     REDACTED_FIELDS: ClassVar[frozenset[str]] = frozenset(
-        {"mongodb_uri", "admin_password_hash", "admin_ingest_key"}
+        {"mongodb_uri", "admin_password_hash", "admin_ingest_key", "proxy_origin_secret"}
     )
 
     app_env: str = Field(default="development", alias="APP_ENV")
@@ -102,6 +102,16 @@ class Settings(BaseSettings):
     # Login brute-force budget per client IP (sliding window, in memory).
     admin_login_max_attempts: int = Field(default=10, alias="ADMIN_LOGIN_MAX_ATTEMPTS")
     admin_login_window_seconds: int = Field(default=300, alias="ADMIN_LOGIN_WINDOW_SECONDS")
+
+    # Reverse-proxy origin secret (Vercel rewrite layer). The proxy injects
+    # this value as the ``x-origin-secret`` request header from a private
+    # environment variable; browsers can never present a valid value.
+    # When set and verified, the backend trusts ``x-real-ip`` as the
+    # visitor IP (rate-limit key). When empty (default), the current
+    # behaviour is preserved exactly: only ``request.client.host`` is used.
+    # The value itself is never logged, rendered or returned (see
+    # REDACTED_FIELDS); generate one with e.g. ``openssl rand -hex 32``.
+    proxy_origin_secret: str = Field(default="", alias="PROXY_ORIGIN_SECRET")
 
     def cors_origins_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

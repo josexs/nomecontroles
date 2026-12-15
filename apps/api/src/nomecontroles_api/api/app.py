@@ -9,6 +9,7 @@ from typing import Optional
 from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.datastructures import MutableHeaders
 
 from nomecontroles_api.adapters.dgt_cameras import DGTCameraAdapter, SOURCE_KEY as CAMERAS_SOURCE_KEY
 from nomecontroles_api.adapters.dgt_datex2 import DGTDatex2IncidentAdapter, SOURCE_KEY as INCIDENTS_SOURCE_KEY
@@ -40,9 +41,13 @@ from nomecontroles_api.api.schemas import (
     speed_control_to_out,
 )
 from nomecontroles_api.core.admin_auth import (
+    PROXY_ORIGIN_SECRET_HEADER,
+    PROXY_REAL_IP_HEADER,
     SESSION_COOKIE_NAME,
     AdminSessionStore,
     LoginRateLimiter,
+    parse_proxy_client_ip,
+    proxy_secret_matches,
     verify_password,
 )
 from nomecontroles_api.core.config import Settings, settings as default_settings
@@ -67,6 +72,42 @@ from nomecontroles_api.services.ingestion import AlreadyRunningError, IngestionS
 from nomecontroles_api.services.radar_ingestion import RadarIngestionService
 
 logger = logging.getLogger(__name__)
+
+
+#: URL prefix identifying administrative responses. Everything under it
+#: carries session data or operational state and must never be stored by
+#: shared caches (private + no-store, no per-endpoint duplication).
+ADMIN_API_PREFIX = "/api/v1/admin"
+
+#: Exact Cache-Control value attached to every admin API response.
+ADMIN_NO_STORE_VALUE = "private, no-store"
+
+
+class _AdminNoStoreMiddleware:
+    """Attach ``Cache-Control: private, no-store`` to admin responses.
+
+    Runs at ASGI level so success, ``HTTPException`` (401/403/404/409/422/
+    429/503) and unhandled-exception responses are all covered uniformly.
+    Existing ``Cache-Control`` values are never overwritten (defence in
+    depth: a stricter value set elsewhere always wins).
+    """
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http" or not str(scope.get("path", "")).startswith(ADMIN_API_PREFIX):
+            await self.app(scope, receive, send)
+            return
+
+        async def send_no_store(message):
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(raw=message.setdefault("headers", []))
+                if "cache-control" not in headers:
+                    headers["Cache-Control"] = ADMIN_NO_STORE_VALUE
+            await send(message)
+
+        await self.app(scope, receive, send_no_store)
 
 
 def _close_quietly(client) -> None:
@@ -416,6 +457,12 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         window_seconds=app_settings.admin_login_window_seconds,
     )
 
+    # Centralized anti-cache for every admin response (success, HTTP error
+    # and unhandled-error paths alike): session data must never be stored
+    # by shared caches or the CDN rewrite layer. Public endpoints are
+    # intentionally untouched and stay cacheable.
+    app.add_middleware(_AdminNoStoreMiddleware)
+
     @app.exception_handler(HTTPException)
     async def http_exception_handler(request: Request, exc: HTTPException):
         code = "http_error"
@@ -714,7 +761,29 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
     # in the frontend is never sufficient.
     # ------------------------------------------------------------------
 
+    def _proxy_origin_verified(request: Request) -> bool:
+        """True only when the request carries the configured proxy secret.
+
+        The secret is injected as ``x-origin-secret`` by the reverse proxy
+        itself (from a private environment variable); browsers can never
+        present a valid value, and ``set`` semantics on the proxy replace
+        any visitor-supplied header. When no secret is configured the
+        answer is always False, so header trust can never be enabled by an
+        incomplete configuration.
+        """
+        return proxy_secret_matches(
+            request.headers.get(PROXY_ORIGIN_SECRET_HEADER),
+            expected_secret=app_settings.proxy_origin_secret,
+        )
+
     def _client_ip(request: Request) -> str:
+        # Trusted-proxy path: only when the origin secret verified. The IP
+        # itself is still validated (well-formed IPv4/IPv6, bounded length);
+        # anything else falls back to the direct peer, exactly as before.
+        if _proxy_origin_verified(request):
+            proxied = parse_proxy_client_ip(request.headers.get(PROXY_REAL_IP_HEADER))
+            if proxied is not None:
+                return proxied
         if request.client is not None and request.client.host:
             return request.client.host
         return "unknown"

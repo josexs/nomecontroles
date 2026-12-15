@@ -2,8 +2,50 @@ import type { AdminOverview } from "@/lib/status";
 
 export const SESSION_COOKIE = "nome_admin_session";
 
+const BROWSER_DEFAULT_BASE_URL = "http://127.0.0.1:8000";
+
+function isBrowser(): boolean {
+  return typeof window !== "undefined";
+}
+
+function stripTrailingSlashes(url: string): string {
+  const stripped = url.replace(/\/+$/, "");
+  return stripped === "" ? "/" : stripped;
+}
+
+function requireAbsoluteHttpUrl(raw: string | undefined, name: string): string {
+  if (!raw || raw.trim() === "") {
+    throw new AdminApiError(
+      0,
+      "unavailable",
+      `Falta ${name} en el servidor: configura una URL absoluta http(s).`,
+    );
+  }
+  let protocol: string;
+  try {
+    protocol = new URL(raw).protocol;
+  } catch {
+    throw new AdminApiError(0, "unavailable", `${name} no es una URL válida.`);
+  }
+  if (protocol !== "http:" && protocol !== "https:") {
+    throw new AdminApiError(0, "unavailable", `${name} debe usar http o https.`);
+  }
+  return stripTrailingSlashes(raw);
+}
+
 export function apiBaseUrl(): string {
-  return process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8000";
+  if (isBrowser()) {
+    // Browser: same-origin rewrite path ("/api") or absolute URL.
+    // NEXT_PUBLIC_* is statically embedded; safe for the client bundle.
+    const raw = (process.env.NEXT_PUBLIC_API_BASE_URL ?? BROWSER_DEFAULT_BASE_URL).trim();
+    return stripTrailingSlashes(raw === "" ? BROWSER_DEFAULT_BASE_URL : raw);
+  }
+  // Server (SSR): absolute backend URL only. Read at runtime from a
+  // non-public variable, so the value is never inlined into the client
+  // bundle (only NEXT_PUBLIC_* vars are statically embedded). No silent
+  // fallback to a relative URL: Node fetch would throw and the dashboard
+  // would bounce to /login in a loop.
+  return requireAbsoluteHttpUrl(process.env.API_INTERNAL_URL, "API_INTERNAL_URL");
 }
 
 export class AdminApiError extends Error {
@@ -23,9 +65,12 @@ interface Envelope<T> {
 }
 
 async function requestEnvelope<T>(path: string, init?: RequestInit, cookie?: string): Promise<Envelope<T>> {
+  // Resolve outside try: configuration errors (missing/invalid base URL)
+  // must propagate with their explicit message, never masked as "unavailable".
+  const url = `${apiBaseUrl()}${path}`;
   let res: Response;
   try {
-    res = await fetch(`${apiBaseUrl()}${path}`, {
+    res = await fetch(url, {
       ...init,
       // Session cookie lives on the API origin; the admin origin must be in
       // the backend CORS_ORIGINS for this to work in a browser.
