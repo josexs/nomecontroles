@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Camera } from "lucide-react";
+import { Camera, RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { Camera as CameraType } from "@/types/traffic";
 
@@ -13,6 +13,8 @@ const PALETTES: Record<string, { a: string; b: string; c: string }> = {
   interchange: { a: "#161D27", b: "#253140", c: "#34465A" },
   neutral: { a: "#141A22", b: "#1E2630", c: "#2A3441" },
 };
+
+export type CameraImageStatus = "no-image" | "loading" | "ready" | "error";
 
 export function CameraPlaceholder({
   variant,
@@ -65,6 +67,18 @@ export function CameraPlaceholder({
   );
 }
 
+export function withRefreshToken(src: string, token?: number): string {
+  if (!token) return src;
+  try {
+    const u = new URL(src);
+    u.searchParams.set("_r", String(token));
+    return u.toString();
+  } catch {
+    const sep = src.includes("?") ? "&" : "?";
+    return `${src}${sep}_r=${encodeURIComponent(String(token))}`;
+  }
+}
+
 type CameraImageProps = {
   /** Direct DGT URL. Nothing is proxied or stored: the browser fetches it. */
   src?: string | null;
@@ -74,30 +88,57 @@ type CameraImageProps = {
   className?: string;
   /** Load immediately (visible detail). Mosaic/thumbnail callers omit it. */
   eager?: boolean;
+  /** Change to force a refresh (cache-bust applied only when > 0). */
+  refreshToken?: number;
+  onStatusChange?: (status: CameraImageStatus) => void;
 };
 
 /** Real camera still loaded straight from DGT, with honest fallbacks. */
-export function CameraImage({ src, alt, variant, live, className, eager }: CameraImageProps) {
+export function CameraImage({ src, alt, variant, live, className, eager, refreshToken, onStatusChange }: CameraImageProps) {
   const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [src]);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+    setLoaded(false);
+  }, [src, refreshToken]);
+
+  useEffect(() => {
+    if (!src) onStatusChange?.("no-image");
+    else if (failed) onStatusChange?.("error");
+    else if (loaded) onStatusChange?.("ready");
+    else onStatusChange?.("loading");
+  }, [src, failed, loaded, onStatusChange]);
 
   if (!src || failed) {
     return <CameraPlaceholder variant={variant} live={live} className={className} />;
   }
+
+  const resolvedSrc = withRefreshToken(src, refreshToken);
+
   return (
     <div className={cn("relative overflow-hidden bg-[#10161D]", className)}>
       {/* Plain <img> is required: next/image would route bytes through our
           server (proxy), but DGT images must load directly in the browser. */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
-        src={src}
+        src={resolvedSrc}
         alt={alt}
         loading={eager ? "eager" : "lazy"}
         referrerPolicy="no-referrer"
         draggable={false}
+        onLoad={() => setLoaded(true)}
         onError={() => setFailed(true)}
         className="absolute inset-0 h-full w-full object-cover"
       />
+      {!loaded && (
+        <div className="absolute inset-0 flex items-center justify-center bg-[#10161D]/60">
+          <div className="inline-flex items-center gap-2 rounded-md border border-border/70 bg-[#0F141A]/85 px-3 py-2 text-[11px] text-text-secondary">
+            <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            Cargando imagen…
+          </div>
+        </div>
+      )}
       <div className="absolute left-3 top-3 rounded bg-[#0F141A]/85 px-2 py-1 text-[10px] font-medium uppercase tracking-[0.08em] text-text-secondary">
         DGT · directo
       </div>
