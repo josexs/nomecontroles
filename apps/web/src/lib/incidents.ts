@@ -92,9 +92,9 @@ export function pickPrimarySource(sources: SourceStatus[]): SourceStatus | undef
  * (Promise.all resolves in input order per batch). An aborted signal rejects
  * immediately without demo-fallback: cancellation is user intent, not outage.
  */
-export async function loadAllIncidentsForMap(maxItems = 5000, signal?: AbortSignal): Promise<IncidentsViewData & { isTruncated: boolean }> {
+export async function loadAllIncidentsForMap(maxItems = 1500, signal?: AbortSignal): Promise<IncidentsViewData & { isTruncated: boolean }> {
   const pageSize = 100;
-  const concurrency = 5;
+  const concurrency = 10;
   signal?.throwIfAborted();
   const first = await getIncidents({ limit: pageSize, offset: 0, signal });
 

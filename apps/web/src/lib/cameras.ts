@@ -99,7 +99,7 @@ export function pickPrimaryCameraSource(sources: SourceStatus[]): SourceStatus |
  */
 export async function loadAllCameras(maxItems = 2000, signal?: AbortSignal): Promise<CamerasViewData & { isTruncated: boolean }> {
   const pageSize = 100;
-  const concurrency = 5;
+  const concurrency = 10;
   signal?.throwIfAborted();
   const first = await getCameras({ limit: pageSize, offset: 0, signal });
 
