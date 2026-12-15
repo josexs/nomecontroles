@@ -834,15 +834,21 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
 
     @app.post("/api/v1/admin/login", response_model=Envelope[AdminSessionData], tags=["admin"])
     def admin_login(credentials: AdminLoginIn, request: Request, response: Response) -> Envelope[AdminSessionData]:
+        import secrets as _secrets
+
+        req_id = _secrets.token_hex(4)
         if not _origin_allowed(request):
+            logger.warning("admin.login req=%s origin_allowed=false", req_id)
             raise HTTPException(status_code=403, detail="Forbidden")
         if not app_settings.admin_auth_is_configured():
             # Operational state, not a credential hint: the deploy has no
             # admin user configured at all.
+            logger.warning("admin.login req=%s configured=false", req_id)
             raise HTTPException(status_code=503, detail="Admin authentication is not configured")
         limiter: LoginRateLimiter = request.app.state.admin_limiter
         client_ip = _client_ip(request)
         if not limiter.allowed(client_ip):
+            logger.warning("admin.login req=%s rate_limited=true", req_id)
             raise HTTPException(status_code=429, detail="Too many login attempts")
         limiter.register(client_ip)
         import hmac as _hmac
@@ -852,6 +858,28 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         except (TypeError, ValueError):
             user_ok = False
         pass_ok = verify_password(credentials.password, app_settings.admin_password_hash)
+        hash_record = app_settings.admin_password_hash or ""
+        hash_format_ok = False
+        try:
+            _algo, _iters, _salt_hex, _hash_hex = hash_record.split("$", 3)
+            hash_format_ok = (
+                _algo == "pbkdf2-sha256"
+                and 10_000 <= int(_iters) <= 2_000_000
+                and len(bytes.fromhex(_salt_hex)) == 16
+                and len(bytes.fromhex(_hash_hex)) == 32
+            )
+        except Exception:
+            hash_format_ok = False
+        logger.info(
+            "admin.login req=%s user_match=%s pass_ok=%s pass_len=%s hash_present=%s hash_len=%s hash_format_ok=%s",
+            req_id,
+            user_ok,
+            pass_ok,
+            len(credentials.password),
+            bool(hash_record),
+            len(hash_record),
+            hash_format_ok,
+        )
         if not (user_ok and pass_ok):
             # Same message for unknown user and wrong password.
             raise HTTPException(status_code=401, detail="Invalid credentials")
