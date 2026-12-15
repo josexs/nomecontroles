@@ -13,6 +13,7 @@ A Next.js web application in `apps/web/` with App Router, React and TypeScript.
 - `/mapa` — Interactive map (MapLibre GL JS, client component loaded dynamically).
 - `/camaras` — Camera catalogue with search/filters via URL query params (server-rendered).
 - `/buscar` — Global text search across incidents, cameras and published speed controls (server shell + live client search with debounce/abort).
+- `/incidencias` (+ `/incidencias/[id]`) — Incident list with lifecycle filter/badges and dates, plus detail view (server-rendered, paginated).
 - `/rutas` — Real road routes: locality autocomplete, OSRM driving geometry, DGT corridor context (server shell + dedicated map).
 - `/controles` — Published speed-control catalogue (server-rendered).
 - `/nome-ai` — Conversational UI (client component, no AI provider connected).
@@ -53,7 +54,7 @@ apps/web/src/
 ### Operational map with real data (`/mapa`)
 
 - SSR seeds the page with the live catalogue (`loadAllIncidentsForMap`, `loadAllCameras`); the client keeps it fresh with `useLiveMapData` (single status poll every 90 s, per-source reload only when `lastSuccessAt` moves; cameras effectively hourly). No new backend endpoints; no direct MongoDB access from the browser.
-- Points render through clustered GeoJSON sources (MapLibre `cluster: true`); the map instance is created once and refreshed via `setData`, never rebuilt. Incidents color by severity (unknown → gray), stale incidents dimmed; cameras info-blue. No images load until a camera is selected (lazy `CameraImage` with placeholder/error fallback; direct DGT hotlink, never proxied or stored).
+- Points render through clustered GeoJSON sources (MapLibre `cluster: true`); the map instance is created once and refreshed via `setData`, never rebuilt. Incidents color by severity (unknown → gray); `unseen` incidents render dimmed (same 0.45 opacity as legacy `stale`), `resolved` gray at 0.7 and `historic` gray at 0.35 — always visible and clickable, never hidden; records without lifecycle fall back to the freshness rule. Detail panels show a lifecycle badge plus first/resolved observation dates. Cameras info-blue. No images load until a camera is selected (lazy `CameraImage` with placeholder/error fallback; direct DGT hotlink, never proxied or stored).
 - Filters (incident type/province/road/freshness, camera province/road) apply to markers and counts; records without geometry stay available via `/incidencias`.
 - Selection survives refreshes while the record exists; network errors keep last-good data with an explicit warning.
 
@@ -78,24 +79,26 @@ Implemented in `apps/api/` (no deployment):
 
 - FastAPI app (`nomecontroles_api.api.app:create_app`)
 - DGT DATEX2 v3.7 incidents adapter (`DGTDatex2IncidentAdapter`) with HTTP timeout, max-size guard, defused XML parsing (XXE-safe) and conservative normalization.
-- DGT DATEX2 v3.7 cameras adapter (`DGTCameraAdapter`) with the same guards; metadata only (deviceUrl ignored, never stored/exposed).
-- Domain model for incidents + source status/freshness.
+- DGT DATEX2 v3.7 cameras adapter (`DGTCameraAdapter`) with the same guards; metadata only, plus `imageUrl` as direct DGT hotlink metadata (never downloaded/stored/proxied).
+- Domain model for incidents + source status/freshness + lifecycle (`current|unseen|resolved|historic`, derived on read).
 - Repositories:
   - In-memory (default when `MONGODB_URI` is empty; used by tests/local dev).
   - MongoDB (pymongo) with unique index `(source.name, sourceId)`, query indexes and sparse 2dsphere geo index.
+  - Shared conservative merge (`repositories/merge.py`, identical semantics in both backends): `firstSeenAt` set on insert only, monotonic `observedAt`/`updatedAt`, no informative-field loss, geometry validation, recursive `raw` merge, `lastRunId` pass-through.
 - Ingestion service:
   - one-shot mode (`python -m nomecontroles_api.ingest --once`)
-  - periodic loop (`--loop --interval 90`) when explicitly enabled; automatic API scheduler is disabled by default (`DGT_INCIDENTS_POLL_INTERVAL_SECONDS=0`)
+  - periodic loop (`--loop --interval 90`) when explicitly enabled; automatic API schedulers are disabled by default (all `DGT_*_POLL_INTERVAL_SECONDS` default to `0` = manual-only; opt in per source with an explicit positive interval, whose first cycle runs immediately at startup)
   - in-process lock (no concurrent runs)
   - limited retries (3 attempts total)
   - source status persisted/updated on success and failure
   - no data deletion on fetch failure
-  - conservative integrity policy: incidents missing from a feed are NOT auto-cleared (DATEX2 snapshot has no verifiable completeness marker); they become `stale` by `observedAt` age
+  - conservative integrity policy: incidents missing from a feed are NOT auto-cleared (DATEX2 snapshot has no verifiable completeness marker); they become `unseen` (displayed dimmed via `stale` freshness) by `observedAt` age, never `resolved`
   - incident freshness is computed from `observedAt` (Nomecontroles observation time), not from source update time and not as proof of current validity
+  - each execution records an `ingestion_runs` entry (`running` → `ok`/`error`) and stamps its run id on every observed incident (`lastRunId`); the admin manual trigger reuses that same id (never a stale run)
 - API endpoints:
   - `GET /health`
   - `GET /api/v1/status`
-  - `GET /api/v1/incidents`
+  - `GET /api/v1/incidents` (filters: `road`, `province`, `category`, `severity`, `status`, `q`, `lifecycle`, `observed_after/before`, `resolved`; `sort=observed|updated`, default `observedAt DESC` with stable `id` tiebreak; paginated with filtered totals)
   - `GET /api/v1/incidents/{id}`
 - API endpoints (cameras, Phase 5):
   - `GET /api/v1/cameras` (filters: `road`, `province`; `limit` 1–100, `offset`)
@@ -109,11 +112,11 @@ Implemented in `apps/api/` (no deployment):
   - DGT DATEX2 v1.0 `PredefinedLocationsPublication` adapter (`DGTRadarAdapter`, source `dgt_radars_v1`) with the same HTTP guards; two device sets mapped explicitly: `CabinasCinemometro` → `fixed` (Point), `CinemometrosVelocidadMedia` → `section` (LineString from→to).
   - Honesty rules: fixed = published cabin (not proof of an installed/active radar); no speed limits in the feed, so `speedLimitKmh` is always null; kilometre points from `referencePointDistance` (m/1000); provinces from the static INE code table (unmapped → null, never invented); unknown sets / records without road+geometry are skipped and counted.
   - Repositories: in-memory + MongoDB collection `speed_controls` (same index pattern + sparse 2dsphere geo index).
-  - Ingestion (`RadarIngestionService`, independent loop): one-shot (`--once --radars`) / loop (`--loop --radars`); daily by default (`DGT_RADARS_POLL_INTERVAL_SECONDS=86400`, catalog changes rarely), stale threshold 48h (`DGT_RADARS_STALE_AFTER_SECONDS=172800`); same conservative no-delete policy.
+  - Ingestion (`RadarIngestionService`, independent loop): one-shot (`--once --radars`) / loop (`--loop --radars`); manual-only by default (`DGT_RADARS_POLL_INTERVAL_SECONDS=0`; opt in, e.g. daily `86400`, since the catalogue changes rarely), stale threshold 48h (`DGT_RADARS_STALE_AFTER_SECONDS=172800`); same conservative no-delete policy.
   - API: `GET /api/v1/speed-controls` (filters: `road`, `province`, `kind=fixed|section`; `limit` 1–100, `offset`), `GET /api/v1/speed-controls/{id}`, `POST /api/v1/admin/ingest/dgt-radars`.
   - Frontend: clustered map layer with per-kind colors/markers, kind/province/road filters, detail panel with honest caveats, nearby integration, `/controles` catalogue + nav entry, dashboard live section. No fixtures: without backend the catalogue is empty, never invented.
 
-Not implemented: Nome AI, auth, deployment, real-data publication.
+Not implemented: Nome AI, deployment, real-data publication.
 
 ## Real road routes (`/rutas`)
 
@@ -185,8 +188,8 @@ Preferred MVP approach:
 - A simple Python scheduler process/command (`python -m app.ingest --loop`) inside `apps/api` using `asyncio`/`APScheduler`-style loop logic or a minimal built-in loop.
 - Alternatively system cron/launchd/container cron in deployment calling a one-shot ingest command.
 
-Rules:
-- One job per source with fixed interval (incidents 60-120s, cameras 5-15 min, radars daily/weekly).
+Rules (all opt-in; the shipped default is manual-only, `0/0/0`, so no periodic task runs unless explicitly enabled):
+- One job per source with an explicitly configured fixed interval (e.g. incidents 60-120s, cameras 5-15 min, radars daily/weekly) — only when that source is opted in.
 - In-process lock to prevent overlapping runs.
 - Per-source timeout and bounded retries (e.g. 2 retries with backoff).
 - Record last success/error in `source_status`.

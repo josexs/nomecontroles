@@ -37,17 +37,20 @@ Health: `http://localhost:8000/health`
 Status: `http://localhost:8000/api/v1/status`  
 Incidencias: `http://localhost:8000/api/v1/incidents`
 
-## Ingesta DGT (automática + manual)
+## Ingesta DGT (manual + automática opt-in)
 
-> La API ejecuta **polling automático por defecto**: primera ingesta de cada fuente al arrancar, y después un ciclo por fuente en su intervalo.
-> - Incidencias: cada **90 s** (`DGT_INCIDENTS_POLL_INTERVAL_SECONDS`, por defecto `90`).
-> - Cámaras: cada **3600 s** (`DGT_CAMERAS_POLL_INTERVAL_SECONDS`, por defecto `3600`, acorde a la cadencia horaria del feed).
+> La API es **manual-only por defecto**: los tres schedulers están desactivados (`DGT_INCIDENTS_POLL_INTERVAL_SECONDS=0`, `DGT_CAMERAS_POLL_INTERVAL_SECONDS=0`, `DGT_RADARS_POLL_INTERVAL_SECONDS=0`) y el arranque normal **no** ejecuta ninguna ingesta automática. La vía habitual es el trigger manual autenticado (`POST /api/v1/admin/ingest/{source_key}`, panel `/ingestas` o `curl` con sesión de administrador).
+>
+> El polling automático es **opt-in explícito por fuente**: configura un intervalo positivo y esa fuente ingerirá al arrancar y después en cada intervalo.
+> - Incidencias: desactivado por defecto (`0`); ejemplo opt-in `90`.
+> - Cámaras: desactivado por defecto (`0`); ejemplo opt-in `3600`, acorde a la cadencia horaria del feed.
+> - Controles publicados: desactivado por defecto (`0`); ejemplo opt-in `86400`, acorde a un catálogo de cambio lento.
 >
 > Los ciclos son tareas `asyncio` independientes (sin solapamiento por fuente gracias a un lock; los errores recuperan el ciclo, nunca lo detienen). Al apagar, los bucles se cancelan y esperan **antes** de cerrar MongoDB. Cada ciclo actualiza `/api/v1/status`.
 >
-> Desactivar un bucle: pon su intervalo a `0` (ej. `DGT_CAMERAS_POLL_INTERVAL_SECONDS=0`). El mínimo efectivo es 10 s.
+> Activar un bucle: pon su intervalo a un valor positivo (mínimo efectivo 10 s). Para volver a manual-only, ponlo a `0` (ej. `DGT_CAMERAS_POLL_INTERVAL_SECONDS=0`).
 >
-> **Un solo worker:** ejecuta uvicorn con un único worker (por defecto). Con `--workers > 1` cada worker lanzaría sus propios bucles y duplicaría las peticiones a DGT. Para multi-worker, desactiva el polling en la API (`..._INTERVAL_SECONDS=0`) y usa un único `ingest --loop` externo.
+> **Un solo worker:** ejecuta uvicorn con un único worker (por defecto). Con `--workers > 1` cada worker lanzaría sus propios bucles y duplicaría las peticiones a DGT. Para multi-worker, mantén el polling desactivado en la API (`..._INTERVAL_SECONDS=0`) y usa un único `ingest --loop` externo.
 
 Ejecución única (manual):
 
@@ -71,7 +74,7 @@ Bucle periódico externo (alternativa al polling en proceso, ejemplo 90 s; míni
 python -m nomecontroles_api.ingest --loop --interval 90
 ```
 
-No ejecutes `ingest --loop` a la vez que el polling automático de la API sobre la misma base: son procesos distintos (el lock anti-solapamiento es por proceso).
+No ejecutes `ingest --loop` a la vez que un polling de la API activado por opt-in sobre la misma base: son procesos distintos (el lock anti-solapamiento es por proceso). Con los defaults (`0/0/0`) no hay conflicto posible.
 
 ### Política de integridad (conservadora)
 
