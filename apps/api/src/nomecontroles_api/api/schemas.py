@@ -69,9 +69,15 @@ class IncidentOut(BaseModel):
     source: dict[str, Any]
     observedAt: Optional[datetime] = None
     freshness: Freshness
+    firstSeenAt: Optional[datetime] = None
+    resolvedAt: Optional[datetime] = None
+    lastRunId: Optional[str] = None
+    #: Operational lifecycle derived on read (current | unseen | resolved |
+    #: historic). Never persisted; computed from status/observedAt/resolvedAt.
+    lifecycle: Optional[str] = None
 
 
-def incident_to_out(incident: Incident) -> IncidentOut:
+def incident_to_out(incident: Incident, *, lifecycle: Optional[str] = None) -> IncidentOut:
     return IncidentOut(
         id=incident.id,
         road=incident.road,
@@ -94,6 +100,10 @@ def incident_to_out(incident: Incident) -> IncidentOut:
         source=incident.source.model_dump(),
         observedAt=incident.observedAt,
         freshness=incident.freshness,
+        firstSeenAt=incident.firstSeenAt,
+        resolvedAt=incident.resolvedAt,
+        lastRunId=incident.lastRunId,
+        lifecycle=lifecycle,
     )
 
 

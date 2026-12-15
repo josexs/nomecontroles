@@ -47,7 +47,7 @@ from nomecontroles_api.core.admin_auth import (
 )
 from nomecontroles_api.core.config import Settings, settings as default_settings
 from nomecontroles_api.core.logging import setup_logging
-from nomecontroles_api.domain.models import compute_freshness
+from nomecontroles_api.domain.models import compute_freshness, compute_lifecycle
 from nomecontroles_api.repositories.base import (
     CameraRepository,
     IncidentRepository,
@@ -482,10 +482,20 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         severity: Optional[str] = Query(default=None),
         status: Optional[str] = Query(default=None),
         q: Optional[str] = Query(default=None, max_length=100, description="Text search over road, title, location and province (case-insensitive substring)"),
+        lifecycle: Optional[str] = Query(default=None, description="Filter by operational lifecycle: current | unseen | resolved | historic"),
+        observed_after: Optional[datetime] = Query(default=None, description="Only incidents observed at or after this time (ISO 8601)"),
+        observed_before: Optional[datetime] = Query(default=None, description="Only incidents observed at or before this time (ISO 8601)"),
+        resolved: Optional[bool] = Query(default=None, description="Only resolved (true) or only unresolved (false) incidents"),
+        sort: str = Query(default="observed", description="Sort order: observed (observedAt DESC, default) | updated (legacy updatedAt DESC)"),
         limit: int = Query(default=20, ge=1, le=100),
         offset: int = Query(default=0, ge=0),
     ) -> Envelope[list[IncidentOut]]:
+        if lifecycle is not None and lifecycle not in {"current", "unseen", "resolved", "historic"}:
+            raise HTTPException(status_code=422, detail="Invalid lifecycle (expected current | unseen | resolved | historic)")
+        if sort not in {"observed", "updated"}:
+            raise HTTPException(status_code=422, detail="Invalid sort (expected observed | updated)")
         services = _services(request)
+        now = _now()
         items, total = services.incident_repo.list_incidents(
             road=road,
             province=province,
@@ -495,8 +505,13 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
             q=q,
             limit=limit,
             offset=offset,
+            lifecycle=lifecycle,
+            lifecycle_now=now,
+            observed_after=observed_after,
+            observed_before=observed_before,
+            resolved=resolved,
+            sort=sort,
         )
-        now = _now()
         # Recompute freshness on read from observedAt. This prevents old incidents
         # (not seen in recent ingestions) from appearing "live" just because a later
         # feed fetch succeeded.
@@ -504,14 +519,27 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         src = services.source_status_repo.get("dgt_incidents_v37")
         if src and src.staleAfterSeconds:
             stale_after = src.staleAfterSeconds
+        # One shared timestamp per request: freshness and lifecycle always agree.
+        data = []
         for item in items:
             item.freshness = compute_freshness(
                 last_success_at=item.observedAt,
                 stale_after_seconds=stale_after,
                 now=now,
             )
+            data.append(
+                incident_to_out(
+                    item,
+                    lifecycle=compute_lifecycle(
+                        status=item.status,
+                        observed_at=item.observedAt,
+                        resolved_at=item.resolvedAt,
+                        now=now,
+                    ),
+                )
+            )
         return Envelope(
-            data=[incident_to_out(i) for i in items],
+            data=data,
             meta=Meta(generatedAt=now, total=total, limit=limit, offset=offset),
         )
 
@@ -527,7 +555,18 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         if src and src.staleAfterSeconds:
             stale_after = src.staleAfterSeconds
         item.freshness = compute_freshness(last_success_at=item.observedAt, stale_after_seconds=stale_after, now=now)
-        return Envelope(data=incident_to_out(item), meta=Meta(generatedAt=now))
+        return Envelope(
+            data=incident_to_out(
+                item,
+                lifecycle=compute_lifecycle(
+                    status=item.status,
+                    observed_at=item.observedAt,
+                    resolved_at=item.resolvedAt,
+                    now=now,
+                ),
+            ),
+            meta=Meta(generatedAt=now),
+        )
 
     @app.get("/api/v1/cameras", response_model=Envelope[list[CameraOut]], tags=["cameras"])
     def list_cameras(
