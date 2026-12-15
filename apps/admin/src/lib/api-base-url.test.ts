@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AdminApiError, adminLogin, adminLogout, adminMe, apiBaseUrl } from "@/lib/api";
+import { AdminApiError, adminLogin, adminLogout, adminMe, apiBaseUrl, joinBaseUrlPath } from "@/lib/api";
 
 function jsonResponse(status: number, body: unknown) {
   return { ok: status >= 200 && status < 300, status, json: async () => body } as Response;
@@ -30,6 +30,23 @@ describe("apiBaseUrl in browser", () => {
   it("strips trailing slashes", () => {
     vi.stubEnv("NEXT_PUBLIC_API_BASE_URL", "/api///");
     expect(apiBaseUrl()).toBe("/api");
+  });
+});
+
+describe("joinBaseUrlPath", () => {
+  it("avoids double /api prefix when base is /api and path already includes /api/", () => {
+    expect(joinBaseUrlPath("/api", "/api/v1/admin/login")).toBe("/api/v1/admin/login");
+  });
+
+  it("keeps same-origin relative path when base is empty or slash", () => {
+    expect(joinBaseUrlPath("", "/api/v1/admin/me")).toBe("/api/v1/admin/me");
+    expect(joinBaseUrlPath("/", "/api/v1/admin/me")).toBe("/api/v1/admin/me");
+  });
+
+  it("joins absolute base and path without double slashes", () => {
+    expect(joinBaseUrlPath("https://api.internal.example:8000/", "/api/v1/admin/me")).toBe(
+      "https://api.internal.example:8000/api/v1/admin/me",
+    );
   });
 });
 
@@ -73,6 +90,17 @@ describe("apiBaseUrl on server (SSR)", () => {
     asServer();
     vi.stubEnv("API_INTERNAL_URL", "https://");
     expect(() => apiBaseUrl()).toThrowError(AdminApiError);
+  });
+});
+
+describe("browser request behaviour", () => {
+  it("does not double-prefix /api when NEXT_PUBLIC_API_BASE_URL=/api", async () => {
+    vi.stubEnv("NEXT_PUBLIC_API_BASE_URL", "/api");
+    const fetchMock = vi.fn(async () => jsonResponse(200, { data: { username: "admin" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    await adminLogin("admin", "secret");
+    const [url] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/v1/admin/login");
   });
 });
 

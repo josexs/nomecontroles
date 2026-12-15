@@ -33,12 +33,26 @@ function requireAbsoluteHttpUrl(raw: string | undefined, name: string): string {
   return stripTrailingSlashes(raw);
 }
 
+export function joinBaseUrlPath(base: string, path: string): string {
+  const p = path.startsWith("/") ? path : `/${path}`;
+  if (!base || base === "/") return p;
+  const b = base.endsWith("/") ? base.slice(0, -1) : base;
+  // Avoid double-prefix when a same-origin base is already the leading
+  // segment of the path (e.g. base="/api", path="/api/v1/admin/login").
+  if (p === b || p.startsWith(`${b}/`)) return p;
+  return `${b}${p}`;
+}
+
 export function apiBaseUrl(): string {
   if (isBrowser()) {
-    // Browser: same-origin rewrite path ("/api") or absolute URL.
-    // NEXT_PUBLIC_* is statically embedded; safe for the client bundle.
-    const raw = (process.env.NEXT_PUBLIC_API_BASE_URL ?? BROWSER_DEFAULT_BASE_URL).trim();
-    return stripTrailingSlashes(raw === "" ? BROWSER_DEFAULT_BASE_URL : raw);
+    // Browser: same-origin (empty/"/") or an absolute base URL. The
+    // NEXT_PUBLIC_* var is statically embedded; safe for the client bundle.
+    // An explicit empty string means "same-origin, no prefix" (the API paths
+    // already carry /api/v1/...). Unset falls back to local dev default.
+    const env = process.env.NEXT_PUBLIC_API_BASE_URL;
+    const raw = (env ?? BROWSER_DEFAULT_BASE_URL).trim();
+    if (env !== undefined && raw === "") return "";
+    return stripTrailingSlashes(raw);
   }
   // Server (SSR): absolute backend URL only. Read at runtime from a
   // non-public variable, so the value is never inlined into the client
@@ -67,7 +81,7 @@ interface Envelope<T> {
 async function requestEnvelope<T>(path: string, init?: RequestInit, cookie?: string): Promise<Envelope<T>> {
   // Resolve outside try: configuration errors (missing/invalid base URL)
   // must propagate with their explicit message, never masked as "unavailable".
-  const url = `${apiBaseUrl()}${path}`;
+  const url = joinBaseUrlPath(apiBaseUrl(), path);
   let res: Response;
   try {
     res = await fetch(url, {
