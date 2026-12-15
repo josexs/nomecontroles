@@ -1,11 +1,19 @@
 from __future__ import annotations
 
+from typing import ClassVar
+
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    #: Field names whose values must never appear in repr/str/logs.
+    #: Usernames, hosts, ports and intervals stay visible for diagnostics.
+    REDACTED_FIELDS: ClassVar[frozenset[str]] = frozenset(
+        {"mongodb_uri", "admin_password_hash", "admin_ingest_key"}
+    )
 
     app_env: str = Field(default="development", alias="APP_ENV")
     api_host: str = Field(default="0.0.0.0", alias="API_HOST")
@@ -102,6 +110,25 @@ class Settings(BaseSettings):
 
     def admin_auth_is_configured(self) -> bool:
         return bool(self.admin_username.strip()) and bool(self.admin_password_hash.strip())
+
+    def __repr__(self) -> str:
+        """Redacted representation: secrets never appear (T7C follow-up).
+
+        ``model_dump()``/attribute access still return real values; only
+        the human-readable forms are masked. Empty secrets render as-is
+        (nothing to hide); non-empty ones render as ``'***'``.
+        """
+        parts = []
+        for name in self.__class__.model_fields:
+            value = getattr(self, name, None)
+            if name in self.REDACTED_FIELDS and value:
+                parts.append(f"{name}='***'")
+            else:
+                parts.append(f"{name}={value!r}")
+        return f"{self.__class__.__name__}({', '.join(parts)})"
+
+    def __str__(self) -> str:
+        return self.__repr__()
 
 
 settings = Settings()
