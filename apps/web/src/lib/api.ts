@@ -35,6 +35,8 @@ export interface IncidentsQuery {
   category?: string;
   severity?: string;
   status?: string;
+  /** Operational lifecycle filter: current | unseen | resolved | historic. Absent = no filtering. */
+  lifecycle?: string;
   q?: string;
   limit?: number;
   offset?: number;
@@ -114,6 +116,7 @@ export async function getIncidents(query: IncidentsQuery = {}): Promise<Incident
   if (query.category) params.set("category", query.category);
   if (query.severity) params.set("severity", query.severity);
   if (query.status) params.set("status", query.status);
+  if (query.lifecycle) params.set("lifecycle", query.lifecycle);
   if (query.q?.trim()) params.set("q", query.q.trim());
   params.set("limit", String(query.limit ?? 50));
   params.set("offset", String(query.offset ?? 0));

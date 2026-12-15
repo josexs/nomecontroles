@@ -6,7 +6,7 @@ import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { Layers, AlertTriangle, Camera, Radar, MapPin, Info, ChevronRight, LocateFixed, RefreshCw, Filter, X } from "lucide-react";
 import { Panel } from "@/components/ui/panel";
-import { DemoDataBanner, SeverityBadge, CameraStatusBadge, FreshnessLabel } from "@/components/ui/status";
+import { DemoDataBanner, SeverityBadge, CameraStatusBadge, FreshnessLabel, LifecycleBadge } from "@/components/ui/status";
 import { CameraImage } from "@/components/ui/camera-image";
 import { cn, formatCategory, formatStatus, formatCameraDirection, formatKilometerPoint } from "@/lib/utils";
 import type { Incident } from "@/types/traffic";
@@ -786,7 +786,10 @@ export function MapView(initial: MapViewProps) {
                       </div>
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs text-text-secondary">{formatStatus(selectedIncident.status)} · {selectedIncident.freshness === "live" ? "Live" : "Stale"}</span>
-                        <SeverityBadge severity={selectedIncident.severity} />
+                        <div className="flex items-center gap-2">
+                          {selectedIncident.lifecycle ? <LifecycleBadge lifecycle={selectedIncident.lifecycle} /> : null}
+                          <SeverityBadge severity={selectedIncident.severity} />
+                        </div>
                       </div>
                       <p className="text-sm text-text-primary">{selectedIncident.title}</p>
                       {selectedIncident.description && (
@@ -800,6 +803,14 @@ export function MapView(initial: MapViewProps) {
                         <div className="flex justify-between gap-2"><dt className="text-text-secondary">Publicación origen</dt><dd className="text-right text-text-primary">{formatDate(selectedIncident.reportedAt)}</dd></div>
                         <div className="flex justify-between gap-2"><dt className="text-text-secondary">Actualización origen</dt><dd className="text-right text-text-primary">{formatDate(selectedIncident.updatedAt)}</dd></div>
                         <div className="flex justify-between gap-2"><dt className="text-text-secondary">Observada por Nomecontroles</dt><dd className="text-right text-text-primary">{formatDate(selectedIncident.observedAt)}</dd></div>
+                        {selectedIncident.firstSeenAt ? (
+                          <div className="flex justify-between gap-2"><dt className="text-text-secondary">Detectada</dt><dd className="text-right text-text-primary">{formatDate(selectedIncident.firstSeenAt)}</dd></div>
+                        ) : selectedIncident.reportedAt ? (
+                          <div className="flex justify-between gap-2"><dt className="text-text-secondary">Reporte aprox.</dt><dd className="text-right text-text-primary">{formatDate(selectedIncident.reportedAt)}</dd></div>
+                        ) : null}
+                        {selectedIncident.resolvedAt ? (
+                          <div className="flex justify-between gap-2"><dt className="text-text-secondary">Resuelta</dt><dd className="text-right text-text-primary">{formatDate(selectedIncident.resolvedAt)}</dd></div>
+                        ) : null}
                       </dl>
                       <FreshnessLabel freshness={selectedIncident.freshness} updatedAt={selectedIncident.updatedAt ?? selectedIncident.observedAt ?? ""} sourceName={selectedIncident.source.name} />
                       <Link href={`/incidencias/${encodeURIComponent(selectedIncident.id)}`} className="inline-flex items-center gap-1 text-sm font-medium text-brand hover:text-brand-soft">

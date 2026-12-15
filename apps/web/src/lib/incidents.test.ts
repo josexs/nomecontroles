@@ -42,4 +42,19 @@ describe("loadIncidents", () => {
     expect(res.incidents.length).toBeGreaterThan(0);
     expect(res.incidents.every((i) => i.road.toLowerCase().includes("a-6"))).toBe(true);
   });
+
+  it("forwards the lifecycle filter to the API in live mode", async () => {
+    mockedGetIncidents.mockResolvedValue({ items: [], total: 0, limit: 20, offset: 0, mode: "live" });
+    await loadIncidents({ lifecycle: "unseen", limit: 20, offset: 0 });
+    expect(mockedGetIncidents).toHaveBeenCalledWith({ lifecycle: "unseen", limit: 20, offset: 0 });
+  });
+
+  it("ignores the lifecycle filter for demo fixtures (no lifecycle to match)", async () => {
+    mockedGetIncidents.mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0, mode: "demo-fallback", error: "down" });
+    const res = await loadIncidents({ lifecycle: "current", limit: 50, offset: 0 });
+    expect(res.isDemoFallback).toBe(true);
+    // Demo fixtures predate the lifecycle contract: filtering them out would
+    // hide clearly-labeled demo data instead of real results.
+    expect(res.incidents.length).toBeGreaterThan(0);
+  });
 });

@@ -131,20 +131,54 @@ export function incidentSeverityColor(severity: Incident["severity"]): string {
 export function buildIncidentCollection(incidents: Incident[]): MapFeatureCollection {
   return {
     type: "FeatureCollection",
-    features: dedupeIncidentMarkers(incidents).map((p) => ({
-      type: "Feature",
-      geometry: { type: "Point", coordinates: [p.lng, p.lat] },
-      properties: {
-        id: p.id,
-        kind: "incident",
-        label: p.incident.road,
-        color: incidentSeverityColor(p.incident.severity),
-        opacity: p.incident.freshness === "stale" ? 0.45 : 1,
-        severity: p.incident.severity,
-        status: p.incident.status,
-      },
-    })),
+    features: dedupeIncidentMarkers(incidents).map((p) => {
+      const presentation = incidentMarkerPresentation(p.incident);
+      return {
+        type: "Feature",
+        geometry: { type: "Point", coordinates: [p.lng, p.lat] },
+        properties: {
+          id: p.id,
+          kind: "incident",
+          label: p.incident.road,
+          color: presentation.color,
+          opacity: presentation.opacity,
+          severity: p.incident.severity,
+          status: p.incident.status,
+        },
+      };
+    }),
   };
+}
+
+/**
+ * Lifecycle-driven marker presentation.
+ *
+ * - `current`: full opacity, severity color — clearly visible.
+ * - `unseen`: dimmed (same as legacy stale), severity color kept.
+ * - `resolved`: confirmed finished — neutral gray, medium opacity.
+ * - `historic`: most discreet (gray, faint) but still rendered/clickable.
+ *
+ * Records without `lifecycle` (demo fixtures, old clients) fall back to
+ * the legacy freshness rule so nothing disappears or changes meaning.
+ */
+export function incidentMarkerPresentation(incident: Incident): { color: string; opacity: number } {
+  const lifecycle = incident.lifecycle;
+  if (!lifecycle) {
+    return {
+      color: incidentSeverityColor(incident.severity),
+      opacity: incident.freshness === "stale" ? 0.45 : 1,
+    };
+  }
+  switch (lifecycle) {
+    case "current":
+      return { color: incidentSeverityColor(incident.severity), opacity: 1 };
+    case "unseen":
+      return { color: incidentSeverityColor(incident.severity), opacity: 0.45 };
+    case "resolved":
+      return { color: "#9CA3AF", opacity: 0.7 };
+    case "historic":
+      return { color: "#9CA3AF", opacity: 0.35 };
+  }
 }
 
 export function buildCameraCollection(cameras: Camera[]): MapFeatureCollection {

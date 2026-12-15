@@ -37,6 +37,9 @@ export async function loadIncidents(query: IncidentsQuery = {}): Promise<Inciden
     if (query.category) items = items.filter((i) => i.category === query.category);
     if (query.severity) items = items.filter((i) => i.severity === query.severity);
     if (query.status) items = items.filter((i) => i.status === query.status);
+    // No lifecycle filtering on demo fixtures: they predate the lifecycle
+    // contract and carry no lifecycle value. Showing all of them (labeled
+    // demo) is more honest than filtering them out.
     const total = items.length;
     const offset = query.offset ?? 0;
     const limit = query.limit ?? 50;

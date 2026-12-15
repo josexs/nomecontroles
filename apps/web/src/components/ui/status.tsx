@@ -1,6 +1,6 @@
-import { AlertTriangle, CheckCircle2, Clock, Info, XCircle } from "lucide-react";
-import { cn, formatSeverity, formatCameraStatus } from "@/lib/utils";
-import type { Severity, FreshnessState } from "@/types/traffic";
+import { AlertTriangle, CheckCircle2, Clock, History, Info, XCircle } from "lucide-react";
+import { cn, formatSeverity, formatCameraStatus, formatLifecycle } from "@/lib/utils";
+import type { Severity, FreshnessState, LifecycleState } from "@/types/traffic";
 
 export function SeverityBadge({ severity }: { severity: Severity | "unknown" }) {
   const styles: Record<string, string> = {
@@ -45,6 +45,27 @@ export function CameraStatusBadge({ status }: { status: "available" | "unavailab
     <span className={cn("inline-flex items-center gap-1.5 text-xs font-medium", styles[status])}>
       <Icon className="h-3.5 w-3.5" aria-hidden="true" />
       {formatCameraStatus(status)}
+    </span>
+  );
+}
+
+export function LifecycleBadge({ lifecycle }: { lifecycle: LifecycleState }) {
+  const styles: Record<LifecycleState, string> = {
+    current: "bg-success/12 text-success border-success/25",
+    unseen: "bg-warning/12 text-warning border-warning/25",
+    resolved: "bg-information/12 text-information border-information/25",
+    historic: "bg-surface-raised text-text-secondary border-border",
+  };
+  const Icon = lifecycle === "current" ? CheckCircle2 : lifecycle === "unseen" ? Clock : lifecycle === "resolved" ? Info : History;
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-semibold uppercase tracking-[0.06em]",
+        styles[lifecycle],
+      )}
+    >
+      <Icon className="h-3 w-3" aria-hidden="true" />
+      {formatLifecycle(lifecycle)}
     </span>
   );
 }
