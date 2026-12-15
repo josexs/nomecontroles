@@ -215,20 +215,36 @@ export function IncidentsListView({ incidents, total, limit, offset, mode, isEmp
             Mostrando {incidents.length} de {total}. {isDemo ? <span className="text-warning">Datos de demostración.</span> : <span>Fuente DGT.</span>}
           </p>
           <div className="flex items-center gap-2">
-            <Link
-              href={buildHref(query, { offset: prevOffset })}
-              aria-disabled={offset <= 0}
-              className={cn("inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-sm", offset <= 0 ? "pointer-events-none opacity-50 text-text-secondary" : "text-text-primary hover:bg-surface-raised")}
-            >
-              <ChevronLeft className="h-4 w-4" aria-hidden="true" /> Anterior
-            </Link>
-            <Link
-              href={buildHref(query, { offset: nextOffset })}
-              aria-disabled={nextOffset >= total}
-              className={cn("inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-sm", nextOffset >= total ? "pointer-events-none opacity-50 text-text-secondary" : "text-text-primary hover:bg-surface-raised")}
-            >
-              Siguiente <ChevronRight className="h-4 w-4" aria-hidden="true" />
-            </Link>
+            {offset <= 0 ? (
+              <span
+                aria-disabled="true"
+                className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-sm opacity-50 text-text-secondary"
+              >
+                <ChevronLeft className="h-4 w-4" aria-hidden="true" /> Anterior
+              </span>
+            ) : (
+              <Link
+                href={buildHref(query, { offset: prevOffset })}
+                className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-sm text-text-primary hover:bg-surface-raised"
+              >
+                <ChevronLeft className="h-4 w-4" aria-hidden="true" /> Anterior
+              </Link>
+            )}
+            {nextOffset >= total ? (
+              <span
+                aria-disabled="true"
+                className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-sm opacity-50 text-text-secondary"
+              >
+                Siguiente <ChevronRight className="h-4 w-4" aria-hidden="true" />
+              </span>
+            ) : (
+              <Link
+                href={buildHref(query, { offset: nextOffset })}
+                className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-sm text-text-primary hover:bg-surface-raised"
+              >
+                Siguiente <ChevronRight className="h-4 w-4" aria-hidden="true" />
+              </Link>
+            )}
           </div>
         </div>
       </Panel>

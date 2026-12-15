@@ -44,11 +44,13 @@ describe("LoginPage", () => {
     expect(screen.getByRole("button", { name: "Entrar" })).toBeInTheDocument();
   });
 
-  it("shows the form (no loop) when the API is unreachable", async () => {
+  it("shows a visible error (no login form) when the API is unreachable/misconfigured", async () => {
     mockMe.mockRejectedValue(new AdminApiError(0, "unavailable", "No se pudo contactar con la API"));
     render(await LoginPage());
-    // A redirect exception must never be swallowed: without a valid session
-    // the page resolves to the form instead of throwing.
-    expect(await screen.findByLabelText("Usuario")).toBeInTheDocument();
+    // Config/network/backend errors must stay visible: do not fall through to
+    // the login form (which would hide the real problem).
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.getByText(/No se pudo comprobar la sesión/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Usuario")).not.toBeInTheDocument();
   });
 });

@@ -2,7 +2,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AdminApiError, adminLogin, adminLogout, adminOverview, adminRun, adminRuns, adminTriggerIngest } from "@/lib/api";
 
 function jsonResponse(status: number, body: unknown) {
-  return { ok: status >= 200 && status < 300, status, json: async () => body } as Response;
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+  } as Response;
 }
 
 afterEach(() => {
@@ -147,5 +152,53 @@ describe("adminTriggerIngest", () => {
     const err = (await adminTriggerIngest("dgt_incidents_v37").catch((e: unknown) => e)) as AdminApiError;
     expect(err.code).toBe("conflict");
     expect(err.message).toMatch(/en curso/);
+  });
+});
+
+describe("requestEnvelope error handling", () => {
+  it("maps non-JSON error responses to a controlled http error (not unauthorized)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: false,
+        status: 502,
+        text: async () => "<html>Bad Gateway</html>",
+        json: async () => { throw new Error("not json"); },
+      }) as unknown as Response),
+    );
+    const err = (await adminLogin("admin", "secret").catch((e: unknown) => e)) as AdminApiError;
+    expect(err).toBeInstanceOf(AdminApiError);
+    expect(err.code).toBe("http");
+    expect(err.status).toBe(502);
+    expect(err.message).not.toMatch(/credenciales/i);
+  });
+
+  it("maps invalid JSON success response to invalid_response", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        text: async () => "not-json",
+        json: async () => { throw new Error("not json"); },
+      }) as unknown as Response),
+    );
+    const err = (await adminLogin("admin", "secret").catch((e: unknown) => e)) as AdminApiError;
+    expect(err).toBeInstanceOf(AdminApiError);
+    expect(err.code).toBe("invalid_response");
+    expect(err.message).not.toMatch(/credenciales/i);
+  });
+
+  it("maps unexpected 500 JSON error to controlled http error", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(500, { detail: "boom" })));
+    const err = (await adminLogin("admin", "secret").catch((e: unknown) => e)) as AdminApiError;
+    expect(err.code).toBe("http");
+    expect(err.status).toBe(500);
+  });
+
+  it("keeps 401 as unauthorized (distinct from parsing/server errors)", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(401, { error: { message: "Invalid credentials" } })));
+    const err = (await adminLogin("admin", "secret").catch((e: unknown) => e)) as AdminApiError;
+    expect(err.code).toBe("unauthorized");
   });
 });

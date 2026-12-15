@@ -98,14 +98,47 @@ describe("IncidentsListView lifecycle", () => {
   });
 
   it("keeps the lifecycle filter in pagination links", () => {
-    renderList([incident()], { lifecycle: "current" });
+    render(
+      <IncidentsListView
+        incidents={[incident()]}
+        total={50}
+        limit={20}
+        offset={0}
+        mode="live"
+        isEmpty={false}
+        query={{ ...baseQuery, lifecycle: "current" }}
+        sourceStatus={[]}
+      />,
+    );
     const next = screen.getByText("Siguiente").closest("a");
     expect(next?.getAttribute("href")).toContain("lifecycle=current");
+    expect(next?.getAttribute("href")).toContain("offset=20");
   });
 
   it("marks the filter as active when lifecycle is set", () => {
     renderList([incident()], { lifecycle: "resolved" });
     expect(screen.getByText(/filtradas/)).toBeInTheDocument();
     expect(screen.getByText("Limpiar")).toBeInTheDocument();
+  });
+
+  it("renders disabled pagination as non-interactive controls", () => {
+    render(
+      <IncidentsListView
+        incidents={[incident()]}
+        total={1}
+        limit={20}
+        offset={0}
+        mode="live"
+        isEmpty={false}
+        query={{ ...baseQuery }}
+        sourceStatus={[]}
+      />,
+    );
+    const prev = screen.getByText("Anterior");
+    const next = screen.getByText("Siguiente");
+    expect(prev.closest("a")).toBeNull();
+    expect(next.closest("a")).toBeNull();
+    expect(prev).toHaveAttribute("aria-disabled", "true");
+    expect(next).toHaveAttribute("aria-disabled", "true");
   });
 });

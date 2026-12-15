@@ -2,7 +2,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AdminApiError, adminLogin, adminLogout, adminMe, apiBaseUrl, joinBaseUrlPath } from "@/lib/api";
 
 function jsonResponse(status: number, body: unknown) {
-  return { ok: status >= 200 && status < 300, status, json: async () => body } as Response;
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+  } as Response;
 }
 
 afterEach(() => {
@@ -25,6 +30,13 @@ describe("apiBaseUrl in browser", () => {
     vi.stubEnv("NEXT_PUBLIC_API_BASE_URL", undefined as unknown as string);
     delete process.env.NEXT_PUBLIC_API_BASE_URL;
     expect(apiBaseUrl()).toBe("http://127.0.0.1:8000");
+  });
+
+  it("fails clearly in production when NEXT_PUBLIC_API_BASE_URL is missing", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    delete process.env.NEXT_PUBLIC_API_BASE_URL;
+    expect(() => apiBaseUrl()).toThrow(AdminApiError);
+    expect(() => apiBaseUrl()).toThrow(/NEXT_PUBLIC_API_BASE_URL/);
   });
 
   it("strips trailing slashes", () => {
