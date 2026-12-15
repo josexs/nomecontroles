@@ -4,7 +4,15 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from typing import Optional
 
-from nomecontroles_api.domain.models import Camera, Incident, IngestionRun, SourceStatus, SpeedControl
+from nomecontroles_api.domain.models import (
+    Camera,
+    Incident,
+    IngestionRun,
+    SourceStatus,
+    SpeedControl,
+    compute_lifecycle,
+)
+from nomecontroles_api.repositories.merge import merge_incident_docs
 
 
 def _match_text(items: list, q: Optional[str], fields: list[str]) -> list:
@@ -25,6 +33,15 @@ def _match_text(items: list, q: Optional[str], fields: list[str]) -> list:
     return out
 
 
+def _as_aware_or_min(value: Optional[datetime]) -> datetime:
+    """Sort key: naive datetimes read as UTC, missing as oldest possible."""
+    if value is None:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value
+
+
 class InMemoryIncidentRepository:
     def __init__(self) -> None:
         self._items: dict[str, Incident] = {}  # key: source|sourceId
@@ -35,13 +52,18 @@ class InMemoryIncidentRepository:
         inserted = 0
         updated = 0
         for inc in incidents:
+            # Same conservative merge as MongoDB (see merge_incident_docs):
+            # the incoming model is merged over the stored one so valid
+            # fields survive incomplete re-observations.
             k = self._key(inc.source.name, inc.sourceId)
-            if k in self._items:
-                self._items[k] = inc
-                updated += 1
-            else:
-                self._items[k] = inc
+            existing = self._items.get(k)
+            old_doc = existing.model_dump(mode="python") if existing is not None else None
+            merged, is_insert = merge_incident_docs(old_doc, inc.model_dump(mode="python"))
+            self._items[k] = Incident.model_validate(merged)
+            if is_insert:
                 inserted += 1
+            else:
+                updated += 1
         return {"inserted": inserted, "updated": updated, "total": len(incidents)}
 
     def list_incidents(
@@ -55,6 +77,12 @@ class InMemoryIncidentRepository:
         q: Optional[str] = None,
         limit: int = 20,
         offset: int = 0,
+        lifecycle: Optional[str] = None,
+        lifecycle_now: Optional[datetime] = None,
+        observed_after: Optional[datetime] = None,
+        observed_before: Optional[datetime] = None,
+        resolved: Optional[bool] = None,
+        sort: str = "observed",
     ) -> tuple[list[Incident], int]:
         items = list(self._items.values())
         if road:
@@ -70,7 +98,35 @@ class InMemoryIncidentRepository:
         if status:
             items = [i for i in items if i.status == status]
         items = _match_text(items, q, ["road", "title", "description", "location", "province", "municipality"])
-        items.sort(key=lambda i: (i.updatedAt or i.reportedAt or datetime.min.replace(tzinfo=timezone.utc)), reverse=True)
+        now = lifecycle_now or datetime.now(timezone.utc)
+        if observed_after is not None:
+            after = _as_aware_or_min(observed_after)
+            items = [i for i in items if i.observedAt is not None and _as_aware_or_min(i.observedAt) >= after]
+        if observed_before is not None:
+            before = _as_aware_or_min(observed_before)
+            items = [i for i in items if i.observedAt is not None and _as_aware_or_min(i.observedAt) <= before]
+        if resolved is True:
+            items = [i for i in items if i.resolvedAt is not None]
+        elif resolved is False:
+            items = [i for i in items if i.resolvedAt is None]
+        if lifecycle is not None:
+            # Exact by construction: the domain function itself decides.
+            items = [
+                i
+                for i in items
+                if compute_lifecycle(status=i.status, observed_at=i.observedAt, resolved_at=i.resolvedAt, now=now)
+                == lifecycle
+            ]
+        if sort == "updated":
+            # Stable total order (see mongo): id ASC breaks timestamp ties.
+            # Pre-sort first: Python's sort is stable, so the DESC pass below
+            # preserves id order within equal timestamps.
+            items.sort(key=lambda i: i.id)
+            items.sort(key=lambda i: (i.updatedAt or i.reportedAt or datetime.min.replace(tzinfo=timezone.utc)), reverse=True)
+        else:
+            # Default: most recently observed first, id ASC within ties.
+            items.sort(key=lambda i: i.id)
+            items.sort(key=lambda i: (_as_aware_or_min(i.observedAt), _as_aware_or_min(i.reportedAt)), reverse=True)
         total = len(items)
         return [deepcopy(i) for i in items[offset : offset + limit]], total
 
@@ -82,20 +138,6 @@ class InMemoryIncidentRepository:
 
     def count(self) -> int:
         return len(self._items)
-
-    def mark_missing_as_cleared(self, source_key: str, seen_source_ids: set[str], observed_at: datetime) -> int:
-        changed = 0
-        for k, item in self._items.items():
-            if item.raw.get("sourceKey") != source_key:
-                continue
-            if item.sourceId not in seen_source_ids and item.status == "active":
-                item.status = "cleared"
-                item.freshness = "stale"
-                item.updatedAt = observed_at
-                item.raw["clearedBy"] = "missing_from_feed"
-                self._items[k] = item
-                changed += 1
-        return changed
 
 
 class InMemorySourceStatusRepository:

@@ -1,11 +1,19 @@
 from __future__ import annotations
 
-from pydantic import AliasChoices, Field
+from typing import ClassVar
+
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    #: Field names whose values must never appear in repr/str/logs.
+    #: Usernames, hosts, ports and intervals stay visible for diagnostics.
+    REDACTED_FIELDS: ClassVar[frozenset[str]] = frozenset(
+        {"mongodb_uri", "admin_password_hash", "admin_ingest_key", "proxy_origin_secret"}
+    )
 
     app_env: str = Field(default="development", alias="APP_ENV")
     api_host: str = Field(default="0.0.0.0", alias="API_HOST")
@@ -30,10 +38,10 @@ class Settings(BaseSettings):
         alias="DGT_INCIDENTS_URL",
     )
     dgt_incidents_timeout_seconds: float = Field(default=20.0, alias="DGT_INCIDENTS_TIMEOUT_SECONDS")
-    # Automatic polling is ON by default: the API ingests incidents every 90 s
-    # (first cycle at startup, then every interval). Set to 0 to disable the
-    # in-process loop (tests, multi-worker deployments, CLI-only operation).
-    dgt_incidents_poll_interval_seconds: int = Field(default=90, alias="DGT_INCIDENTS_POLL_INTERVAL_SECONDS")
+    # Manual-only by default: automatic polling is OFF (0 disables the
+    # in-process loop). Set an explicit positive interval to opt in; the
+    # first cycle then runs immediately at startup, then every interval.
+    dgt_incidents_poll_interval_seconds: int = Field(default=0, alias="DGT_INCIDENTS_POLL_INTERVAL_SECONDS")
     dgt_incidents_stale_after_seconds: int = Field(default=300, alias="DGT_INCIDENTS_STALE_AFTER_SECONDS")
     dgt_incidents_max_bytes: int = Field(default=15 * 1024 * 1024, alias="DGT_INCIDENTS_MAX_BYTES")
 
@@ -42,9 +50,10 @@ class Settings(BaseSettings):
         alias="DGT_CAMERAS_URL",
     )
     dgt_cameras_timeout_seconds: float = Field(default=20.0, alias="DGT_CAMERAS_TIMEOUT_SECONDS")
-    # Camera catalogue polling, also ON by default: every 3600 s (hourly
-    # cadence of the DGT DevicePublication feed). 0 disables the loop.
-    dgt_cameras_poll_interval_seconds: int = Field(default=3600, alias="DGT_CAMERAS_POLL_INTERVAL_SECONDS")
+    # Manual-only by default (0 disables the loop). Opt in with an explicit
+    # positive interval (e.g. 3600 for the roughly hourly DGT catalogue
+    # cadence); the first cycle then runs immediately at startup.
+    dgt_cameras_poll_interval_seconds: int = Field(default=0, alias="DGT_CAMERAS_POLL_INTERVAL_SECONDS")
     # The DGT camera catalogue is published roughly hourly, so a successful
     # observation stays "live" for 2h by default (configurable per environment).
     # This is the catalogue freshness threshold: it says nothing about the
@@ -57,10 +66,10 @@ class Settings(BaseSettings):
         alias="DGT_RADARS_URL",
     )
     dgt_radars_timeout_seconds: float = Field(default=20.0, alias="DGT_RADARS_TIMEOUT_SECONDS")
-    # Published speed-control catalogue polling, also ON by default: daily,
-    # since the feed publication cadence is slow (observed publicationTime
-    # 2025-12-18). 0 disables the loop.
-    dgt_radars_poll_interval_seconds: int = Field(default=86400, alias="DGT_RADARS_POLL_INTERVAL_SECONDS")
+    # Manual-only by default (0 disables the loop). Opt in with an explicit
+    # positive interval (e.g. 86400 for the slowly-changing published
+    # catalogue); the first cycle then runs immediately at startup.
+    dgt_radars_poll_interval_seconds: int = Field(default=0, alias="DGT_RADARS_POLL_INTERVAL_SECONDS")
     # The catalogue changes rarely, so a successful observation stays "live"
     # for 48h by default. This is catalogue freshness: it says nothing about
     # whether any individual device is installed or operational (the feed
@@ -76,9 +85,10 @@ class Settings(BaseSettings):
     routing_osrm_url: str = Field(default="https://router.project-osrm.org", alias="ROUTING_OSRM_URL")
     routing_osrm_timeout_seconds: float = Field(default=15.0, alias="ROUTING_OSRM_TIMEOUT_SECONDS")
 
-    # Admin ingestion trigger. Disabled by default.
-    # Set a strong random token to enable manual trigger; send it as X-Admin-Key header.
+    # Manual admin ingestion trigger (session-authenticated modern endpoint).
+    # Disabled by default; set to true to enable POST /api/v1/admin/ingest/{source_key}.
     admin_ingest_enabled: bool = Field(default=False, alias="ADMIN_INGEST_ENABLED")
+    # Legacy field kept for env/config compatibility; no endpoint uses it.
     admin_ingest_key: str = Field(default="", alias="ADMIN_INGEST_KEY")
 
     # Private admin panel (Phase 1: single administrator, session cookie auth).
@@ -94,14 +104,51 @@ class Settings(BaseSettings):
     admin_login_max_attempts: int = Field(default=10, alias="ADMIN_LOGIN_MAX_ATTEMPTS")
     admin_login_window_seconds: int = Field(default=300, alias="ADMIN_LOGIN_WINDOW_SECONDS")
 
+    # Reverse-proxy origin secret (Vercel rewrite layer). The proxy injects
+    # this value as the ``x-origin-secret`` request header from a private
+    # environment variable; browsers can never present a valid value.
+    # When set and verified, the backend trusts ``x-real-ip`` as the
+    # visitor IP (rate-limit key). When empty (default), the current
+    # behaviour is preserved exactly: only ``request.client.host`` is used.
+    # The value itself is never logged, rendered or returned (see
+    # REDACTED_FIELDS); generate one with e.g. ``openssl rand -hex 32``.
+    proxy_origin_secret: str = Field(default="", alias="PROXY_ORIGIN_SECRET")
+
+    @field_validator("cors_origins")
+    @classmethod
+    def _validate_cors_origins(cls, v: str) -> str:
+        origins = [o.strip() for o in v.split(",") if o.strip()]
+        if any(o == "*" for o in origins):
+            raise ValueError(
+                "CORS_ORIGINS must not contain '*' because credentialed admin requests are enabled; "
+                "set explicit allowed origins instead."
+            )
+        return v
+
     def cors_origins_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
 
-    def admin_ingest_is_configured(self) -> bool:
-        return self.admin_ingest_enabled and bool(self.admin_ingest_key.strip())
-
     def admin_auth_is_configured(self) -> bool:
         return bool(self.admin_username.strip()) and bool(self.admin_password_hash.strip())
+
+    def __repr__(self) -> str:
+        """Redacted representation: secrets never appear (T7C follow-up).
+
+        ``model_dump()``/attribute access still return real values; only
+        the human-readable forms are masked. Empty secrets render as-is
+        (nothing to hide); non-empty ones render as ``'***'``.
+        """
+        parts = []
+        for name in self.__class__.model_fields:
+            value = getattr(self, name, None)
+            if name in self.REDACTED_FIELDS and value:
+                parts.append(f"{name}='***'")
+            else:
+                parts.append(f"{name}={value!r}")
+        return f"{self.__class__.__name__}({', '.join(parts)})"
+
+    def __str__(self) -> str:
+        return self.__repr__()
 
 
 settings = Settings()

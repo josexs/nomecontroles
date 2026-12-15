@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, MapPin, ShieldCheck } from "lucide-react";
 import { Panel } from "@/components/ui/panel";
-import { DemoDataBanner, SeverityBadge } from "@/components/ui/status";
+import { DemoDataBanner, LifecycleBadge, SeverityBadge } from "@/components/ui/status";
 import { getIncidentById } from "@/lib/api";
 import { incidents as demoIncidents } from "@/data/demo";
 import { formatCategory, formatStatus } from "@/lib/utils";
@@ -104,7 +104,10 @@ export default async function IncidentDetailPage({ params }: PageProps) {
             </div>
             <p className="mt-3 text-sm leading-relaxed text-text-secondary">{incident.description || "Sin descripción adicional."}</p>
           </div>
-          <SeverityBadge severity={incident.severity} />
+          <div className="flex items-center gap-2">
+            {incident.lifecycle ? <LifecycleBadge lifecycle={incident.lifecycle} /> : null}
+            <SeverityBadge severity={incident.severity} />
+          </div>
         </div>
         <dl className="grid gap-4 px-4 py-4 sm:grid-cols-2 sm:px-5 lg:grid-cols-3">
           <Field label="Provincia" value={incident.province || "—"} />
@@ -115,6 +118,11 @@ export default async function IncidentDetailPage({ params }: PageProps) {
           <Field label="Fin previsto" value={formatDate(incident.endAt)} />
           <Field label="Actualizado" value={formatDate(incident.updatedAt)} />
           <Field label="Observado (ingesta)" value={formatDate(incident.observedAt)} />
+          <Field
+            label="Detectada"
+            value={incident.firstSeenAt ? formatDate(incident.firstSeenAt) : incident.reportedAt ? `${formatDate(incident.reportedAt)} (reporte aprox.)` : "—"}
+          />
+          {incident.resolvedAt ? <Field label="Resuelta" value={formatDate(incident.resolvedAt)} /> : null}
           <Field label="Fuente" value={incident.source?.name || "—"} />
           <Field label="Severidad (fuente)" value={String(incident.severity)} />
           <Field label="ID fuente" value={incident.id} />

@@ -56,6 +56,57 @@ describe("getIncidents", () => {
     expect(res.mode).toBe("demo-fallback");
     expect(res.items).toEqual([]);
   });
+
+  it("forwards the lifecycle filter and exposes traceability fields", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        data: [
+          {
+            id: "1",
+            road: "A-6",
+            title: "x",
+            description: "",
+            location: "",
+            province: "Madrid",
+            severity: "minor",
+            status: "active",
+            category: "works",
+            reportedAt: null,
+            updatedAt: null,
+            source: { name: "DGT", kind: "official" },
+            freshness: "live",
+            observedAt: "2026-12-14T09:29:30Z",
+            firstSeenAt: "2026-12-12T10:00:00Z",
+            resolvedAt: null,
+            lastRunId: "abc123",
+            lifecycle: "current",
+          },
+        ],
+        meta: { total: 1, limit: 20, offset: 0 },
+      }),
+    }) as unknown as typeof fetch;
+
+    const res = await getIncidents({ lifecycle: "current", limit: 20, offset: 0 });
+    expect(res.mode).toBe("live");
+    const fetchMock = global.fetch as unknown as ReturnType<typeof vi.fn>;
+    expect(String(fetchMock.mock.calls[0][0])).toContain("lifecycle=current");
+    expect(res.items[0].lifecycle).toBe("current");
+    expect(res.items[0].firstSeenAt).toBe("2026-12-12T10:00:00Z");
+    expect(res.items[0].resolvedAt).toBeNull();
+    expect(res.items[0].lastRunId).toBe("abc123");
+  });
+
+  it("omits the lifecycle param when no filter is set", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ data: [], meta: { total: 0, limit: 20, offset: 0 } }),
+    }) as unknown as typeof fetch;
+
+    await getIncidents({ limit: 20, offset: 0 });
+    const fetchMock = global.fetch as unknown as ReturnType<typeof vi.fn>;
+    expect(String(fetchMock.mock.calls[0][0])).not.toContain("lifecycle");
+  });
 });
 
 describe("getIncidentById", () => {

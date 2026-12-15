@@ -1,8 +1,8 @@
 import Link from "next/link";
 import { AlertTriangle, Clock, MapPin, Filter, X, ChevronLeft, ChevronRight } from "lucide-react";
 import { Panel, PanelHeader, EmptyState } from "@/components/ui/panel";
-import { DemoDataBanner, SeverityBadge } from "@/components/ui/status";
-import { cn, formatCategory, formatStatus } from "@/lib/utils";
+import { DemoDataBanner, LifecycleBadge, SeverityBadge } from "@/components/ui/status";
+import { cn, formatCategory, formatLifecycle, formatStatus } from "@/lib/utils";
 import type { Incident } from "@/types/traffic";
 import type { DataMode, SourceStatus } from "@/lib/api";
 
@@ -20,6 +20,7 @@ interface Props {
     category?: string;
     severity?: string;
     status?: string;
+    lifecycle?: string;
     limit: number;
     offset: number;
   };
@@ -50,11 +51,35 @@ function buildHref(query: Props["query"], overrides: Record<string, string | num
 const categoryOptions = ["", "accident", "works", "congestion", "closure", "weather", "restriction", "obstruction", "other", "unknown"];
 const severityOptions = ["", "critical", "moderate", "minor", "info", "unknown"];
 const statusOptions = ["", "active", "cleared", "scheduled", "unknown"];
+const lifecycleOptions = ["", "current", "unseen", "resolved", "historic"];
+
+function ObservationLine({ incident }: { incident: Incident }) {
+  const parts: Array<{ label: string; value: string }> = [];
+  if (incident.firstSeenAt) {
+    parts.push({ label: "Detectada", value: formatDate(incident.firstSeenAt) });
+  } else if (incident.reportedAt) {
+    // Approximate fallback only: reportedAt is the source's report time,
+    // not a confirmed first observation (D7).
+    parts.push({ label: "Reporte aprox.", value: formatDate(incident.reportedAt) });
+  }
+  if (incident.observedAt) {
+    parts.push({ label: "Última observación", value: formatDate(incident.observedAt) });
+  }
+  if (incident.resolvedAt) {
+    parts.push({ label: "Resuelta", value: formatDate(incident.resolvedAt) });
+  }
+  if (parts.length === 0) return null;
+  return (
+    <p className="mt-1.5 text-xs tabular-nums text-text-secondary">
+      {parts.map((p) => `${p.label}: ${p.value}`).join(" · ")}
+    </p>
+  );
+}
 
 export function IncidentsListView({ incidents, total, limit, offset, mode, isEmpty, error, query, sourceStatus }: Props) {
   const isDemo = mode === "demo-fallback";
   const primary = sourceStatus.find((s) => s.sourceKey === "dgt_incidents_v37") ?? sourceStatus[0];
-  const hasFilters = !!(query.road || query.province || query.category || query.severity || query.status);
+  const hasFilters = !!(query.road || query.province || query.category || query.severity || query.status || query.lifecycle);
   const page = Math.floor(offset / limit) + 1;
   const totalPages = Math.max(1, Math.ceil(total / limit));
   const prevOffset = Math.max(0, offset - limit);
@@ -97,7 +122,7 @@ export function IncidentsListView({ incidents, total, limit, offset, mode, isEmp
           </div>
           <p className="mt-1 text-sm text-text-secondary">Filtra por carretera, provincia, categoría, severidad o estado.</p>
         </div>
-        <form method="GET" action="/incidencias" className="grid gap-3 p-4 sm:grid-cols-2 sm:p-5 lg:grid-cols-6">
+        <form method="GET" action="/incidencias" className="grid gap-3 p-4 sm:grid-cols-2 sm:p-5 lg:grid-cols-4">
           <label className="block text-sm">
             <span className="mb-1 block text-text-secondary">Carretera</span>
             <input name="road" defaultValue={query.road ?? ""} placeholder="A-6" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-text-primary placeholder:text-text-secondary/60" />
@@ -122,6 +147,12 @@ export function IncidentsListView({ incidents, total, limit, offset, mode, isEmp
             <span className="mb-1 block text-text-secondary">Estado</span>
             <select name="status" defaultValue={query.status ?? ""} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-text-primary">
               {statusOptions.map((v) => <option key={v || "all"} value={v}>{v ? formatStatus(v) : "Todos"}</option>)}
+            </select>
+          </label>
+          <label className="block text-sm">
+            <span className="mb-1 block text-text-secondary">Ciclo de vida</span>
+            <select name="lifecycle" defaultValue={query.lifecycle ?? ""} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-text-primary">
+              {lifecycleOptions.map((v) => <option key={v || "all"} value={v}>{v ? formatLifecycle(v) : "Todos"}</option>)}
             </select>
           </label>
           <div className="flex items-end gap-2">
@@ -158,7 +189,10 @@ export function IncidentsListView({ incidents, total, limit, offset, mode, isEmp
                     <span className="text-xs text-text-secondary">{formatCategory(incident.category)}</span>
                     <span className="text-xs text-text-secondary">· {formatStatus(incident.status)}</span>
                   </div>
-                  <SeverityBadge severity={incident.severity} />
+                  <div className="flex items-center gap-2">
+                    {incident.lifecycle ? <LifecycleBadge lifecycle={incident.lifecycle} /> : null}
+                    <SeverityBadge severity={incident.severity} />
+                  </div>
                 </div>
                 <h3 className="mt-2 text-sm font-medium text-text-primary">
                   <Link href={`/incidencias/${encodeURIComponent(incident.id)}`} className="hover:text-brand">
@@ -171,6 +205,7 @@ export function IncidentsListView({ incidents, total, limit, offset, mode, isEmp
                   <span className="inline-flex items-center gap-1.5"><Clock className="h-3.5 w-3.5" aria-hidden="true" />{formatDate(incident.updatedAt)}</span>
                   {incident.source?.name && <span className="text-text-secondary/80">Fuente: {incident.source.name}</span>}
                 </div>
+                <ObservationLine incident={incident} />
               </article>
             ))
           )}
@@ -180,20 +215,36 @@ export function IncidentsListView({ incidents, total, limit, offset, mode, isEmp
             Mostrando {incidents.length} de {total}. {isDemo ? <span className="text-warning">Datos de demostración.</span> : <span>Fuente DGT.</span>}
           </p>
           <div className="flex items-center gap-2">
-            <Link
-              href={buildHref(query, { offset: prevOffset })}
-              aria-disabled={offset <= 0}
-              className={cn("inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-sm", offset <= 0 ? "pointer-events-none opacity-50 text-text-secondary" : "text-text-primary hover:bg-surface-raised")}
-            >
-              <ChevronLeft className="h-4 w-4" aria-hidden="true" /> Anterior
-            </Link>
-            <Link
-              href={buildHref(query, { offset: nextOffset })}
-              aria-disabled={nextOffset >= total}
-              className={cn("inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-sm", nextOffset >= total ? "pointer-events-none opacity-50 text-text-secondary" : "text-text-primary hover:bg-surface-raised")}
-            >
-              Siguiente <ChevronRight className="h-4 w-4" aria-hidden="true" />
-            </Link>
+            {offset <= 0 ? (
+              <span
+                aria-disabled="true"
+                className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-sm opacity-50 text-text-secondary"
+              >
+                <ChevronLeft className="h-4 w-4" aria-hidden="true" /> Anterior
+              </span>
+            ) : (
+              <Link
+                href={buildHref(query, { offset: prevOffset })}
+                className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-sm text-text-primary hover:bg-surface-raised"
+              >
+                <ChevronLeft className="h-4 w-4" aria-hidden="true" /> Anterior
+              </Link>
+            )}
+            {nextOffset >= total ? (
+              <span
+                aria-disabled="true"
+                className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-sm opacity-50 text-text-secondary"
+              >
+                Siguiente <ChevronRight className="h-4 w-4" aria-hidden="true" />
+              </span>
+            ) : (
+              <Link
+                href={buildHref(query, { offset: nextOffset })}
+                className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-sm text-text-primary hover:bg-surface-raised"
+              >
+                Siguiente <ChevronRight className="h-4 w-4" aria-hidden="true" />
+              </Link>
+            )}
           </div>
         </div>
       </Panel>

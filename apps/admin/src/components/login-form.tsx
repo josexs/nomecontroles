@@ -20,13 +20,17 @@ export function LoginForm() {
       router.push("/");
       router.refresh();
     } catch (err) {
-      // Generic message: never reveal whether the user or the password failed.
       if (err instanceof AdminApiError && err.code === "rate_limited") {
         setError("Demasiados intentos. Espera unos minutos e inténtalo de nuevo.");
       } else if (err instanceof AdminApiError && err.code === "unavailable") {
         setError("Administración no disponible. Revisa la configuración del servidor.");
-      } else {
+      } else if (err instanceof AdminApiError && err.code === "unauthorized") {
+        // Generic message: never reveal whether the user or the password failed.
         setError("Credenciales no válidas.");
+      } else if (err instanceof AdminApiError) {
+        setError(err.message || "No se pudo iniciar sesión.");
+      } else {
+        setError("No se pudo iniciar sesión. Inténtalo de nuevo.");
       }
     } finally {
       setPending(false);

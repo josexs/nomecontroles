@@ -1,0 +1,86 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "routes": [
+    {
+      "src": "^/api/v1/admin/(login|logout)$",
+      "methods": ["POST"],
+      "dest": "https://${BACKEND_HOST}/api/v1/admin/$1",
+      "env": ["BACKEND_HOST", "ORIGIN_SECRET"],
+      "transforms": [
+        {
+          "type": "request.headers",
+          "op": "set",
+          "target": { "key": "x-origin-secret" },
+          "args": "$ORIGIN_SECRET",
+          "env": ["ORIGIN_SECRET"]
+        }
+      ]
+    },
+    {
+      "src": "^/api/v1/admin/(me|overview)$",
+      "methods": ["GET"],
+      "dest": "https://${BACKEND_HOST}/api/v1/admin/$1",
+      "env": ["BACKEND_HOST", "ORIGIN_SECRET"],
+      "transforms": [
+        {
+          "type": "request.headers",
+          "op": "set",
+          "target": { "key": "x-origin-secret" },
+          "args": "$ORIGIN_SECRET",
+          "env": ["ORIGIN_SECRET"]
+        }
+      ]
+    },
+    {
+      "src": "^/api/v1/admin/runs$",
+      "methods": ["GET"],
+      "dest": "https://${BACKEND_HOST}/api/v1/admin/runs",
+      "env": ["BACKEND_HOST", "ORIGIN_SECRET"],
+      "transforms": [
+        {
+          "type": "request.headers",
+          "op": "set",
+          "target": { "key": "x-origin-secret" },
+          "args": "$ORIGIN_SECRET",
+          "env": ["ORIGIN_SECRET"]
+        }
+      ]
+    },
+    {
+      "src": "^/api/v1/admin/runs/([A-Za-z0-9_-]{1,128})$",
+      "methods": ["GET"],
+      "dest": "https://${BACKEND_HOST}/api/v1/admin/runs/$1",
+      "env": ["BACKEND_HOST", "ORIGIN_SECRET"],
+      "transforms": [
+        {
+          "type": "request.headers",
+          "op": "set",
+          "target": { "key": "x-origin-secret" },
+          "args": "$ORIGIN_SECRET",
+          "env": ["ORIGIN_SECRET"]
+        }
+      ]
+    },
+    {
+      "src": "^/api/v1/admin/ingest/(dgt_incidents_v37|dgt_cameras_v37|dgt_radars_v1)$",
+      "methods": ["POST"],
+      "dest": "https://${BACKEND_HOST}/api/v1/admin/ingest/$1",
+      "env": ["BACKEND_HOST", "ORIGIN_SECRET"],
+      "transforms": [
+        {
+          "type": "request.headers",
+          "op": "set",
+          "target": { "key": "x-origin-secret" },
+          "args": "$ORIGIN_SECRET",
+          "env": ["ORIGIN_SECRET"]
+        }
+      ]
+    }
+  ],
+  "headers": [
+    {
+      "source": "/api/v1/admin/:path*",
+      "headers": [{ "key": "x-vercel-enable-rewrite-caching", "value": "0" }]
+    }
+  ]
+}

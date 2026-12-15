@@ -1,0 +1,243 @@
+/** @vitest-environment jsdom */
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CamerasView } from "@/features/cameras/cameras-view";
+import type { Camera } from "@/types/traffic";
+
+vi.mock("next/link", () => ({
+  default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
+    <a href={typeof href === "string" ? href : "#"} {...rest}>
+      {children}
+    </a>
+  ),
+}));
+
+function cam(i: number): Camera {
+  return {
+    id: `dgtcam:${i}`,
+    sourceId: String(i),
+    name: `Camara ${i}`,
+    road: "A-6",
+    province: "Madrid",
+    direction: "increasing",
+    status: "unknown",
+    imageUrl: `https://etraffic.dgt.es/camarasEtraffic/${i}.jpg`,
+    source: { name: "DGT", kind: "official", url: "https://nap.dgt.es" },
+    freshness: "live",
+    updatedAt: "2026-12-15T22:00:00Z",
+    observedAt: "2026-12-15T22:00:00Z",
+  } as unknown as Camera;
+}
+
+const baseProps = {
+  query: "",
+  road: "",
+  status: "",
+  selectedId: "dgtcam:1",
+  view: "mosaic",
+  total: 25,
+  mode: "live" as const,
+  error: undefined,
+  sourceStatus: [],
+};
+
+type IOEntry = { target: Element; isIntersecting: boolean };
+class FakeIntersectionObserver {
+  static instances: FakeIntersectionObserver[] = [];
+  callback: (entries: IOEntry[]) => void;
+  observed: Element[] = [];
+  disconnected = false;
+  constructor(cb: (entries: IOEntry[]) => void) {
+    this.callback = cb;
+    FakeIntersectionObserver.instances.push(this);
+  }
+  observe(el: Element) { this.observed.push(el); }
+  unobserve() {}
+  disconnect() { this.disconnected = true; }
+  trigger(entries: IOEntry[]) { this.callback(entries); }
+}
+
+function setupIO() {
+  FakeIntersectionObserver.instances = [];
+  // @ts-expect-error test mock
+  global.IntersectionObserver = FakeIntersectionObserver;
+}
+
+function setVisibility(state: "visible" | "hidden") {
+  Object.defineProperty(document, "visibilityState", { value: state, configurable: true });
+  document.dispatchEvent(new Event("visibilitychange"));
+}
+
+function getImgSrcByAlt(alt: string): string | undefined {
+  const img = screen.getByRole("img", { name: alt }) as HTMLImageElement;
+  return img.getAttribute("src") ?? undefined;
+}
+
+describe("CamerasView", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    setupIO();
+    setVisibility("visible");
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("changes mosaic size (1/4/9/20) and renders only needed images", () => {
+    render(<CamerasView {...baseProps} cameras={Array.from({ length: 25 }, (_, i) => cam(i + 1))} />);
+    // default 4
+    expect(screen.getAllByRole("img").length).toBe(4);
+    fireEvent.change(screen.getByLabelText("Tamaño del mosaico"), { target: { value: "9" } });
+    expect(screen.getAllByRole("img").length).toBe(9);
+    fireEvent.change(screen.getByLabelText("Tamaño del mosaico"), { target: { value: "1" } });
+    expect(screen.getAllByRole("img").length).toBe(1);
+    fireEvent.change(screen.getByLabelText("Tamaño del mosaico"), { target: { value: "20" } });
+    expect(screen.getAllByRole("img").length).toBe(20);
+  });
+
+  it("keeps filter selection in the form and renders filtered camera name", () => {
+    render(<CamerasView {...baseProps} query="Camara 2" cameras={[cam(1), cam(2), cam(3)]} />);
+    expect(screen.getByDisplayValue("Camara 2")).toBeInTheDocument();
+    expect(screen.getAllByText("Camara 2").length).toBeGreaterThan(0);
+    // non-matching not shown in list items
+    expect(screen.queryByRole("link", { name: /Camara 3/ })).not.toBeInTheDocument();
+  });
+
+  it("manual refresh updates visible camera images with cache-bust token", async () => {
+    render(<CamerasView {...baseProps} cameras={[cam(1), cam(2), cam(3), cam(4)]} />);
+    const before = getImgSrcByAlt("Vista de la cámara Camara 1");
+    expect(before).not.toContain("_r=");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Actualizar imágenes" }));
+    });
+    const after = getImgSrcByAlt("Vista de la cámara Camara 1");
+    expect(after).toContain("_r=1");
+  });
+
+  it("auto-refresh uses selected interval and stops when disabled", async () => {
+    render(<CamerasView {...baseProps} cameras={[cam(1), cam(2), cam(3), cam(4)]} />);
+    // default 120s
+    await act(async () => { vi.advanceTimersByTime(120_000); });
+    expect(getImgSrcByAlt("Vista de la cámara Camara 1")).toContain("_r=1");
+
+    // disable
+    fireEvent.change(screen.getByLabelText("Intervalo de auto-refresco"), { target: { value: "0" } });
+    await act(async () => { vi.advanceTimersByTime(300_000); });
+    expect(getImgSrcByAlt("Vista de la cámara Camara 1")).toContain("_r=1"); // no new refresh
+  });
+
+  it("pauses auto-refresh when hidden and resumes when visible", async () => {
+    render(<CamerasView {...baseProps} cameras={[cam(1), cam(2), cam(3), cam(4)]} />);
+    await act(async () => { setVisibility("hidden"); });
+    await act(async () => { vi.advanceTimersByTime(240_000); });
+    expect(getImgSrcByAlt("Vista de la cámara Camara 1")).not.toContain("_r=");
+
+    await act(async () => { setVisibility("visible"); });
+    await act(async () => { vi.advanceTimersByTime(120_000); });
+    expect(getImgSrcByAlt("Vista de la cámara Camara 1")).toContain("_r=1");
+  });
+
+  it("refreshes only visible mosaic images when observer reports visibility", async () => {
+    render(<CamerasView {...baseProps} cameras={[cam(1), cam(2), cam(3), cam(4)]} />);
+    const io = FakeIntersectionObserver.instances.at(-1)!;
+    const nodes = io.observed;
+    // mark only cam 1 visible
+    const cam1Node = nodes.find((n) => (n as HTMLElement).dataset.cameraId === "dgtcam:1")!;
+    const cam2Node = nodes.find((n) => (n as HTMLElement).dataset.cameraId === "dgtcam:2")!;
+    act(() => {
+      io.trigger([
+        { target: cam1Node, isIntersecting: true },
+        { target: cam2Node, isIntersecting: false },
+      ]);
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Actualizar imágenes" }));
+    });
+
+    expect(getImgSrcByAlt("Vista de la cámara Camara 1")).toContain("_r=1");
+    expect(getImgSrcByAlt("Vista de la cámara Camara 2")).not.toContain("_r=");
+  });
+
+  it("does not overlap refreshes while one is in flight", async () => {
+    render(<CamerasView {...baseProps} cameras={Array.from({ length: 9 }, (_, i) => cam(i + 1))} />);
+    fireEvent.change(screen.getByLabelText("Tamaño del mosaico"), { target: { value: "9" } });
+    const btn = screen.getByRole("button", { name: "Actualizar imágenes" });
+    await act(async () => { fireEvent.click(btn); });
+    // while refreshing (staggered batches), button is disabled
+    expect(screen.getByRole("button", { name: "Actualizar imágenes" })).toBeDisabled();
+    // clicking again should not bump token further (still _r=1 for first batch)
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Actualizar imágenes" })); });
+    expect(getImgSrcByAlt("Vista de la cámara Camara 1")).toContain("_r=1");
+  });
+
+  it("limits concurrency by staggering batches (max 4 per batch)", async () => {
+    render(<CamerasView {...baseProps} cameras={Array.from({ length: 9 }, (_, i) => cam(i + 1))} />);
+    fireEvent.change(screen.getByLabelText("Tamaño del mosaico"), { target: { value: "9" } });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Actualizar imágenes" }));
+    });
+    // first batch of 4 refreshed immediately
+    expect(getImgSrcByAlt("Vista de la cámara Camara 1")).toContain("_r=1");
+    expect(getImgSrcByAlt("Vista de la cámara Camara 4")).toContain("_r=1");
+    // 5th not yet (staggered 250ms)
+    expect(getImgSrcByAlt("Vista de la cámara Camara 5")).not.toContain("_r=1");
+
+    await act(async () => { vi.advanceTimersByTime(250); });
+    expect(getImgSrcByAlt("Vista de la cámara Camara 5")).toContain("_r=1");
+    expect(getImgSrcByAlt("Vista de la cámara Camara 9")).not.toContain("_r=1");
+
+    await act(async () => { vi.advanceTimersByTime(250); });
+    expect(getImgSrcByAlt("Vista de la cámara Camara 9")).toContain("_r=1");
+  });
+
+  it("cleans up timers and observer on unmount", async () => {
+    const { unmount } = render(<CamerasView {...baseProps} cameras={[cam(1), cam(2), cam(3), cam(4)]} />);
+    const io = FakeIntersectionObserver.instances.at(-1)!;
+    unmount();
+    expect(io.disconnected).toBe(true);
+    // advancing time should not throw or cause updates
+    await act(async () => { vi.advanceTimersByTime(500_000); });
+  });
+
+  it("stops staggered refresh batches when tab becomes hidden mid-refresh", async () => {
+    render(<CamerasView {...baseProps} cameras={Array.from({ length: 9 }, (_, i) => cam(i + 1))} />);
+    fireEvent.change(screen.getByLabelText("Tamaño del mosaico"), { target: { value: "9" } });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Actualizar imágenes" }));
+    });
+    // first batch applied
+    expect(getImgSrcByAlt("Vista de la cámara Camara 1")).toContain("_r=1");
+    expect(getImgSrcByAlt("Vista de la cámara Camara 5")).not.toContain("_r=1");
+
+    // hide tab before next staggered batch
+    await act(async () => { setVisibility("hidden"); });
+    await act(async () => { vi.advanceTimersByTime(1000); });
+
+    // remaining batches must NOT have been applied while hidden
+    expect(getImgSrcByAlt("Vista de la cámara Camara 5")).not.toContain("_r=1");
+    expect(getImgSrcByAlt("Vista de la cámara Camara 9")).not.toContain("_r=1");
+  });
+
+  it("clears stale visibility IDs when observer is rebuilt (filters/mosaic change)", async () => {
+    const { rerender } = render(<CamerasView {...baseProps} cameras={[cam(1), cam(2), cam(3), cam(4)]} />);
+    const io1 = FakeIntersectionObserver.instances.at(-1)!;
+    const cam4Node = io1.observed.find((n) => (n as HTMLElement).dataset.cameraId === "dgtcam:4")!;
+    act(() => { io1.trigger([{ target: cam4Node, isIntersecting: true }]); });
+
+    // Change to size 1 (rebuilds observer; cam4 no longer rendered)
+    fireEvent.change(screen.getByLabelText("Tamaño del mosaico"), { target: { value: "1" } });
+    const io2 = FakeIntersectionObserver.instances.at(-1)!;
+    // mark only cam1 visible in new observer
+    const cam1Node = io2.observed.find((n) => (n as HTMLElement).dataset.cameraId === "dgtcam:1")!;
+    act(() => { io2.trigger([{ target: cam1Node, isIntersecting: true }]); });
+
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Actualizar imágenes" })); });
+
+    expect(getImgSrcByAlt("Vista de la cámara Camara 1")).toContain("_r=1");
+    // cam4 is no longer rendered at all; ensure no stale refresh happened by checking it's absent
+    expect(screen.queryByAltText("Vista de la cámara Camara 4")).not.toBeInTheDocument();
+  });
+});

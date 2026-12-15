@@ -85,18 +85,18 @@ Implication (implemented): `CabinasCinemometro` → `fixed` (device point, km = 
 | Photon / GraphHopper | Software/services | Geocoding/routing | OSS software; public services have their own limits/terms. Reachability checked during implementation. | Software free; hosted service terms vary | **Photon INTEGRATED as dev provider** (`PhotonGeocoder`, `GET /api/v1/geocode`: keyless, fair use, Spain bias (peninsula + Balearics and Canary Islands via two boxes), max 10). Low-volume/autocomplete use; self-host (Photon + OSM extract) or Nominatim (1 req/s policy) if geocoding becomes core. | Don't confuse OSS with free unlimited hosting. |
 
 
-## 5.1. Integrity / closure limitation (Phase 3 implementation)
+## 5.1. Integrity / closure limitation (Phase 3 implementation, lifecycle T1–T4)
 
 - The DGT DATEX2 v3.7 `SituationPublication` feed is a per-fetch XML snapshot, but it does **not** expose a verifiable total record count, checksum, or completeness marker.
 - A well-formed HTTP 200 XML response can still be partial; payload validity does not prove completeness.
-- **Conservative policy implemented:** incidents are upserted when observed; missing incidents are **not** auto-closed by absence. Their `freshness` becomes `stale` when `observedAt` ages past the threshold, but status is not changed to `cleared` without proof.
+- **Conservative policy implemented:** incidents are upserted when observed; re-observations merge conservatively (informative values win; `None`/empty/`"unknown"` never overwrite; timestamps never rewind; geometries validated; `raw` deep-merged). Missing incidents are **not** auto-closed by absence: they become `unseen` (displayed dimmed via `stale` freshness) when `observedAt` ages past the 300 s threshold, but status is never changed to `cleared` and no resolution is inferred.
 - `lastSuccessAt`/source freshness indicates feed fetch success, not per-incident liveness.
 
 ## 6. Recommendation (Phase 2)
 
 1. **Primary candidate:** DGT Incidents DATEX2 v3.7 (NAP) — verified, structured, real-time, no auth, free.
 2. **Secondary:** DGT Cameras DATEX2 v3.7 catalogue — verified; images shown as direct DGT hotlink (no storage/proxy) per product-owner decision 2026-12-12.
-3. **Tertiary (implemented 2026-12-13):** DGT Fixed radars DATEX2 — published locations as `SpeedControl` (`fixed`/`section`) via `GET /api/v1/speed-controls`; daily catalogue poll, 48h stale threshold; UI states cabin≠active-radar and exposes the old feed `publicationTime` honestly.
+3. **Tertiary (implemented 2026-12-13):** DGT Fixed radars DATEX2 — published locations as `SpeedControl` (`fixed`/`section`) via `GET /api/v1/speed-controls`; upstream catalogue cadence roughly daily, 48h stale threshold. Nomecontroles only polls it when explicitly enabled (default `DGT_RADARS_POLL_INTERVAL_SECONDS=0` = manual-only); UI states cabin≠active-radar and exposes the old feed `publicationTime` honestly.
 4. **Defer:** routing/geocoding integrations (public free endpoints not dependable), regional gap-filling sources, image proxying/caching.
 
 ## 7. Legal/operational checks before implementation

@@ -55,8 +55,8 @@ python -m nomecontroles_api.ingest --check-db
 ```
 
 Muestra solo host, base de datos y conteo de documentos por colección
-(`incidents`, `cameras`, `source_status`). Si falla, el mensaje indica el
-host, nunca la URI ni las credenciales.
+(`incidents`, `cameras`, `speed_controls`, `source_status`, `ingestion_runs`). Si falla, el mensaje indica
+el host, nunca la URI ni las credenciales.
 
 Después arranca la API con normalidad: usará MongoDB automáticamente.
 Comprueba:
@@ -84,7 +84,7 @@ python -m nomecontroles_api.ingest --once            # incidencias
 python -m nomecontroles_api.ingest --once --cameras  # cámaras
 ```
 
-Son idempotentes: repetirlas actualiza documentos existentes (mismo total, sin duplicados) gracias al índice único `(source.name, sourceId)`.
+Son idempotentes: repetirlas actualiza documentos existentes (mismo total, sin duplicados) gracias al índice único `(source.name, sourceId)` y al merge conservador (los campos válidos no se pierden ante snapshots incompletos). Cada ejecución queda registrada en `ingestion_runs` y sella su id en las incidencias observadas (`lastRunId`).
 
 ## 9. Límites del plan gratuito
 

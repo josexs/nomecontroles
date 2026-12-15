@@ -35,13 +35,40 @@ function StatCard({ label, value, icon: Icon }: { label: string; value: number; 
   );
 }
 
+function DashboardErrorPanel({ message }: { message: string }) {
+  return (
+    <main className="mx-auto w-full max-w-5xl px-4 py-8 sm:py-10">
+      <div role="alert" className="rounded-xl border border-critical/30 bg-critical/10 p-6">
+        <h1 className="font-display text-lg font-semibold">No se pudo cargar el estado</h1>
+        <p className="mt-1 text-sm text-text-secondary">
+          {message} Comprueba que el backend está en marcha y recarga la página.
+        </p>
+        <Link
+          href="/"
+          className="mt-4 inline-block rounded-lg border border-border bg-surface px-4 py-2 text-sm font-medium hover:border-brand"
+        >
+          Reintentar
+        </Link>
+      </div>
+    </main>
+  );
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof AdminApiError ? err.message : "Error inesperado al contactar con la API.";
+}
+
 export default async function DashboardPage() {
   const cookieHeader = (await cookies()).toString();
 
   try {
     await adminMe(cookieHeader);
-  } catch {
-    redirect("/login");
+  } catch (err) {
+    // Only a real missing/invalid session means "go to login". Config,
+    // network, or backend errors must stay visible: redirecting here would
+    // hide them and bounce a successful browser login back to /login.
+    if (err instanceof AdminApiError && err.code === "unauthorized") redirect("/login");
+    return <DashboardErrorPanel message={errorMessage(err)} />;
   }
 
   let overview: Overview;
@@ -49,23 +76,7 @@ export default async function DashboardPage() {
     overview = await adminOverview(cookieHeader);
   } catch (err) {
     if (err instanceof AdminApiError && err.code === "unauthorized") redirect("/login");
-    return (
-      <main className="mx-auto w-full max-w-5xl px-4 py-8 sm:py-10">
-        <div role="alert" className="rounded-xl border border-critical/30 bg-critical/10 p-6">
-          <h1 className="font-display text-lg font-semibold">No se pudo cargar el estado</h1>
-          <p className="mt-1 text-sm text-text-secondary">
-            {err instanceof AdminApiError ? err.message : "Error inesperado al contactar con la API."} Comprueba que el
-            backend está en marcha y recarga la página.
-          </p>
-          <Link
-            href="/"
-            className="mt-4 inline-block rounded-lg border border-border bg-surface px-4 py-2 text-sm font-medium hover:border-brand"
-          >
-            Reintentar
-          </Link>
-        </div>
-      </main>
-    );
+    return <DashboardErrorPanel message={errorMessage(err)} />;
   }
 
   const mongo = overview.mongo;

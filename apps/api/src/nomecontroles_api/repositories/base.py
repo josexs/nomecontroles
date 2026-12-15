@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Optional, Protocol
 
 from nomecontroles_api.domain.models import Camera, Incident, IngestionRun, SourceStatus, SpeedControl
@@ -20,6 +21,12 @@ class IncidentRepository(Protocol):
         q: Optional[str] = None,
         limit: int = 20,
         offset: int = 0,
+        lifecycle: Optional[str] = None,
+        lifecycle_now: Optional[datetime] = None,
+        observed_after: Optional[datetime] = None,
+        observed_before: Optional[datetime] = None,
+        resolved: Optional[bool] = None,
+        sort: str = "observed",
     ) -> tuple[list[Incident], int]:
         ...
 
@@ -28,9 +35,6 @@ class IncidentRepository(Protocol):
 
     def count(self) -> int:
         """Total records in the collection (no filter)."""
-        ...
-
-    def mark_missing_as_cleared(self, source_key: str, seen_source_ids: set[str], observed_at) -> int:
         ...
 
 

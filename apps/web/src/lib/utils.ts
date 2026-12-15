@@ -38,6 +38,16 @@ export function formatStatus(status: string): string {
   return map[status] ?? status;
 }
 
+export function formatLifecycle(lifecycle: string): string {
+  const map: Record<string, string> = {
+    current: "Vigente",
+    unseen: "No observada",
+    resolved: "Resuelta",
+    historic: "Histórica",
+  };
+  return map[lifecycle] ?? lifecycle;
+}
+
 export function formatCameraStatus(status: string): string {
   const map: Record<string, string> = {
     available: "Disponible",

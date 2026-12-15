@@ -3,6 +3,9 @@ export type IncidentStatus = "active" | "cleared" | "scheduled";
 export type SourceKind = "demo" | "official" | "community";
 export type FreshnessState = "demo" | "live" | "stale" | "unavailable";
 
+/** Operational lifecycle derived by the API on read (never persisted as state). */
+export type LifecycleState = "current" | "unseen" | "resolved" | "historic";
+
 export interface DataSource {
   name: string;
   kind: SourceKind;
@@ -47,6 +50,14 @@ export interface Incident {
   source: DataSource;
   freshness: FreshnessState;
   observedAt?: string | null;
+  /** First observation by Nomecontroles. Absent on records stored before tracking (never backfilled). */
+  firstSeenAt?: string | null;
+  /** Explicit resolution only; absence of resolvedAt never means "not finished". */
+  resolvedAt?: string | null;
+  /** Last ingestion run that observed this incident (traceability; not rendered publicly). */
+  lastRunId?: string | null;
+  /** Lifecycle derived by the API on read. Absent on demo fixtures and old clients. */
+  lifecycle?: LifecycleState;
 }
 
 export interface Camera {

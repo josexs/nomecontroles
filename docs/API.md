@@ -1,6 +1,6 @@
 # API contract (Phase 3)
 
-> **Status:** partially implemented (local dev). Implemented endpoints: `GET /health`, `GET /api/v1/status`, `GET /api/v1/incidents`, `GET /api/v1/incidents/{id}`, `POST /api/v1/admin/ingest/dgt-incidents` (dev/manual). Routes/cameras/radars/AI not implemented.  
+> **Status:** implemented (local dev + Atlas dev). Implemented endpoints: `GET /health`, `GET /api/v1/status`, `GET /api/v1/incidents`, `GET /api/v1/incidents/{id}` (with lifecycle filters/sorting and traceability fields), `GET /api/v1/cameras`, `POST /api/v1/admin/ingest/dgt-*` (key or session), `GET /api/v1/admin/runs`, `GET /api/v1/admin/runs/{id}`, geocoding/routing and admin session auth. No deployment; Nome AI not implemented.  
 > **Base path:** `/api/v1`  
 > **Format:** JSON (UTF-8), ISO 8601 timestamps with timezone.  
 > **Principle:** read-only public endpoints for MVP; deterministic responses; explicit freshness/source metadata.
@@ -110,13 +110,17 @@ Response:
 Query params:
 - `road` (string, e.g. `A-6`)
 - `province` (string)
-- `category` (`accident|works|congestion|closure|weather|restriction`)
-- `severity` (`critical|moderate|minor|info`)
-- `status` (`active|cleared|scheduled`)
-- `bbox` (`minLon,minLat,maxLon,maxLat`) — optional geo filter
-- `near` (`lon,lat`) + `radiusKm` (max limited) — optional
-- `updatedSince` (ISO 8601)
-- `limit`, `offset`
+- `category` (`accident|works|congestion|closure|weather|restriction|obstruction|other|unknown`)
+- `severity` (`critical|moderate|minor|info|unknown`)
+- `status` (`active|cleared|scheduled|unknown`)
+- `lifecycle` (`current|unseen|resolved|historic`; anything else → `422`). No default filtering: without it, `unseen` records are included.
+- `observed_after` / `observed_before` (ISO 8601): only incidents observed in range.
+- `resolved` (`true|false`): only resolved / only unresolved incidents.
+- `sort` (`observed` = `observedAt DESC` default, with stable `id ASC` tiebreak | `updated` = legacy `updatedAt DESC`; anything else → `422`)
+- `q` (string, max 100 chars): free-text search (see §1 conventions)
+- `limit` (1–100, default 20), `offset` (default 0)
+
+Filters combine with AND. `total` always counts the filtered set, so `limit`/`offset` paginate it without duplicates or omissions.
 
 Response item (maps to frontend `Incident` plus useful fields):
 ```json
@@ -137,7 +141,7 @@ Response item (maps to frontend `Incident` plus useful fields):
   "updatedAt": "2025-12-12T08:11:34+01:00",
   "geometry": {
     "type": "LineString",
-    "coordinates": [[-3.6074991, 39.993732], [-3.6054852, 39.994446]]
+    "coordinates": [[-3.6074991, 39.993732], [-3.6054862, 39.994446]]
   },
   "source": {
     "name": "DGT (NAP DATEX2 v3.7)",
@@ -145,13 +149,25 @@ Response item (maps to frontend `Incident` plus useful fields):
     "url": "https://nap.dgt.es/en/dataset/incidencias-dgt-datex2-v3-7"
   },
   "observedAt": "2026-12-11T20:36:40Z",
-  "freshness": "live"
+  "freshness": "live",
+  "firstSeenAt": "2026-12-11T20:36:40Z",
+  "resolvedAt": null,
+  "lastRunId": "3fa85f...",
+  "lifecycle": "current"
 }
 ```
 
 `GET /api/v1/incidents/{id}`
 
-Returns one incident or `404`.
+Returns one incident or `404`. Includes the same `lifecycle`/`firstSeenAt`/`resolvedAt`/`lastRunId` fields, computed with the request timestamp.
+
+Lifecycle semantics (see `docs/DATA-MODEL.md` for the full model):
+- `current`: not resolved, `status=active`, observed within the last 300 s.
+- `unseen`: not resolved and not current. Absence from a feed never resolves.
+- `resolved`: `resolvedAt` set (explicit confirmation only; a past `endAt` is not proof).
+- `historic`: resolved more than 90 days ago (exactly 90 days is still `resolved`).
+- Without the `lifecycle` filter, `unseen` records are included (no silent volume change); use `lifecycle=current` explicitly for "only current".
+- `freshness` (`live|stale`, 300 s threshold) is a display signal computed from `observedAt`; `lifecycle` is the operational state. A `scheduled` record can be `live` but never `current`.
 
 ### 3. Cameras
 
@@ -189,7 +205,7 @@ Response item (metadata only — no image fields are exposed):
 Notes:
 - `direction` is the raw DATEX2 value (`positive|negative|both|unknown`); the frontend maps it to display labels.
 - `status` is always `unknown`: the DevicePublication feed carries no per-device operational status. It is **not** inferred from image availability.
-- No image URL is stored or returned. The feed's `fse:deviceUrl` is deliberately ignored (see docs/DATA-SOURCES.md §2.2): hotlinking/caching/redistributing camera images is not validated.
+- No image bytes are stored, cached or proxied. The feed's `fse:deviceUrl` is exposed as `imageUrl` metadata and rendered by the frontend as a direct DGT hotlink (browser → `etraffic.dgt.es`), per product-owner decision 2026-12-12 (see docs/DATA-SOURCES.md §2.2). Attribution to DGT/NAP remains required.
 - `lastUpdateAt` is the source timestamp; `observedAt` is Nomecontroles' observation time (freshness basis). They must not be confused.
 - A missing camera in a later fetch is never deleted (same conservative integrity policy as incidents).
 
@@ -197,9 +213,9 @@ Notes:
 
 Returns one camera (`404` with `not_found` when absent).
 
-`POST /api/v1/admin/ingest/dgt-cameras`
+Manual camera ingestion uses the modern session-authenticated endpoint:
 
-Manual trigger (same auth/disabled-by-default rules as the incidents trigger). Runs the camera ingestion inside the API process.
+`POST /api/v1/admin/ingest/dgt_cameras_v37` (admin session + CSRF origin + `ADMIN_INGEST_ENABLED=true`)
 
 ### 4. Published speed controls (implemented)
 
@@ -269,9 +285,23 @@ Query params: `from_lon`, `from_lat`, `to_lon`, `to_lat` (ranges validated; iden
 
 Response: `{ distanceM, durationS, geometry: LineString GeoJSON, waypoints, source }`. Distance/duration are provider driving estimates, not official measurements. Geometry is validated (finite, in-range, ≥ 2 points) before serving; provider failures surface as sanitized `502`.
 
-`POST /api/v1/admin/ingest/dgt-radars`
+Manual radar ingestion uses the modern session-authenticated endpoint:
 
-Manual trigger (same auth/disabled-by-default rules as the other triggers). Runs the radar ingestion inside the API process.
+`POST /api/v1/admin/ingest/dgt_radars_v1` (admin session + CSRF origin + `ADMIN_INGEST_ENABLED=true`)
+
+### 4b. Execution history (admin session)
+
+`GET /api/v1/admin/runs?source=&status=&limit=&offset=`
+
+Newest-first history of recorded executions. `status` ∈ `running|ok|error` (anything else → `422`); `limit` 1–100 (default 20). `total` counts the filtered set.
+
+`GET /api/v1/admin/runs/{run_id}`
+
+One recorded execution or `404`.
+
+`POST /api/v1/admin/ingest/{source_key}`
+
+Session-authenticated manual trigger for `dgt_incidents_v37`, `dgt_cameras_v37` or `dgt_radars_v1` (anything else → `404`; concurrent execution of the same source → `409`). The run id is generated by the endpoint and handed to the service, so the response is always the exact record of this execution (a missing record surfaces as a controlled `500`, never as an older run).
 
 ### 5. Sources status
 

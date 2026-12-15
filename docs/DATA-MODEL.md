@@ -1,8 +1,8 @@
-# Data model (Phase 3)
+# Data model (Phase 3 + lifecycle T1–T4)
 
-> **Status:** incidents model implemented in code (Pydantic + in-memory repo + Mongo repo). MongoDB not provisioned/connected in this environment; Atlas M0 remains the target. Cameras/radars/routes collections not implemented.  
-> **DB target:** MongoDB Atlas Free (M0) only.  
-> **Principle:** store normalized, minimal, attributable records; no camera images; no unnecessary history.
+> **Status:** incidents model implemented in code (Pydantic + in-memory repo + Mongo repo), including lifecycle fields (T1), conservative merge (T2), run traceability (T3) and lifecycle filters/sorting (T4). MongoDB Atlas M0 connected in development. Cameras catalogue (`cameras`), published speed controls (`speed_controls`), source status and ingestion runs (`ingestion_runs`) implemented.
+> **DB target:** MongoDB Atlas Free (M0) only.
+> **Principle:** store normalized, minimal, attributable records; no camera images; no unnecessary history. Never delete records; never infer resolution from absence.
 
 ## Design goals
 
@@ -35,12 +35,13 @@ All stored documents should include (where applicable):
 
 ### 1. `incidents`
 
-Purpose: normalized traffic incidents for dashboard/map/routes.
+Purpose: normalized traffic incidents for dashboard/map/routes/list.
 
 | Field | Type | Required | Notes |
 |---|---|---|---|
-| `sourceId` | string | yes | Unique per source. Example: `dgt:sit:{situationId}:{recordId}`. |
-| `road` | string | yes | e.g. `A-6`, `N-400`. |
+| `id` | string | yes | Namespaced `dgt:{safe sourceId}`; public identifier, stable. |
+| `sourceId` | string | yes | Stable per source. Example: `sit:{situationId}:{recordId}`. Dedup key with `source.name`. |
+| `road` | string | yes | e.g. `A-6`, `N-400` (`UNKNOWN` when the feed provides none). |
 | `title` | string | yes | Short human-readable summary. |
 | `description` | string | no | Normalized description (may be empty). |
 | `location` | string | yes | Human-readable location (km/province/municipality). |
@@ -48,31 +49,46 @@ Purpose: normalized traffic incidents for dashboard/map/routes.
 | `autonomousCommunity` | string | no | Useful for coverage/debug. |
 | `municipality` | string | no | Optional. |
 | `direction` | string | no | e.g. `positive/negative/both/unknown` mapped. |
-| `severity` | string | yes | `critical|moderate|minor|info` (mapped by rule). |
-| `status` | string | yes | `active|cleared|scheduled`. |
-| `category` | string | yes | `accident|works|congestion|closure|weather|restriction`. |
-| `reportedAt` | datetime | no | Creation/start time. |
-| `updatedAt` | datetime | yes | Record version/update time. |
-| `clearedAt` | datetime | no | When validity ended / observed cleared. |
-| `geometry` | GeoJSON Point/LineString | no | `from/to` coords -> LineString; single point -> Point. |
-| `kmStart` | number | no | Parsed km. |
-| `kmEnd` | number | no | Parsed km. |
-| `source` | object | yes | Attribution/provenance. |
-| `freshness` | string | yes | Read-time or materialized. |
+| `severity` | string | yes | `critical\|moderate\|minor\|info\|unknown` (mapped by rule). |
+| `status` | string | yes | Feed validity mapped: `active\|cleared\|scheduled\|unknown`. In practice always `active` today. |
+| `category` | string | yes | `accident\|works\|congestion\|closure\|weather\|restriction\|obstruction\|other\|unknown`. |
+| `reportedAt` | datetime | no | Source creation/start time (approximate first-seen fallback for display, never a confirmed observation). |
+| `updatedAt` | datetime | no | Source record version time. Monotonic on write; frozen when the feed repeats the same version. Not an observation clock. |
+| `startAt` / `endAt` | datetime | no | Source validity window. A past `endAt` is displayed as "fin previsto superado", never treated as proof of resolution. |
+| `geometry` | GeoJSON Point/LineString | no | Validated before replacing a stored geometry; never cleared by absence. |
+| `laneInfo` | string | no | Optional lane detail. |
+| `source` | object | yes | Attribution/provenance (`{name, kind, url}`). |
+| `observedAt` | datetime | no | **Last** observation by Nomecontroles (overwritten on every valid re-observation; never rewound). Freshness basis. |
+| `firstSeenAt` | datetime | no | **First** observation by Nomecontroles. Set on insert only, never overwritten, never backfilled (old records keep it absent). |
+| `resolvedAt` | datetime | no | Explicit confirmation of resolution only. Never set by absence, staleness or `endAt`. |
+| `lastRunId` | string | no | Id of the last ingestion run that observed the record (traceability with `ingestion_runs`). |
+| `freshness` | string | yes | Computed on read from `observedAt` (300 s threshold): `live\|stale\|unavailable\|demo`. Observation freshness, not independent confirmation of validity. |
+| `lifecycle` | string | no | Derived on read, never persisted: `current\|unseen\|resolved\|historic` (see below). |
+| `raw` | object | no | Feed extras (record/version/cause details). Deep-merged on re-observation, never wiped. No image URLs. |
 
-Indexes:
-- Unique: `{ source: 1, sourceId: 1 }`.
+`lifecycle` (derived per request from `status`/`observedAt`/`resolvedAt`, single timestamp):
+- `current`: not resolved, `status=active`, `observedAt` within the last 300 s (`INCIDENT_CURRENT_THRESHOLD_SECONDS`, centralized in the domain model).
+- `unseen`: not resolved and not `current` (stale or missing observation, or non-active status). Absence never resolves.
+- `resolved`: `resolvedAt` set (explicit confirmation only).
+- `historic`: `resolved` with `resolvedAt` strictly more than 90 days ago (`INCIDENT_HISTORIC_AFTER_DAYS`). Exactly 90 days is still `resolved`.
+
+`endAt` in the past does **not** imply resolution. `stale` (display freshness) must not be confused with resolution: stale records remain queryable and visible.
+
+Indexes (unchanged):
+- Unique: `{ source.name: 1, sourceId: 1 }` (dedup key; also the public `id` basis).
 - Query: `{ status: 1, updatedAt: -1 }`.
 - Query: `{ road: 1, status: 1, updatedAt: -1 }`.
 - Query: `{ province: 1, updatedAt: -1 }`.
 - Geo: `{ geometry: "2dsphere" }` (sparse).
 
-Update strategy:
-- Upsert by `(source.name/source key, sourceId)`.
-- Do NOT mark missing active records as `cleared` by absence alone (no verifiable completeness proof in DATEX2 snapshot). Keep record; freshness becomes `stale` when `observedAt` ages past threshold.
-- TTL/cleanup: optionally delete cleared incidents older than N days (e.g. 7-30 days) to protect M0.
+Update strategy (conservative merge, T2):
+- Upsert by `(source.name, sourceId)`; `firstSeenAt` set on insert only (`$setOnInsert` semantics, mirrored in memory).
+- Re-observations merge field-by-field: informative values win; `None`/`""`/`"unknown"` never overwrite; `observedAt`/`updatedAt` never rewind; valid geometries are never replaced by missing/invalid ones; `raw` merges recursively.
+- Do NOT mark missing records as `cleared` by absence alone (no verifiable completeness proof in DATEX2 snapshots). Keep every record; unmatched records age to `unseen`.
+- No deletion, no TTL cleanup, no backfills, no mass migrations.
+- Stable read order: `observedAt DESC` (default, `id ASC` tiebreak) or legacy `updatedAt DESC`.
 
-Size estimate (rough): ~1-3 KB/doc. 2,000 active+recent docs ~= 2-6 MB data + indexes (comfortable for M0).
+Size estimate (rough): ~1-3 KB/doc. Atlas currently holds ~16k incidents (accumulated, mostly `unseen`); thousands of extra historical docs fit M0.
 
 ### 2. `cameras`
 
@@ -107,7 +123,7 @@ Update strategy:
 
 Size estimate: a few thousand cameras max => small (well within M0).
 
-### 3. `radars`
+### 3. `speed_controls` (published radars catalogue)
 
 Purpose: officially published speed-control locations (not live enforcement).
 
@@ -127,7 +143,7 @@ Purpose: officially published speed-control locations (not live enforcement).
 | `freshness` | string | yes | Usually stale-tolerant/static. |
 
 Indexes:
-- Unique: `{ source: 1, sourceId: 1 }`.
+- Unique: `{ source.name: 1, sourceId: 1 }`.
 - Query: `{ road: 1 }`, `{ province: 1 }`, `{ type: 1 }`.
 - Geo: `{ geometry: "2dsphere" }` (sparse).
 
@@ -145,36 +161,38 @@ Purpose: operational visibility for freshness and failures.
 | `kind` | string | yes | official/demo. |
 | `url` | string | yes | Feed URL. |
 | `enabled` | bool | yes | Config flag. |
-| `lastFetchAt` | datetime | no | Last attempt. |
-| `lastSuccessAt` | datetime | no | Last successful parse/store. |
+| `lastAttemptAt` | datetime | no | Last attempt. |
+| `lastSuccessAt` | datetime | no | Last successful parse/store. `lastSuccessAt` survives failures (feeds errors preserve it). |
 | `lastErrorAt` | datetime | no | Last failure. |
 | `lastError` | string | no | Sanitized error summary. |
 | `lastRecordCount` | int | no | Records seen. |
 | `lastDurationMs` | int | no | Fetch+parse duration. |
-| `staleAfterSeconds` | int | yes | Threshold for UI stale state. |
+| `lastRunStatus` | string | no | `ok\|error` of the last execution. |
+| `staleAfterSeconds` | int | yes | Threshold for UI stale state (incidents: 300; cameras: 7200; radars: 172800). |
 
 Indexes:
 - Unique: `{ sourceKey: 1 }`.
 
-### 5. `ingestion_runs` (optional, bounded)
+### 5. `ingestion_runs`
 
-Purpose: limited debug/history for ingestion.
+Purpose: persisted history of ingestion executions (admin operations).
 
 | Field | Type | Notes |
 |---|---|---|
-| `sourceKey` | string | Source. |
-| `startedAt` | datetime | Start. |
-| `finishedAt` | datetime | End. |
-| `ok` | bool | Result. |
-| `recordsSeen` | int | Count. |
-| `recordsUpserted` | int | Count. |
-| `error` | string? | Sanitized. |
+| `id` | string | Run id (uuid hex). Generated by the manual-trigger endpoint and handed to the service, so the run and the observed incidents share the identifier by construction. |
+| `sourceKey` / `sourceName` | string | Source. |
+| `trigger` | string | `scheduled` (loops/CLI) or `manual` (admin or `X-Admin-Key` trigger). |
+| `startedAt` / `finishedAt` | datetime | Start/end. A run is recorded as `running` at start and updated only when it really finishes. |
+| `durationMs` | int | Duration. |
+| `status` | string | `running \| ok \| error`. No partial state: services are all-or-nothing per execution. |
+| `recordsProcessed` / `recordsInserted` / `recordsUpdated` | int | Counters (no skipped counter: adapters do not report skips). |
+| `error` | string? | Sanitized error code (never raw messages/URLs). |
 
 Indexes:
-- `{ sourceKey: 1, startedAt: -1 }`.
-- TTL optional: expire after 14-30 days.
+- Unique: `{ id: 1 }`.
+- `{ sourceKey: 1, startedAt: -1 }`, `{ status: 1, startedAt: -1 }`.
 
-Caution: keep bounded; logs can consume M0 quickly.
+Retention: no TTL, no cleanup. Runs accumulate only when ingestions actually execute (loops are operator-controlled; manual runs are explicit), so growth follows real usage.
 
 ## GeoJSON
 
@@ -188,7 +206,7 @@ Always validate coordinate order `[longitude, latitude]`.
 
 | Frontend type | Backend source |
 |---|---|
-| `Incident` | `incidents` collection (normalized). Add API fields for coordinates and timestamps in ISO 8601. |
+| `Incident` | `incidents` collection (normalized). Add API fields for coordinates and timestamps in ISO 8601. `lifecycle` derived per request; `firstSeenAt`/`resolvedAt`/`lastRunId` exposed when present (absent on pre-lifecycle records, never backfilled). |
 | `Camera` | `cameras` collection. `imageUrl` exposed only when policy allows. |
 | `Radar` | `radars` collection. |
 | `DataSource` | embedded `source` + `source_status` endpoint. |
@@ -197,8 +215,8 @@ Always validate coordinate order `[longitude, latitude]`.
 ## M0 safety rules
 
 - No blobs/images in DB.
-- No unbounded run logs (TTL or capped count).
-- Few indexes, only query-backed.
+- No unbounded run logs: runs exist only for executed ingestions (no auto-polling by default); no TTL needed at current volume.
+- Few indexes, only query-backed (`id` tiebreak on incident reads needs no new index).
 - Pagination on all list endpoints.
 - Avoid large `$in`/regex scans without indexes.
-- Cache small read responses in-process (short TTL) to reduce DB reads.
+- Short in-process cache for hot reads (e.g. status/incidents summary) to reduce DB reads.

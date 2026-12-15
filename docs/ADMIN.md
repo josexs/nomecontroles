@@ -17,7 +17,7 @@ apps/
 └── api/       # + auth por sesión y GET /api/v1/admin/overview
 ```
 
-- `apps/admin` es una app Next.js independiente (App Router, React, TypeScript, Tailwind, Dark Command Center). Solo tiene `/login` y `/` (dashboard). `X-Robots-Tag: noindex, nofollow` global + `robots: noindex`.
+- `apps/admin` es una app Next.js independiente (App Router, React, TypeScript, Tailwind, Dark Command Center). En Fase 1 solo tiene `/login` y `/` (dashboard); la Fase 2 añade `/ingestas` y `/ingestas/[id]` (ver §0.2). `X-Robots-Tag: noindex, nofollow` global + `robots: noindex`.
 - El navegador habla con la API directamente (`NEXT_PUBLIC_API_BASE_URL`, p. ej. `http://127.0.0.1:8000`) con `credentials: "include"`. La cookie de sesión vive en el origen de la API.
 - El middleware de `apps/admin` redirige a `/login` cuando no hay cookie de sesión (vía rápida); cada página revalida la sesión en el backend vía `/me`. La API es la única autoridad.
 
@@ -42,7 +42,7 @@ apps/
 
 ### Dashboard (datos 100 % reales)
 
-`GET /api/v1/admin/overview` devuelve: estado de la API; MongoDB con **ping real** (`{backend, connected, latencyMs}`; `memory` se muestra como Desconocido, nunca como sano); las 3 fuentes conocidas (`dgt_incidents_v37`, `dgt_cameras_v37`, `dgt_radars_v1`) con frescura recalculada al leer y última ejecución/resultado/error (fuente sin registro → `unavailable`/Desconocido); recuentos reales vía `count()` (`incidents`, `cameras`, `speed_controls`). Estados: Correcto / Degradado / Desconocido / Error, siempre con texto además de color. Sin datos inventados.
+`GET /api/v1/admin/overview` devuelve: estado de la API; MongoDB con **ping real** (`{backend, connected, latencyMs}`; `memory` se muestra como Desconocido, nunca como sano); las 3 fuentes conocidas (`dgt_incidents_v37`, `dgt_cameras_v37`, `dgt_radars_v1`) con frescura recalculada al leer y última ejecución/resultado/error (fuente sin registro → `unavailable`/Desconocido); recuentos reales vía `count()` (`incidents`, `cameras`, `speed_controls`). Los recuentos son totales de colección sin filtrar por lifecycle. Estados: Correcto / Degradado / Desconocido / Error, siempre con texto además de color. Sin datos inventados.
 
 ### Acceso inicial
 

@@ -100,4 +100,22 @@ describe("DashboardPage", () => {
     await expect(DashboardPage()).rejects.toThrow();
     expect(mockOverview).not.toHaveBeenCalled();
   });
+
+  it("shows an error panel (no redirect) when SSR config is missing", async () => {
+    mockMe.mockRejectedValue(
+      new AdminApiError(0, "unavailable", "Falta API_INTERNAL_URL en el servidor"),
+    );
+    render(await DashboardPage());
+    expect(await screen.findByText("No se pudo cargar el estado")).toBeInTheDocument();
+    expect(screen.getByText(/Falta API_INTERNAL_URL en el servidor/)).toBeInTheDocument();
+    expect(mockOverview).not.toHaveBeenCalled();
+  });
+
+  it("shows an error panel (no redirect) when the API is unreachable during session check", async () => {
+    mockMe.mockRejectedValue(new AdminApiError(0, "unavailable", "No se pudo contactar con la API"));
+    render(await DashboardPage());
+    expect(await screen.findByText("No se pudo cargar el estado")).toBeInTheDocument();
+    expect(screen.getByText(/No se pudo contactar con la API/)).toBeInTheDocument();
+    expect(mockOverview).not.toHaveBeenCalled();
+  });
 });

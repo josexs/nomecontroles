@@ -9,6 +9,7 @@ from typing import Optional
 from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.datastructures import MutableHeaders
 
 from nomecontroles_api.adapters.dgt_cameras import DGTCameraAdapter, SOURCE_KEY as CAMERAS_SOURCE_KEY
 from nomecontroles_api.adapters.dgt_datex2 import DGTDatex2IncidentAdapter, SOURCE_KEY as INCIDENTS_SOURCE_KEY
@@ -40,14 +41,18 @@ from nomecontroles_api.api.schemas import (
     speed_control_to_out,
 )
 from nomecontroles_api.core.admin_auth import (
+    PROXY_ORIGIN_SECRET_HEADER,
+    PROXY_REAL_IP_HEADER,
     SESSION_COOKIE_NAME,
     AdminSessionStore,
     LoginRateLimiter,
+    parse_proxy_client_ip,
+    proxy_secret_matches,
     verify_password,
 )
 from nomecontroles_api.core.config import Settings, settings as default_settings
 from nomecontroles_api.core.logging import setup_logging
-from nomecontroles_api.domain.models import compute_freshness
+from nomecontroles_api.domain.models import compute_freshness, compute_lifecycle
 from nomecontroles_api.repositories.base import (
     CameraRepository,
     IncidentRepository,
@@ -67,6 +72,42 @@ from nomecontroles_api.services.ingestion import AlreadyRunningError, IngestionS
 from nomecontroles_api.services.radar_ingestion import RadarIngestionService
 
 logger = logging.getLogger(__name__)
+
+
+#: URL prefix identifying administrative responses. Everything under it
+#: carries session data or operational state and must never be stored by
+#: shared caches (private + no-store, no per-endpoint duplication).
+ADMIN_API_PREFIX = "/api/v1/admin"
+
+#: Exact Cache-Control value attached to every admin API response.
+ADMIN_NO_STORE_VALUE = "private, no-store"
+
+
+class _AdminNoStoreMiddleware:
+    """Attach ``Cache-Control: private, no-store`` to admin responses.
+
+    Runs at ASGI level so success, ``HTTPException`` (401/403/404/409/422/
+    429/503) and unhandled-exception responses are all covered uniformly.
+    Existing ``Cache-Control`` values are never overwritten (defence in
+    depth: a stricter value set elsewhere always wins).
+    """
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http" or not str(scope.get("path", "")).startswith(ADMIN_API_PREFIX):
+            await self.app(scope, receive, send)
+            return
+
+        async def send_no_store(message):
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(raw=message.setdefault("headers", []))
+                if "cache-control" not in headers:
+                    headers["Cache-Control"] = ADMIN_NO_STORE_VALUE
+            await send(message)
+
+        await self.app(scope, receive, send_no_store)
 
 
 def _close_quietly(client) -> None:
@@ -416,6 +457,12 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         window_seconds=app_settings.admin_login_window_seconds,
     )
 
+    # Centralized anti-cache for every admin response (success, HTTP error
+    # and unhandled-error paths alike): session data must never be stored
+    # by shared caches or the CDN rewrite layer. Public endpoints are
+    # intentionally untouched and stay cacheable.
+    app.add_middleware(_AdminNoStoreMiddleware)
+
     @app.exception_handler(HTTPException)
     async def http_exception_handler(request: Request, exc: HTTPException):
         code = "http_error"
@@ -482,10 +529,20 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         severity: Optional[str] = Query(default=None),
         status: Optional[str] = Query(default=None),
         q: Optional[str] = Query(default=None, max_length=100, description="Text search over road, title, location and province (case-insensitive substring)"),
+        lifecycle: Optional[str] = Query(default=None, description="Filter by operational lifecycle: current | unseen | resolved | historic"),
+        observed_after: Optional[datetime] = Query(default=None, description="Only incidents observed at or after this time (ISO 8601)"),
+        observed_before: Optional[datetime] = Query(default=None, description="Only incidents observed at or before this time (ISO 8601)"),
+        resolved: Optional[bool] = Query(default=None, description="Only resolved (true) or only unresolved (false) incidents"),
+        sort: str = Query(default="observed", description="Sort order: observed (observedAt DESC, default) | updated (legacy updatedAt DESC)"),
         limit: int = Query(default=20, ge=1, le=100),
         offset: int = Query(default=0, ge=0),
     ) -> Envelope[list[IncidentOut]]:
+        if lifecycle is not None and lifecycle not in {"current", "unseen", "resolved", "historic"}:
+            raise HTTPException(status_code=422, detail="Invalid lifecycle (expected current | unseen | resolved | historic)")
+        if sort not in {"observed", "updated"}:
+            raise HTTPException(status_code=422, detail="Invalid sort (expected observed | updated)")
         services = _services(request)
+        now = _now()
         items, total = services.incident_repo.list_incidents(
             road=road,
             province=province,
@@ -495,8 +552,13 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
             q=q,
             limit=limit,
             offset=offset,
+            lifecycle=lifecycle,
+            lifecycle_now=now,
+            observed_after=observed_after,
+            observed_before=observed_before,
+            resolved=resolved,
+            sort=sort,
         )
-        now = _now()
         # Recompute freshness on read from observedAt. This prevents old incidents
         # (not seen in recent ingestions) from appearing "live" just because a later
         # feed fetch succeeded.
@@ -504,14 +566,27 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         src = services.source_status_repo.get("dgt_incidents_v37")
         if src and src.staleAfterSeconds:
             stale_after = src.staleAfterSeconds
+        # One shared timestamp per request: freshness and lifecycle always agree.
+        data = []
         for item in items:
             item.freshness = compute_freshness(
                 last_success_at=item.observedAt,
                 stale_after_seconds=stale_after,
                 now=now,
             )
+            data.append(
+                incident_to_out(
+                    item,
+                    lifecycle=compute_lifecycle(
+                        status=item.status,
+                        observed_at=item.observedAt,
+                        resolved_at=item.resolvedAt,
+                        now=now,
+                    ),
+                )
+            )
         return Envelope(
-            data=[incident_to_out(i) for i in items],
+            data=data,
             meta=Meta(generatedAt=now, total=total, limit=limit, offset=offset),
         )
 
@@ -527,7 +602,18 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         if src and src.staleAfterSeconds:
             stale_after = src.staleAfterSeconds
         item.freshness = compute_freshness(last_success_at=item.observedAt, stale_after_seconds=stale_after, now=now)
-        return Envelope(data=incident_to_out(item), meta=Meta(generatedAt=now))
+        return Envelope(
+            data=incident_to_out(
+                item,
+                lifecycle=compute_lifecycle(
+                    status=item.status,
+                    observed_at=item.observedAt,
+                    resolved_at=item.resolvedAt,
+                    now=now,
+                ),
+            ),
+            meta=Meta(generatedAt=now),
+        )
 
     @app.get("/api/v1/cameras", response_model=Envelope[list[CameraOut]], tags=["cameras"])
     def list_cameras(
@@ -675,7 +761,29 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
     # in the frontend is never sufficient.
     # ------------------------------------------------------------------
 
+    def _proxy_origin_verified(request: Request) -> bool:
+        """True only when the request carries the configured proxy secret.
+
+        The secret is injected as ``x-origin-secret`` by the reverse proxy
+        itself (from a private environment variable); browsers can never
+        present a valid value, and ``set`` semantics on the proxy replace
+        any visitor-supplied header. When no secret is configured the
+        answer is always False, so header trust can never be enabled by an
+        incomplete configuration.
+        """
+        return proxy_secret_matches(
+            request.headers.get(PROXY_ORIGIN_SECRET_HEADER),
+            expected_secret=app_settings.proxy_origin_secret,
+        )
+
     def _client_ip(request: Request) -> str:
+        # Trusted-proxy path: only when the origin secret verified. The IP
+        # itself is still validated (well-formed IPv4/IPv6, bounded length);
+        # anything else falls back to the direct peer, exactly as before.
+        if _proxy_origin_verified(request):
+            proxied = parse_proxy_client_ip(request.headers.get(PROXY_REAL_IP_HEADER))
+            if proxied is not None:
+                return proxied
         if request.client is not None and request.client.host:
             return request.client.host
         return "unknown"
@@ -886,54 +994,6 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Run not found")
         return Envelope(data=ingestion_run_to_out(run), meta=Meta(generatedAt=_now()))
 
-    @app.post("/api/v1/admin/ingest/dgt-incidents", response_model=Envelope[dict], tags=["admin"])
-    def trigger_ingestion(request: Request, x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key")) -> Envelope[dict]:
-        # Disabled by default. When enabled, requires a matching admin key.
-        if not app_settings.admin_ingest_is_configured():
-            raise HTTPException(status_code=404, detail="Not found")
-        import hmac
-        provided = (x_admin_key or "").encode("utf-8")
-        expected = app_settings.admin_ingest_key.encode("utf-8")
-        if not hmac.compare_digest(provided, expected):
-            raise HTTPException(status_code=403, detail="Forbidden")
-        try:
-            result = _services(request).ingestion.run_dgt_incidents_once(trigger="manual")
-        except AlreadyRunningError:
-            raise HTTPException(status_code=409, detail="Ingestion already running for this source")
-        return Envelope(data=result.model_dump(mode="json"), meta=Meta(generatedAt=_now()))
-
-    @app.post("/api/v1/admin/ingest/dgt-cameras", response_model=Envelope[dict], tags=["admin"])
-    def trigger_camera_ingestion(request: Request, x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key")) -> Envelope[dict]:
-        # Disabled by default. When enabled, requires a matching admin key.
-        if not app_settings.admin_ingest_is_configured():
-            raise HTTPException(status_code=404, detail="Not found")
-        import hmac
-        provided = (x_admin_key or "").encode("utf-8")
-        expected = app_settings.admin_ingest_key.encode("utf-8")
-        if not hmac.compare_digest(provided, expected):
-            raise HTTPException(status_code=403, detail="Forbidden")
-        try:
-            result = _services(request).camera_ingestion.run_dgt_cameras_once(trigger="manual")
-        except AlreadyRunningError:
-            raise HTTPException(status_code=409, detail="Ingestion already running for this source")
-        return Envelope(data=result.model_dump(mode="json"), meta=Meta(generatedAt=_now()))
-
-    @app.post("/api/v1/admin/ingest/dgt-radars", response_model=Envelope[dict], tags=["admin"])
-    def trigger_radar_ingestion(request: Request, x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key")) -> Envelope[dict]:
-        # Disabled by default. When enabled, requires a matching admin key.
-        if not app_settings.admin_ingest_is_configured():
-            raise HTTPException(status_code=404, detail="Not found")
-        import hmac
-        provided = (x_admin_key or "").encode("utf-8")
-        expected = app_settings.admin_ingest_key.encode("utf-8")
-        if not hmac.compare_digest(provided, expected):
-            raise HTTPException(status_code=403, detail="Forbidden")
-        try:
-            result = _services(request).radar_ingestion.run_dgt_radars_once(trigger="manual")
-        except AlreadyRunningError:
-            raise HTTPException(status_code=409, detail="Ingestion already running for this source")
-        return Envelope(data=result.model_dump(mode="json"), meta=Meta(generatedAt=_now()))
-
     # Manual triggers (Phase 2) only allow these sources: each maps to an
     # existing ingestion service guarded by the same in-process exclusive
     # lock as the periodic loops. No new execution path is invented and
@@ -945,6 +1005,8 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         _require_admin(request)
         if not _origin_allowed(request):
             raise HTTPException(status_code=403, detail="Forbidden")
+        if not app_settings.admin_ingest_enabled:
+            raise HTTPException(status_code=403, detail="Manual ingestion is disabled")
         if source_key not in _MANUAL_TRIGGER_ALLOWLIST:
             raise HTTPException(status_code=404, detail="Unknown source")
         services = _services(request)
@@ -957,10 +1019,7 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         if runner is None:  # pragma: no cover - wiring guarantees it
             raise HTTPException(status_code=404, detail="Unknown source")
         # The run id is generated here and handed to the service so the
-        # record can be identified unequivocally afterwards. Recording
-        # failures never interrupt the ingestion itself (they are only
-        # warned in the logs), so a missing record must surface as a
-        # controlled 500 — never as an older run from this source.
+        # record can be identified unequivocally afterwards.
         import uuid as _uuid
 
         run_id = _uuid.uuid4().hex
@@ -969,9 +1028,35 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         except AlreadyRunningError:
             raise HTTPException(status_code=409, detail="Ingestion already running for this source")
         run = services.run_repo.get_run(run_id) if services.run_repo else None
+        # Fallback: ingestion already executed but the run record could not be
+        # read back (persistence failure). Use the in-memory finalized run so
+        # the response is truthful and never suggests the ingestion did not run.
         if run is None:
-            logger.warning("admin.run_record_missing source=%s", source_key)
-            raise HTTPException(status_code=500, detail="Ingestion ran but its record is unavailable")
+            svc = getattr(runner, "__self__", None)
+            mem = getattr(svc, "last_run", None)
+            if mem is not None and mem.id == run_id:
+                run = mem
+                # Best-effort: try to persist the finalized record so it does
+                # not remain missing/running in storage.
+                if services.run_repo is not None:
+                    try:
+                        services.run_repo.save_run(run)
+                    except Exception:
+                        logger.warning("admin.run_record_persist_retry_failed source=%s", source_key)
+            else:
+                logger.warning("admin.run_record_missing source=%s", source_key)
+                raise HTTPException(status_code=500, detail="Ingestion ran but its run record could not be read back")
+        elif run.status == "running":
+            # Final persistence may have failed while the in-memory run finished.
+            svc = getattr(runner, "__self__", None)
+            mem = getattr(svc, "last_run", None)
+            if mem is not None and mem.id == run_id and mem.status in ("ok", "error"):
+                run = mem
+                if services.run_repo is not None:
+                    try:
+                        services.run_repo.save_run(run)
+                    except Exception:
+                        logger.warning("admin.run_record_persist_retry_failed source=%s", source_key)
         return Envelope(data=ingestion_run_to_out(run), meta=Meta(generatedAt=_now()))
 
 
