@@ -38,10 +38,10 @@ class Settings(BaseSettings):
         alias="DGT_INCIDENTS_URL",
     )
     dgt_incidents_timeout_seconds: float = Field(default=20.0, alias="DGT_INCIDENTS_TIMEOUT_SECONDS")
-    # Automatic polling is ON by default: the API ingests incidents every 90 s
-    # (first cycle at startup, then every interval). Set to 0 to disable the
-    # in-process loop (tests, multi-worker deployments, CLI-only operation).
-    dgt_incidents_poll_interval_seconds: int = Field(default=90, alias="DGT_INCIDENTS_POLL_INTERVAL_SECONDS")
+    # Manual-only by default: automatic polling is OFF (0 disables the
+    # in-process loop). Set an explicit positive interval to opt in; the
+    # first cycle then runs immediately at startup, then every interval.
+    dgt_incidents_poll_interval_seconds: int = Field(default=0, alias="DGT_INCIDENTS_POLL_INTERVAL_SECONDS")
     dgt_incidents_stale_after_seconds: int = Field(default=300, alias="DGT_INCIDENTS_STALE_AFTER_SECONDS")
     dgt_incidents_max_bytes: int = Field(default=15 * 1024 * 1024, alias="DGT_INCIDENTS_MAX_BYTES")
 
@@ -50,9 +50,10 @@ class Settings(BaseSettings):
         alias="DGT_CAMERAS_URL",
     )
     dgt_cameras_timeout_seconds: float = Field(default=20.0, alias="DGT_CAMERAS_TIMEOUT_SECONDS")
-    # Camera catalogue polling, also ON by default: every 3600 s (hourly
-    # cadence of the DGT DevicePublication feed). 0 disables the loop.
-    dgt_cameras_poll_interval_seconds: int = Field(default=3600, alias="DGT_CAMERAS_POLL_INTERVAL_SECONDS")
+    # Manual-only by default (0 disables the loop). Opt in with an explicit
+    # positive interval (e.g. 3600 for the roughly hourly DGT catalogue
+    # cadence); the first cycle then runs immediately at startup.
+    dgt_cameras_poll_interval_seconds: int = Field(default=0, alias="DGT_CAMERAS_POLL_INTERVAL_SECONDS")
     # The DGT camera catalogue is published roughly hourly, so a successful
     # observation stays "live" for 2h by default (configurable per environment).
     # This is the catalogue freshness threshold: it says nothing about the
@@ -65,10 +66,10 @@ class Settings(BaseSettings):
         alias="DGT_RADARS_URL",
     )
     dgt_radars_timeout_seconds: float = Field(default=20.0, alias="DGT_RADARS_TIMEOUT_SECONDS")
-    # Published speed-control catalogue polling, also ON by default: daily,
-    # since the feed publication cadence is slow (observed publicationTime
-    # 2025-12-18). 0 disables the loop.
-    dgt_radars_poll_interval_seconds: int = Field(default=86400, alias="DGT_RADARS_POLL_INTERVAL_SECONDS")
+    # Manual-only by default (0 disables the loop). Opt in with an explicit
+    # positive interval (e.g. 86400 for the slowly-changing published
+    # catalogue); the first cycle then runs immediately at startup.
+    dgt_radars_poll_interval_seconds: int = Field(default=0, alias="DGT_RADARS_POLL_INTERVAL_SECONDS")
     # The catalogue changes rarely, so a successful observation stays "live"
     # for 48h by default. This is catalogue freshness: it says nothing about
     # whether any individual device is installed or operational (the feed
