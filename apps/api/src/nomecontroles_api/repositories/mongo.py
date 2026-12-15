@@ -1,12 +1,27 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from pymongo import ASCENDING, DESCENDING, MongoClient, GEOSPHERE
 from pymongo.collection import Collection
+from pymongo.errors import DuplicateKeyError
 
-from nomecontroles_api.domain.models import Camera, Incident, IngestionRun, SourceStatus, SpeedControl
+from nomecontroles_api.domain.models import (
+    INCIDENT_CURRENT_THRESHOLD_SECONDS,
+    INCIDENT_HISTORIC_AFTER_DAYS,
+    Camera,
+    Incident,
+    IngestionRun,
+    SourceStatus,
+    SpeedControl,
+)
+from nomecontroles_api.repositories.merge import merge_incident_docs
+
+
+def _updatable_doc(doc: dict[str, Any]) -> dict[str, Any]:
+    """Update payload: everything except identity keys (covered by the filter)."""
+    return {k: v for k, v in doc.items() if k not in ("_id", "id", "sourceId")}
 
 
 def _dt(value: Any) -> Optional[datetime]:
@@ -27,7 +42,7 @@ def _incident_from_doc(doc: dict[str, Any]) -> Incident:
     doc = dict(doc)
     doc.pop("_id", None)
     # normalize datetimes
-    for key in ["reportedAt", "updatedAt", "startAt", "endAt", "observedAt"]:
+    for key in ["reportedAt", "updatedAt", "startAt", "endAt", "observedAt", "firstSeenAt", "resolvedAt"]:
         doc[key] = _dt(doc.get(key))
     return Incident.model_validate(doc)
 
@@ -48,15 +63,38 @@ class MongoIncidentRepository:
         inserted = 0
         updated = 0
         for inc in incidents:
-            doc = _incident_doc(inc)
-            res = self.col.update_one(
-                {"source.name": inc.source.name, "sourceId": inc.sourceId},
-                {"$set": doc},
-                upsert=True,
+            # Conservative merge (T2): the stored record is read so valid
+            # fields survive incomplete re-observations. Same-source runs
+            # are serialized by the ingestion service lock; a concurrent
+            # insert racing this read falls back to an update below.
+            existing = self.col.find_one({"source.name": inc.source.name, "sourceId": inc.sourceId})
+            merged, is_insert = merge_incident_docs(
+                ({k: v for k, v in existing.items() if k != "_id"} if existing else None),
+                _incident_doc(inc),
             )
-            if res.upserted_id is not None:
-                inserted += 1
-            elif res.matched_count:
+            if existing is None:
+                try:
+                    self.col.insert_one(merged)
+                    inserted += 1
+                except DuplicateKeyError:
+                    # A concurrent writer inserted the same record after our
+                    # read: merge over the fresh document and update it.
+                    # Never a second insert, never a full overwrite.
+                    fresh = self.col.find_one({"source.name": inc.source.name, "sourceId": inc.sourceId})
+                    merged, _ = merge_incident_docs(
+                        ({k: v for k, v in fresh.items() if k != "_id"} if fresh else None),
+                        _incident_doc(inc),
+                    )
+                    self.col.update_one(
+                        {"source.name": inc.source.name, "sourceId": inc.sourceId},
+                        {"$set": _updatable_doc(merged)},
+                    )
+                    updated += 1
+            else:
+                self.col.update_one(
+                    {"source.name": inc.source.name, "sourceId": inc.sourceId},
+                    {"$set": _updatable_doc(merged)},
+                )
                 updated += 1
         return {"inserted": inserted, "updated": updated, "total": len(incidents)}
 
@@ -71,6 +109,12 @@ class MongoIncidentRepository:
         q: Optional[str] = None,
         limit: int = 20,
         offset: int = 0,
+        lifecycle: Optional[str] = None,
+        lifecycle_now: Optional[datetime] = None,
+        observed_after: Optional[datetime] = None,
+        observed_before: Optional[datetime] = None,
+        resolved: Optional[bool] = None,
+        sort: str = "observed",
     ) -> tuple[list[Incident], int]:
         query: dict[str, Any] = {}
         if road:
@@ -84,10 +128,70 @@ class MongoIncidentRepository:
         if status:
             query["status"] = status
         _apply_text_query(query, q, ["road", "title", "description", "location", "province", "municipality"])
+        if observed_after is not None or observed_before is not None:
+            observed_range: dict[str, Any] = {}
+            if observed_after is not None:
+                observed_range["$gte"] = observed_after
+            if observed_before is not None:
+                observed_range["$lte"] = observed_before
+            query["observedAt"] = observed_range
+        if resolved is True:
+            query["resolvedAt"] = {"$exists": True, "$ne": None}
+        elif resolved is False:
+            query["resolvedAt"] = None
+        if lifecycle is not None:
+            # Query translation of compute_lifecycle (same constants, same
+            # inclusive/exclusive boundaries). Memory applies the domain
+            # function itself; test_incident_lifecycle_api asserts both
+            # backends agree, including exact-boundary records.
+            now = _dt(lifecycle_now) or datetime.now(timezone.utc)
+            if lifecycle not in ("current", "unseen", "resolved", "historic"):
+                return [], 0
+            if lifecycle in ("resolved", "historic") and resolved is False:
+                return [], 0
+            if lifecycle in ("current", "unseen") and resolved is True:
+                return [], 0
+            fresh_cutoff = now - timedelta(seconds=INCIDENT_CURRENT_THRESHOLD_SECONDS)
+            historic_cutoff = now - timedelta(days=INCIDENT_HISTORIC_AFTER_DAYS)
+            if lifecycle == "current":
+                if status is not None and status != "active":
+                    return [], 0
+                query["status"] = "active"
+                query["resolvedAt"] = None
+                lower = fresh_cutoff
+                if observed_after is not None and _dt(observed_after) is not None:
+                    lower = max(lower, _dt(observed_after))  # type: ignore[arg-type]
+                observed_range = {"$gte": lower}
+                if observed_before is not None:
+                    observed_range["$lte"] = observed_before
+                query["observedAt"] = observed_range
+            elif lifecycle == "unseen":
+                query["resolvedAt"] = None
+                # status is pinned by the base query when given; the $ne
+                # branch below stays correct either way (uniform conjunction).
+                query["$or"] = [
+                    {"status": {"$ne": "active"}},
+                    {"observedAt": None},
+                    {"observedAt": {"$lt": fresh_cutoff}},
+                ]
+            elif lifecycle == "resolved":
+                # Inclusive lower bound: exactly 90 days is still resolved.
+                query["resolvedAt"] = {"$gte": historic_cutoff}
+            else:  # historic: strictly more than 90 days.
+                query["resolvedAt"] = {"$lt": historic_cutoff}
         total = self.col.count_documents(query)
+        # Stable total order: the public id is unique per incident and breaks
+        # timestamp ties identically on every request and backend, so
+        # limit/offset pages never duplicate or skip records. No new index:
+        # the tiebreaker only orders within equal timestamps.
+        if sort == "updated":
+            sort_spec: list[tuple[str, int]] = [("updatedAt", DESCENDING), ("reportedAt", DESCENDING), ("id", ASCENDING)]
+        else:
+            # Default: most recently observed first.
+            sort_spec = [("observedAt", DESCENDING), ("reportedAt", DESCENDING), ("id", ASCENDING)]
         cursor = (
             self.col.find(query)
-            .sort([("updatedAt", DESCENDING), ("reportedAt", DESCENDING)])
+            .sort(sort_spec)
             .skip(offset)
             .limit(limit)
         )

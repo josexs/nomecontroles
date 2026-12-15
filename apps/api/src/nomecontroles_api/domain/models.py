@@ -21,6 +21,21 @@ Category = Literal[
 ]
 SourceKind = Literal["official", "demo", "community"]
 Freshness = Literal["live", "stale", "unavailable", "demo"]
+#: Operational lifecycle of an incident (derived, never persisted as state).
+#: - ``current``: active and recently observed.
+#: - ``unseen``: not resolved but not recently observed (never auto-resolved).
+#: - ``resolved``: explicitly confirmed as finished.
+#: - ``historic``: resolved more than ``INCIDENT_HISTORIC_AFTER_DAYS`` ago.
+Lifecycle = Literal["current", "unseen", "resolved", "historic"]
+
+#: Single centralized freshness threshold (seconds) for the incident
+#: lifecycle (D3). An incident is ``current`` only while its last
+#: observation is this recent. Display freshness keeps its own
+#: per-source settings; this constant governs the lifecycle rule.
+INCIDENT_CURRENT_THRESHOLD_SECONDS = 300
+#: Resolved incidents older than this become ``historic`` (D5).
+#: They are never deleted; they stay queryable.
+INCIDENT_HISTORIC_AFTER_DAYS = 90
 CameraStatus = Literal["available", "unavailable", "unknown"]
 #: Published speed-control device kinds (DGT radars catalogue).
 #: ``fixed`` = published cinemometer cabin (CabinasCinemometro point);
@@ -61,6 +76,18 @@ class Incident(BaseModel):
     laneInfo: Optional[str] = None
     source: SourceRef
     observedAt: Optional[datetime] = None
+    #: First observation by Nomecontroles. Set on insert only, never
+    #: overwritten (D6/D7). Absent on pre-existing records: use
+    #: ``reportedAt`` only as an explicitly approximate fallback, never
+    #: as a confirmed first observation.
+    firstSeenAt: Optional[datetime] = None
+    #: Explicit confirmation of resolution. Set only on explicit
+    #: resolution (D4/D6); absence from a feed never sets it, and a later
+    #: ``active`` observation does not clear it without a reopen policy.
+    resolvedAt: Optional[datetime] = None
+    #: Id of the ingestion run that last observed this incident (T3
+    #: traceability). Absent on pre-existing records.
+    lastRunId: Optional[str] = None
     freshness: Freshness = "unavailable"
     raw: dict[str, Any] = Field(default_factory=dict)
 
@@ -220,3 +247,41 @@ def compute_freshness(
         last_success_at = last_success_at.replace(tzinfo=timezone.utc)
     age = (now - last_success_at).total_seconds()
     return "live" if age <= stale_after_seconds else "stale"
+
+
+def _as_aware(value: datetime) -> datetime:
+    """Treat naive datetimes as UTC (same convention as compute_freshness)."""
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value
+
+
+def compute_lifecycle(
+    *,
+    status: str,
+    observed_at: Optional[datetime],
+    resolved_at: Optional[datetime],
+    now: Optional[datetime] = None,
+    fresh_after_seconds: int = INCIDENT_CURRENT_THRESHOLD_SECONDS,
+    historic_after_days: int = INCIDENT_HISTORIC_AFTER_DAYS,
+) -> Lifecycle:
+    """Derive the operational lifecycle of an incident (T1).
+
+    Precedence is strict: resolution/historic first, freshness second.
+    ``resolved`` requires ``resolved_at`` to be set — absence from a feed
+    never resolves, and a ``cleared`` status alone (without ``resolved_at``)
+    does not count as an explicit confirmation. Missing or naive dates are
+    handled defensively: absent ``observed_at`` can never be ``current``,
+    naive datetimes are read as UTC.
+    """
+    moment = _as_aware(now) if now is not None else datetime.now(timezone.utc)
+    if resolved_at is not None:
+        resolved_age = (moment - _as_aware(resolved_at)).total_seconds()
+        if resolved_age > historic_after_days * 86400:
+            return "historic"
+        return "resolved"
+    if status == "active" and observed_at is not None:
+        observed_age = (moment - _as_aware(observed_at)).total_seconds()
+        if observed_age <= fresh_after_seconds:
+            return "current"
+    return "unseen"

@@ -119,6 +119,14 @@ class IngestionService:
                         time.sleep(backoff)
             if last_exc is not None or incidents is None:
                 raise last_exc or RuntimeError("Unknown ingestion error")
+            # Traceability (T3): every incident observed in this execution
+            # carries the execution's own run id. It is the same `run`
+            # object recorded in ingestion_runs, so both share the
+            # identifier by construction — no second id is generated.
+            # Retries reuse it (created once, before the retry loop);
+            # failures raise before this point, attributing nothing.
+            for inc in incidents:
+                inc.lastRunId = run.id
             counts = self.incident_repo.upsert_incidents(SOURCE_KEY, incidents)
             seen_ids = {i.sourceId for i in incidents}
             # Conservative integrity policy:
