@@ -1,0 +1,297 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Literal, Optional
+
+from pydantic import BaseModel, Field
+
+
+Severity = Literal["critical", "moderate", "minor", "info", "unknown"]
+IncidentStatus = Literal["active", "cleared", "scheduled", "unknown"]
+Category = Literal[
+    "accident",
+    "works",
+    "congestion",
+    "closure",
+    "weather",
+    "restriction",
+    "obstruction",
+    "other",
+    "unknown",
+]
+SourceKind = Literal["official", "demo", "community"]
+Freshness = Literal["live", "stale", "unavailable", "demo"]
+#: Operational lifecycle of an incident (derived, never persisted as state).
+#: - ``current``: active and observed within the freshness window.
+#: - ``unseen``: known before but not observed recently (never auto-resolved).
+#: - ``resolved``: explicitly confirmed as finished by a reliable source signal
+#:   or an authorized administrative action; kept only for a retention window.
+#: There is no permanent "historic" state: old unseen/resolved records are
+#: purged by a controlled retention job.
+Lifecycle = Literal["current", "unseen", "resolved"]
+
+#: Unified freshness/lifecycle threshold (seconds). An incident is ``current``
+#: only while its last valid observation is this recent. Default 20 min for a
+#: 10-min polling cadence (>= 2 missed cycles of margin). Configurable via
+#: ``DGT_INCIDENTS_STALE_AFTER_SECONDS``; this constant is the fallback default.
+INCIDENT_CURRENT_THRESHOLD_SECONDS = 1200
+#: Retention windows (hours). Unseen is measured from last valid observation;
+#: resolved from the explicit resolution timestamp. Purge never touches current.
+INCIDENT_UNSEEN_RETENTION_HOURS = 48
+INCIDENT_RESOLVED_RETENTION_HOURS = 48
+# Backwards-compat name kept for imports; no "historic" lifecycle exists.
+INCIDENT_HISTORIC_AFTER_DAYS = 0
+CameraStatus = Literal["available", "unavailable", "unknown"]
+#: Published speed-control device kinds (DGT radars catalogue).
+#: ``fixed`` = published cinemometer cabin (CabinasCinemometro point);
+#: ``section`` = average-speed controlled stretch (CinemometrosVelocidadMedia linear).
+SpeedControlKind = Literal["fixed", "section"]
+
+
+class SourceRef(BaseModel):
+    name: str
+    kind: SourceKind = "official"
+    url: Optional[str] = None
+
+
+class GeoJSONGeometry(BaseModel):
+    type: Literal["Point", "LineString"]
+    coordinates: list[Any]
+
+
+class Incident(BaseModel):
+    id: str
+    sourceId: str
+    road: str
+    title: str
+    description: str = ""
+    location: str = ""
+    province: Optional[str] = None
+    municipality: Optional[str] = None
+    autonomousCommunity: Optional[str] = None
+    direction: Optional[str] = None
+    severity: Severity = "unknown"
+    status: IncidentStatus = "unknown"
+    category: Category = "unknown"
+    reportedAt: Optional[datetime] = None
+    updatedAt: Optional[datetime] = None
+    startAt: Optional[datetime] = None
+    endAt: Optional[datetime] = None
+    geometry: Optional[GeoJSONGeometry] = None
+    laneInfo: Optional[str] = None
+    source: SourceRef
+    observedAt: Optional[datetime] = None
+    #: First observation by Nomecontroles. Set on insert only, never
+    #: overwritten (D6/D7). Absent on pre-existing records: use
+    #: ``reportedAt`` only as an explicitly approximate fallback, never
+    #: as a confirmed first observation.
+    firstSeenAt: Optional[datetime] = None
+    #: Explicit confirmation of resolution. Set only on explicit
+    #: resolution (D4/D6); absence from a feed never sets it, and a later
+    #: ``active`` observation does not clear it without a reopen policy.
+    resolvedAt: Optional[datetime] = None
+    #: Id of the ingestion run that last observed this incident (T3
+    #: traceability). Absent on pre-existing records.
+    lastRunId: Optional[str] = None
+    freshness: Freshness = "unavailable"
+    raw: dict[str, Any] = Field(default_factory=dict)
+
+
+class Camera(BaseModel):
+    """Normalized traffic camera.
+
+    The DGT DevicePublication feed exposes no per-device operational status,
+    so ``status`` stays ``unknown`` unless a source provides it. ``imageUrl``
+    carries the feed's ``fse:deviceUrl`` as plain metadata (validated
+    http/https only): the API never downloads, stores, proxies or re-encodes
+    the image — the browser fetches it directly from DGT (hotlink).
+    """
+
+    id: str
+    sourceId: str
+    name: str
+    road: str
+    roadDestination: Optional[str] = None
+    kilometerPoint: Optional[float] = None
+    province: Optional[str] = None
+    direction: Optional[str] = None
+    status: CameraStatus = "unknown"
+    geometry: Optional[GeoJSONGeometry] = None
+    source: SourceRef
+    observedAt: Optional[datetime] = None
+    lastUpdateAt: Optional[datetime] = None
+    # Direct image URL published by the feed (hotlink only, may be absent).
+    # Only https://etraffic.dgt.es is accepted (see adapter validation).
+    imageUrl: Optional[str] = None
+    freshness: Freshness = "unavailable"
+    raw: dict[str, Any] = Field(default_factory=dict)
+
+
+class SpeedControl(BaseModel):
+    """Officially published speed-control location (DGT radars catalogue).
+
+    The NAP DATEX2 v1.0 ``PredefinedLocationsPublication`` feed publishes two
+    device sets: ``CabinasCinemometro`` (fixed cinemometer cabins, Point) and
+    ``CinemometrosVelocidadMedia`` (average-speed controlled stretches,
+    Linear). ``kind`` distinguishes them explicitly.
+
+    Honesty constraints, enforced by the adapter and surfaced in the UI:
+    - A ``fixed`` record is a *published cabin*, not proof that a working
+      radar is installed or active there.
+    - The feed carries no speed limits: ``speedLimitKmh`` is always None.
+    - Kilometre points derive from ``referencePointDistance`` (meters / 1000).
+    - ``feedPublicationTime`` is the DGT publication timestamp of the fetched
+      snapshot (may be old); ``observedAt`` is our own observation time.
+    """
+
+    id: str
+    sourceId: str
+    kind: SpeedControlKind
+    name: str
+    road: str
+    kilometerPoint: Optional[float] = None
+    kilometerPointEnd: Optional[float] = None
+    province: Optional[str] = None
+    provinceIne: Optional[str] = None
+    direction: Optional[str] = None
+    geometry: Optional[GeoJSONGeometry] = None
+    source: SourceRef
+    observedAt: Optional[datetime] = None
+    feedPublicationTime: Optional[datetime] = None
+    freshness: Freshness = "unavailable"
+    raw: dict[str, Any] = Field(default_factory=dict)
+
+
+class Place(BaseModel):
+    """Normalized geocoding result (provider-agnostic).
+
+    Coordinates are the provider's best point for the named place — a city
+    centroid, never a precise address the provider didn't return.
+    """
+
+    id: str
+    name: str
+    detail: str = ""
+    lat: float
+    lon: float
+    kind: str = "place"
+    source: SourceRef
+
+
+class RoutePath(BaseModel):
+    """Normalized road route between two coordinates (provider-agnostic).
+
+    ``distanceM``/``durationS`` are the provider's estimates for driving the
+    returned geometry — calculated values, not official measurements.
+    """
+
+    distanceM: float
+    durationS: float
+    geometry: GeoJSONGeometry
+    waypoints: list[list[float]] = Field(default_factory=list)
+    source: SourceRef
+
+
+class SourceStatus(BaseModel):
+    sourceKey: str
+    name: str
+    kind: SourceKind = "official"
+    url: str
+    enabled: bool = True
+    lastAttemptAt: Optional[datetime] = None
+    lastSuccessAt: Optional[datetime] = None
+    lastErrorAt: Optional[datetime] = None
+    lastError: Optional[str] = None
+    lastRecordCount: Optional[int] = None
+    lastDurationMs: Optional[int] = None
+    lastRunStatus: Optional[Literal["ok", "error"]] = None
+    freshness: Freshness = "unavailable"
+    staleAfterSeconds: int = 1200
+
+
+RunStatus = Literal["running", "ok", "error"]
+RunTrigger = Literal["scheduled", "manual"]
+
+
+class IngestionRun(BaseModel):
+    """One recorded ingestion execution (Phase 2 history).
+
+    Only what the ingestion services actually observe is stored: no
+    invented fields, no reconstructed results. A run is recorded as
+    ``running`` when it starts and updated to its final status only when
+    it really finishes (success or failure). ``error`` is sanitized at
+    write time (see ``_safe_error``), never a raw exception message.
+    Skipped records are not reported by the adapters, so no such counter
+    exists here by design.
+    """
+
+    id: str
+    sourceKey: str
+    sourceName: str
+    trigger: RunTrigger = "scheduled"
+    startedAt: datetime
+    finishedAt: Optional[datetime] = None
+    durationMs: Optional[int] = None
+    status: RunStatus = "running"
+    recordsProcessed: Optional[int] = None
+    recordsInserted: Optional[int] = None
+    recordsUpdated: Optional[int] = None
+    error: Optional[str] = None
+
+
+def compute_freshness(
+    *,
+    last_success_at: Optional[datetime],
+    stale_after_seconds: int,
+    now: Optional[datetime] = None,
+) -> Freshness:
+    if last_success_at is None:
+        return "unavailable"
+    now = now or datetime.now(timezone.utc)
+    if last_success_at.tzinfo is None:
+        last_success_at = last_success_at.replace(tzinfo=timezone.utc)
+    age = (now - last_success_at).total_seconds()
+    return "live" if age <= stale_after_seconds else "stale"
+
+
+def _as_aware(value: datetime) -> datetime:
+    """Treat naive datetimes as UTC (same convention as compute_freshness)."""
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value
+
+
+def compute_lifecycle(
+    *,
+    status: str,
+    observed_at: Optional[datetime],
+    resolved_at: Optional[datetime],
+    now: Optional[datetime] = None,
+    fresh_after_seconds: int = INCIDENT_CURRENT_THRESHOLD_SECONDS,
+    historic_after_days: int = INCIDENT_HISTORIC_AFTER_DAYS,  # kept for signature compat; unused
+) -> Lifecycle:
+    """Derive the operational lifecycle of an incident.
+
+    Precedence is strict: explicit resolution first, freshness second.
+    ``resolved`` requires ``resolved_at`` to be set — absence from a feed
+    never resolves, and a ``cleared`` status alone (without ``resolved_at``)
+    does not count as an explicit confirmation. Missing or naive dates are
+    handled defensively: absent ``observed_at`` can never be ``current``,
+    naive datetimes are read as UTC.
+
+    Only ``status == "active"`` can be ``current``. Recent ``scheduled`` or
+    ``unknown`` observations are intentionally classified as ``unseen`` (not
+    resolved, but not actively current) to avoid presenting unconfirmed states
+    as active traffic.
+
+    There is no permanent "historic" state: retention/purge handles old
+    ``unseen``/``resolved`` records outside the lifecycle classification.
+    """
+    moment = _as_aware(now) if now is not None else datetime.now(timezone.utc)
+    if resolved_at is not None:
+        return "resolved"
+    if status == "active" and observed_at is not None:
+        observed_age = (moment - _as_aware(observed_at)).total_seconds()
+        if observed_age <= fresh_after_seconds:
+            return "current"
+    return "unseen"

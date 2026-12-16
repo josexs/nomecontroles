@@ -1,0 +1,147 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<d2:payload xmlns:com="http://levelC/schema/3/common"
+            xmlns:loc="http://levelC/schema/3/locationReferencing"
+            xmlns:sit="http://levelC/schema/3/situation"
+            xmlns:d2="http://levelC/schema/3/d2Payload"
+            xmlns:lsi="http://levelC/schema/3/locationExtension"
+            xmlns:lse="http://levelC/schema/3/locationReferencingSpanishExtension"
+            xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+            xsi:type="sit:SituationPublication"
+            lang="es">
+  <com:publicationTime>2026-12-11T20:36:50.798+01:00</com:publicationTime>
+  <com:publicationCreator>
+    <com:country>es</com:country>
+    <com:nationalIdentifier>DGT</com:nationalIdentifier>
+  </com:publicationCreator>
+
+  <sit:situation id="1001">
+    <sit:headerInformation>
+      <com:informationStatus>real</com:informationStatus>
+    </sit:headerInformation>
+
+    <sit:situationRecord xsi:type="sit:RoadOrCarriagewayOrLaneManagement" id="2001" version="2">
+      <sit:situationRecordCreationTime>2026-12-11T08:11:34.000+01:00</sit:situationRecordCreationTime>
+      <sit:situationRecordVersionTime>2026-12-11T09:11:34.000+01:00</sit:situationRecordVersionTime>
+      <sit:probabilityOfOccurrence>certain</sit:probabilityOfOccurrence>
+      <sit:source><com:sourceIdentification>DGT</com:sourceIdentification></sit:source>
+      <sit:validity>
+        <com:validityStatus>active</com:validityStatus>
+        <com:validityTimeSpecification>
+          <com:overallStartTime>2026-12-11T08:05:19.000+01:00</com:overallStartTime>
+        </com:validityTimeSpecification>
+      </sit:validity>
+      <sit:cause>
+        <sit:causeType>roadMaintenance</sit:causeType>
+        <sit:detailedCauseType>
+          <sit:roadMaintenanceType>roadworks</sit:roadMaintenanceType>
+        </sit:detailedCauseType>
+      </sit:cause>
+      <sit:locationReference xsi:type="loc:SingleRoadLinearLocation">
+        <loc:supplementaryPositionalDescription>
+          <loc:carriageway>
+            <loc:carriageway>unspecifiedCarriageway</loc:carriageway>
+            <loc:lane><loc:laneUsage>allLanesCompleteCarriageway</loc:laneUsage></loc:lane>
+          </loc:carriageway>
+          <loc:roadInformation><loc:roadName>N-400</loc:roadName></loc:roadInformation>
+        </loc:supplementaryPositionalDescription>
+        <loc:tpegLinearLocation>
+          <loc:tpegDirection>unknown</loc:tpegDirection>
+          <loc:tpegLinearLocationType>segment</loc:tpegLinearLocationType>
+          <loc:to xsi:type="loc:TpegNonJunctionPoint">
+            <loc:pointCoordinates><loc:latitude>39.994446</loc:latitude><loc:longitude>-3.6054852</loc:longitude></loc:pointCoordinates>
+            <loc:_tpegNonJunctionPointExtension>
+              <loc:extendedTpegNonJunctionPoint>
+                <lse:autonomousCommunity>Castilla - La Mancha</lse:autonomousCommunity>
+                <lse:kilometerPoint>37.3</lse:kilometerPoint>
+                <lse:municipality>Ontígola</lse:municipality>
+                <lse:province>Toledo</lse:province>
+              </loc:extendedTpegNonJunctionPoint>
+            </loc:_tpegNonJunctionPointExtension>
+          </loc:to>
+          <loc:from xsi:type="loc:TpegNonJunctionPoint">
+            <loc:pointCoordinates><loc:latitude>39.993732</loc:latitude><loc:longitude>-3.6074991</loc:longitude></loc:pointCoordinates>
+            <loc:_tpegNonJunctionPointExtension>
+              <loc:extendedTpegNonJunctionPoint>
+                <lse:autonomousCommunity>Castilla - La Mancha</lse:autonomousCommunity>
+                <lse:kilometerPoint>37.1</lse:kilometerPoint>
+                <lse:municipality>Ontígola</lse:municipality>
+                <lse:province>Toledo</lse:province>
+              </loc:extendedTpegNonJunctionPoint>
+            </loc:_tpegNonJunctionPointExtension>
+          </loc:from>
+          <loc:_tpegLinearLocationExtension>
+            <loc:extendedTpegLinearLocation>
+              <lse:tpegDirectionRoad>both</lse:tpegDirectionRoad>
+            </loc:extendedTpegLinearLocation>
+          </loc:_tpegLinearLocationExtension>
+        </loc:tpegLinearLocation>
+      </sit:locationReference>
+    </sit:situationRecord>
+  </sit:situation>
+
+  <sit:situation id="1002">
+    <sit:headerInformation><com:informationStatus>real</com:informationStatus></sit:headerInformation>
+    <sit:situationRecord xsi:type="sit:PoorEnvironmentConditions" id="2002" version="1">
+      <sit:situationRecordCreationTime>2026-12-11T10:00:00.000+01:00</sit:situationRecordCreationTime>
+      <sit:situationRecordVersionTime>2026-12-11T10:30:00.000+01:00</sit:situationRecordVersionTime>
+      <sit:probabilityOfOccurrence>certain</sit:probabilityOfOccurrence>
+      <sit:severity>high</sit:severity>
+      <sit:source><com:sourceIdentification>DGT</com:sourceIdentification></sit:source>
+      <sit:validity>
+        <com:validityStatus>active</com:validityStatus>
+        <com:validityTimeSpecification>
+          <com:overallStartTime>2026-12-11T10:00:00.000+01:00</com:overallStartTime>
+          <com:overallEndTime>2026-12-11T18:00:00.000+01:00</com:overallEndTime>
+        </com:validityTimeSpecification>
+      </sit:validity>
+      <sit:cause>
+        <sit:causeType>poorEnvironment</sit:causeType>
+        <sit:detailedCauseType><sit:poorEnvironmentType>fog</sit:poorEnvironmentType></sit:detailedCauseType>
+      </sit:cause>
+      <sit:locationReference xsi:type="loc:PointLocation">
+        <loc:supplementaryPositionalDescription>
+          <loc:carriageway>
+            <loc:carriageway>unspecifiedCarriageway</loc:carriageway>
+            <loc:lane><loc:laneUsage>allLanesCompleteCarriageway</loc:laneUsage></loc:lane>
+          </loc:carriageway>
+          <loc:roadInformation><loc:roadName>A-4000R1</loc:roadName></loc:roadInformation>
+        </loc:supplementaryPositionalDescription>
+        <loc:tpegPointLocation xsi:type="loc:TpegSimplePoint">
+          <loc:tpegDirection>unknown</loc:tpegDirection>
+          <loc:tpegSimplePointLocationType>nonLinkedPoint</loc:tpegSimplePointLocationType>
+          <loc:point xsi:type="loc:TpegNonJunctionPoint">
+            <loc:pointCoordinates><loc:latitude>41.705166</loc:latitude><loc:longitude>-0.025548847</loc:longitude></loc:pointCoordinates>
+            <loc:_tpegNonJunctionPointExtension>
+              <loc:extendedTpegNonJunctionPoint>
+                <lse:autonomousCommunity>Aragón</lse:autonomousCommunity>
+                <lse:kilometerPoint>5.0</lse:kilometerPoint>
+                <lse:municipality>Huesca</lse:municipality>
+                <lse:province>Huesca</lse:province>
+              </loc:extendedTpegNonJunctionPoint>
+            </loc:_tpegNonJunctionPointExtension>
+          </loc:point>
+          <loc:_tpegSimplePointExtension>
+            <loc:extendedTpegSimplePoint><lse:tpegDirectionRoad>positive</lse:tpegDirectionRoad></loc:extendedTpegSimplePoint>
+          </loc:_tpegSimplePointExtension>
+        </loc:tpegPointLocation>
+      </sit:locationReference>
+    </sit:situationRecord>
+  </sit:situation>
+
+  <!-- Record with missing optional fields -->
+  <sit:situation id="1003">
+    <sit:headerInformation><com:informationStatus>real</com:informationStatus></sit:headerInformation>
+    <sit:situationRecord xsi:type="sit:GenericSituationRecord" id="2003" version="1">
+      <sit:situationRecordCreationTime>2026-12-11T11:00:00.000+01:00</sit:situationRecordCreationTime>
+      <sit:probabilityOfOccurrence>certain</sit:probabilityOfOccurrence>
+      <sit:validity>
+        <com:validityStatus>active</com:validityStatus>
+      </sit:validity>
+      <sit:locationReference xsi:type="loc:PointLocation">
+        <loc:supplementaryPositionalDescription>
+          <loc:roadInformation><loc:roadName>M-30</loc:roadName></loc:roadInformation>
+        </loc:supplementaryPositionalDescription>
+      </sit:locationReference>
+    </sit:situationRecord>
+  </sit:situation>
+</d2:payload>

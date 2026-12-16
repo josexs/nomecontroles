@@ -1,0 +1,197 @@
+from __future__ import annotations
+
+import re
+from datetime import datetime, timezone
+from typing import Any, Optional
+
+import pytest
+
+from nomecontroles_api.domain.models import Camera, GeoJSONGeometry, SourceRef
+from nomecontroles_api.repositories.memory import InMemoryCameraRepository
+from nomecontroles_api.repositories.mongo import MongoCameraRepository
+
+SOURCE = "dgt_cameras_v37"
+
+
+def _cam(source_id: str, road: str, province: Optional[str] = None) -> Camera:
+    now = datetime(2026, 12, 12, 10, 0, tzinfo=timezone.utc)
+    return Camera(
+        id=f"dgtcam:{source_id}",
+        sourceId=source_id,
+        name=f"{road} · test",
+        road=road,
+        province=province,
+        direction="negative",
+        status="unknown",
+        geometry=GeoJSONGeometry(type="Point", coordinates=[-3.9, 42.2]),
+        source=SourceRef(name="DGT (NAP DATEX2 v3.7 cameras)", kind="official"),
+        observedAt=now,
+        lastUpdateAt=now,
+        freshness="live",
+        raw={},
+    )
+
+
+# --- Minimal in-memory stand-in for a pymongo collection -------------------
+# Supports only the operators used by MongoCameraRepository, so the contract
+# tests run without a real MongoDB instance.
+
+
+class _FakeResult:
+    def __init__(self, upserted_id=None, matched_count=0):
+        self.upserted_id = upserted_id
+        self.matched_count = matched_count
+
+
+class _FakeCursor:
+    def __init__(self, docs: list[dict[str, Any]]):
+        self._docs = list(docs)
+
+    def sort(self, keys):
+        docs = self._docs
+        for key, direction in reversed(keys):
+            docs = sorted(docs, key=lambda d: _nested(d, key), reverse=(direction < 0))
+        return _FakeCursor(docs)
+
+    def skip(self, n: int):
+        return _FakeCursor(self._docs[n:])
+
+    def limit(self, n: int):
+        return _FakeCursor(self._docs[:n])
+
+    def __iter__(self):
+        return iter(self._docs)
+
+
+def _nested(doc: dict[str, Any], dotted: str):
+    cur: Any = doc
+    for part in dotted.split("."):
+        cur = cur.get(part) if isinstance(cur, dict) else None
+    return cur
+
+
+def _matches(doc: dict[str, Any], query: dict[str, Any]) -> bool:
+    for key, cond in query.items():
+        value = _nested(doc, key)
+        if isinstance(cond, dict) and "$regex" in cond:
+            flags = re.IGNORECASE if cond.get("$options") == "i" else 0
+            if not isinstance(value, str) or not re.search(cond["$regex"], value, flags):
+                return False
+        elif value != cond:
+            return False
+    return True
+
+
+class _FakeCollection:
+    def __init__(self):
+        self._docs: list[dict[str, Any]] = []
+        self._seq = 0
+
+    def create_index(self, *args, **kwargs):
+        return "index"
+
+    def _key_filter(self, doc, filtr):
+        return _matches(doc, filtr)
+
+    def update_one(self, filtr, update, upsert=False):
+        for doc in self._docs:
+            if self._key_filter(doc, filtr):
+                doc.update(update["$set"])
+                return _FakeResult(matched_count=1)
+        if upsert:
+            self._seq += 1
+            new_doc = dict(update["$set"])
+            new_doc["_id"] = self._seq
+            self._docs.append(new_doc)
+            return _FakeResult(upserted_id=self._seq)
+        return _FakeResult()
+
+    def find_one(self, filtr):
+        for doc in self._docs:
+            if self._key_filter(doc, filtr):
+                return dict(doc)
+        return None
+
+    def find(self, query):
+        return _FakeCursor([d for d in self._docs if _matches(d, query)])
+
+    def count_documents(self, query):
+        return sum(1 for d in self._docs if _matches(d, query))
+
+
+@pytest.fixture(params=["memory", "mongo"])
+def repo(request):
+    if request.param == "memory":
+        return InMemoryCameraRepository()
+    return MongoCameraRepository({"cameras": _FakeCollection()})
+
+
+def _seed(repo):
+    repo.upsert_cameras(SOURCE, [_cam("1", "A-62", "BURGOS"), _cam("2", "A-62", "MADRID"), _cam("3", "A-621", "BURGOS"), _cam("4", "A-6", "MADRID")])
+
+
+def test_exact_road_match_case_insensitive(repo):
+    _seed(repo)
+    items, total = repo.list_cameras(road="A-62")
+    assert total == 2
+    assert {i.sourceId for i in items} == {"1", "2"}
+
+    items, total = repo.list_cameras(road="a-62")
+    assert total == 2
+
+
+def test_partial_road_does_not_match(repo):
+    _seed(repo)
+    # "A-6" must NOT match "A-62"/"A-621" (exact match, case-insensitive).
+    items, total = repo.list_cameras(road="A-6")
+    assert total == 1
+    assert items[0].sourceId == "4"
+
+    items, total = repo.list_cameras(road="A-621")
+    assert total == 1
+    assert items[0].sourceId == "3"
+
+
+def test_province_case_insensitive(repo):
+    _seed(repo)
+    _items, total = repo.list_cameras(province="burgos")
+    assert total == 2
+    _items, total = repo.list_cameras(province="BURGOS")
+    assert total == 2
+
+
+def test_road_and_province_combined(repo):
+    _seed(repo)
+    items, total = repo.list_cameras(road="A-62", province="madrid")
+    assert total == 1
+    assert items[0].sourceId == "2"
+
+
+def test_pagination_total_coherent(repo):
+    _seed(repo)
+    page1, total = repo.list_cameras(limit=2, offset=0)
+    page2, _total2 = repo.list_cameras(limit=2, offset=2)
+    assert total == 4
+    assert len(page1) == 2
+    assert len(page2) == 2
+    assert {i.sourceId for i in page1} | {i.sourceId for i in page2} == {"1", "2", "3", "4"}
+
+    empty, total3 = repo.list_cameras(limit=2, offset=10)
+    assert empty == []
+    assert total3 == 4
+
+
+def test_upsert_is_idempotent(repo):
+    repo.upsert_cameras(SOURCE, [_cam("9", "A-1", "MADRID")])
+    res = repo.upsert_cameras(SOURCE, [_cam("9", "A-1", "MADRID")])
+    assert res == {"inserted": 0, "updated": 1, "total": 1}
+    _items, total = repo.list_cameras()
+    assert total == 1
+
+
+def test_get_camera_by_id(repo):
+    _seed(repo)
+    found = repo.get_camera("dgtcam:1")
+    assert found is not None
+    assert found.road == "A-62"
+    assert repo.get_camera("dgtcam:missing") is None
