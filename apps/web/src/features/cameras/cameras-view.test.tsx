@@ -222,7 +222,7 @@ describe("CamerasView", () => {
   });
 
   it("clears stale visibility IDs when observer is rebuilt (filters/mosaic change)", async () => {
-    const { rerender } = render(<CamerasView {...baseProps} cameras={[cam(1), cam(2), cam(3), cam(4)]} />);
+    render(<CamerasView {...baseProps} cameras={[cam(1), cam(2), cam(3), cam(4)]} />);
     const io1 = FakeIntersectionObserver.instances.at(-1)!;
     const cam4Node = io1.observed.find((n) => (n as HTMLElement).dataset.cameraId === "dgtcam:4")!;
     act(() => { io1.trigger([{ target: cam4Node, isIntersecting: true }]); });

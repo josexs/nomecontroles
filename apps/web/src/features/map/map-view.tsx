@@ -6,7 +6,7 @@ import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { Layers, AlertTriangle, Camera, Radar, MapPin, Info, ChevronRight, LocateFixed, RefreshCw, Filter, X } from "lucide-react";
 import { Panel } from "@/components/ui/panel";
-import { DemoDataBanner, SeverityBadge, CameraStatusBadge, FreshnessLabel, LifecycleBadge } from "@/components/ui/status";
+import { SeverityBadge, CameraStatusBadge, FreshnessLabel, LifecycleBadge } from "@/components/ui/status";
 import { CameraImage } from "@/components/ui/camera-image";
 import { cn, formatCategory, formatStatus, formatCameraDirection, formatKilometerPoint } from "@/lib/utils";
 import type { Incident } from "@/types/traffic";
@@ -700,7 +700,7 @@ export function MapView(initial: MapViewProps) {
         </div>
         <div className="flex items-center gap-2 text-xs text-text-secondary">
           <LocateFixed className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>{isDemo ? "Fallback demo" : "Fuente DGT (dev)"}{primary?.lastSuccessAt ? ` · Actualizada ${formatDate(primary.lastSuccessAt)}` : ""}</span>
+          <span>{isDemo ? "Fuente no disponible" : "Fuente DGT"}{primary?.lastSuccessAt ? ` · Actualizada ${formatDate(primary.lastSuccessAt)}` : ""}</span>
           <button
             type="button"
             onClick={refreshNow}
@@ -719,23 +719,19 @@ export function MapView(initial: MapViewProps) {
         {statusError && !isDemo ? ` Aviso: ${statusError}` : ""}
       </p>
 
-      {isDemo ? (
-        <DemoDataBanner message="Backend no disponible: las incidencias del mapa son de demostración. Sin backend no hay cámaras ni controles publicados." />
-      ) : (
-        <div className="flex items-start gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm text-text-secondary">
-          <Info className="mt-0.5 h-4 w-4 shrink-0 text-information" aria-hidden="true" />
-          <span>
-            Incidencias cargadas desde backend ({filteredIncidents.length} en vista de {total} registros, {incidentCollection.features.length} con geometría).
-            {incidentsWithoutGeometry > 0 && (
-              <> {incidentsWithoutGeometry} sin geometría solo en <Link href="/incidencias" className="font-medium text-brand hover:text-brand-soft">listado</Link>.</>
-            )}
+      <div className="flex items-start gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm text-text-secondary">
+        <Info className="mt-0.5 h-4 w-4 shrink-0 text-information" aria-hidden="true" />
+        <span>
+          Incidencias: {isDemo ? "no disponibles" : `${filteredIncidents.length} en vista de ${total} registros (${incidentCollection.features.length} con geometría)`}.
+          {incidentsWithoutGeometry > 0 && (
+            <> {incidentsWithoutGeometry} sin geometría solo en <Link href="/incidencias" className="font-medium text-brand hover:text-brand-soft">listado</Link>.</>
+          )}
             {" "}Cámaras: {camerasMode === "demo-fallback" ? "demo" : `backend (${cameraCollection.features.length} en vista de ${camerasTotal} en catálogo)`}.
             {" "}Controles: {speedControlsMode === "demo-fallback" ? "no disponibles (sin backend)" : speedControlsPartial ? `backend parcial (${speedControlCollection.features.length} en vista de ${speedControlsTotal} publicados; carga incompleta)` : `backend (${speedControlCollection.features.length} en vista de ${speedControlsTotal} publicados)`}.
             {isTruncated && <span className="text-warning"> El mapa muestra una carga parcial por el límite de seguridad; quedan {Math.max(0, total - filteredIncidents.length)} incidencias fuera del mapa.</span>}
             {camerasTruncated && <span className="text-warning"> Carga parcial de cámaras por el límite de seguridad.</span>}
           </span>
         </div>
-      )}
       {error && !isDemo && (
         <div className="flex items-start gap-3 rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
@@ -892,7 +888,7 @@ export function MapView(initial: MapViewProps) {
             </div>
             <div className="space-y-2 p-4 sm:p-5">
               {[
-                { key: "incidents" as const, label: "Incidencias", count: incidentCollection.features.length, icon: AlertTriangle, color: "text-brand", note: isDemo ? "demo" : "backend" },
+                { key: "incidents" as const, label: "Incidencias", count: incidentCollection.features.length, icon: AlertTriangle, color: "text-brand", note: isDemo ? "no disponible" : "DGT" },
                 { key: "cameras" as const, label: "Cámaras", count: cameraCollection.features.length, icon: Camera, color: "text-information", note: camerasMode === "demo-fallback" ? "demo" : "backend" },
                 { key: "radars" as const, label: "Controles de velocidad", count: speedControlCollection.features.length, icon: Radar, color: "text-[#A78BFA]", note: speedControlsMode === "demo-fallback" ? "sin backend" : speedControlsPartial ? "backend (parcial)" : "backend" },
               ].map((layer) => {

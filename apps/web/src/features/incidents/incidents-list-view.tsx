@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { AlertTriangle, Clock, MapPin, Filter, X, ChevronLeft, ChevronRight } from "lucide-react";
 import { Panel, PanelHeader, EmptyState } from "@/components/ui/panel";
-import { DemoDataBanner, LifecycleBadge, SeverityBadge } from "@/components/ui/status";
+import { LifecycleBadge, SeverityBadge } from "@/components/ui/status";
 import { cn, formatCategory, formatLifecycle, formatStatus } from "@/lib/utils";
 import type { Incident } from "@/types/traffic";
 import type { DataMode, SourceStatus } from "@/lib/api";
@@ -77,7 +77,7 @@ function ObservationLine({ incident }: { incident: Incident }) {
 }
 
 export function IncidentsListView({ incidents, total, limit, offset, mode, isEmpty, error, query, sourceStatus }: Props) {
-  const isDemo = mode === "demo-fallback";
+  const isUnavailable = mode === "demo-fallback";
   const primary = sourceStatus.find((s) => s.sourceKey === "dgt_incidents_v37") ?? sourceStatus[0];
   const hasFilters = !!(query.road || query.province || query.category || query.severity || query.status || query.lifecycle);
   const page = Math.floor(offset / limit) + 1;
@@ -94,20 +94,21 @@ export function IncidentsListView({ incidents, total, limit, offset, mode, isEmp
             Incidencias de tráfico
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-text-secondary">
-            {isDemo
-              ? "Mostrando datos de demostración porque el backend no está disponible."
-              : "Datos normalizados desde DGT DATEX2 v3.7 (vía backend)."}
+Datos normalizados desde DGT DATEX2 v3.7 (vía backend).
           </p>
         </div>
         <div className="text-xs text-text-secondary">
-          {primary?.lastSuccessAt ? <span>Última lectura fuente: {formatDate(primary.lastSuccessAt)}</span> : <span>Estado de fuente: {isDemo ? "demo/fallback" : "sin lectura registrada"}</span>}
+          {primary?.lastSuccessAt ? <span>Última lectura fuente: {formatDate(primary.lastSuccessAt)}</span> : <span>Estado de fuente: {isUnavailable ? "no disponible" : "sin lectura registrada"}</span>}
         </div>
       </div>
 
-      {isDemo && (
-        <DemoDataBanner message="Backend no disponible. Se muestran fixtures de demostración filtrados localmente. No representan tráfico real." />
+      {isUnavailable && (
+        <div className="flex items-start gap-3 rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+          <span>No se pudieron cargar las incidencias desde la API en este momento.</span>
+        </div>
       )}
-      {error && !isDemo && (
+      {error && !isUnavailable && (
         <div className="flex items-start gap-3 rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
           <span>Aviso de fuente: {error}</span>
@@ -176,7 +177,7 @@ export function IncidentsListView({ incidents, total, limit, offset, mode, isEmp
           {isEmpty ? (
             <EmptyState
               title={hasFilters ? "No hay incidencias con esos filtros" : "No hay incidencias para mostrar"}
-              description={hasFilters ? "Prueba a quitar algún filtro o ampliar la búsqueda." : (isDemo ? "No hay datos de demostración disponibles." : "La fuente no ha devuelto incidencias o la ingesta aún no se ha ejecutado.")}
+              description={hasFilters ? "Prueba a quitar algún filtro o ampliar la búsqueda." : (isUnavailable ? "No se pudieron cargar incidencias desde la API." : "La fuente no ha devuelto incidencias o la ingesta aún no se ha ejecutado.")}
             />
           ) : (
             incidents.map((incident) => (
@@ -212,7 +213,7 @@ export function IncidentsListView({ incidents, total, limit, offset, mode, isEmp
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3 sm:px-5">
           <p className="text-xs text-text-secondary">
-            Mostrando {incidents.length} de {total}. {isDemo ? <span className="text-warning">Datos de demostración.</span> : <span>Fuente DGT.</span>}
+            Mostrando {incidents.length} de {total}. <span>Fuente DGT.</span>
           </p>
           <div className="flex items-center gap-2">
             {offset <= 0 ? (

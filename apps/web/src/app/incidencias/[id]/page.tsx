@@ -1,13 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, MapPin, ShieldCheck } from "lucide-react";
+import { ArrowLeft, MapPin, ShieldCheck, AlertTriangle } from "lucide-react";
 import { Panel } from "@/components/ui/panel";
-import { DemoDataBanner, LifecycleBadge, SeverityBadge } from "@/components/ui/status";
+import { LifecycleBadge, SeverityBadge } from "@/components/ui/status";
 import { getIncidentById } from "@/lib/api";
-import { incidents as demoIncidents } from "@/data/demo";
 import { formatCategory, formatStatus } from "@/lib/utils";
-import type { Incident } from "@/types/traffic";
 
 export const dynamic = "force-dynamic";
 
@@ -42,28 +40,24 @@ export default async function IncidentDetailPage({ params }: PageProps) {
   const { id } = await params;
   const decoded = decodeURIComponent(id);
 
-  let incident: Incident | null = null;
-  let mode: "live" | "demo-fallback" = "live";
-  let error: string | undefined;
-
   const result = await getIncidentById(decoded);
-  // 404 from a reachable API means "does not exist": never substitute demo data.
+  // 404 from a reachable API means "does not exist".
   if (result.mode === "live" && !result.item) notFound();
-
-  if (result.mode === "live" && result.item) {
-    incident = result.item;
-    mode = "live";
-  } else {
-    mode = "demo-fallback";
-    error = result.error;
-    incident = demoIncidents.find((i) => i.id === decoded) ?? null;
+  if (result.mode !== "live" || !result.item) {
+    return (
+      <div className="mx-auto max-w-[1200px] space-y-5 px-4 py-5 sm:px-6 sm:py-6">
+        <Link href="/incidencias" className="inline-flex items-center gap-2 text-sm text-text-secondary hover:text-text-primary">
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Volver a incidencias
+        </Link>
+        <div className="flex items-start gap-3 rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+          <span>No se pudo cargar la incidencia en este momento. {result.error ? `(${result.error})` : ""}</span>
+        </div>
+      </div>
+    );
   }
 
-  if (!incident) {
-    notFound();
-  }
-
-  const isDemo = mode === "demo-fallback";
+  const incident = result.item;
   const g = incident.geometry;
   const coords =
     g?.type === "Point" && Array.isArray(g.coordinates)
@@ -85,14 +79,10 @@ export default async function IncidentDetailPage({ params }: PageProps) {
         <p className="mt-2 text-sm text-text-secondary">{incident.location || incident.province || "Ubicación no disponible"}</p>
       </div>
 
-      {isDemo ? (
-        <DemoDataBanner message={`Mostrando ficha de demostración${error ? " (backend no disponible)" : ""}. No representa una incidencia real en vivo.`} />
-      ) : (
-        <div className="flex items-start gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm text-text-secondary">
-          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden="true" />
-          <span>Dato obtenido del backend (fuente DGT normalizada). Frescura: <span className="text-text-primary">{incident.freshness}</span>.</span>
-        </div>
-      )}
+      <div className="flex items-start gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm text-text-secondary">
+        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden="true" />
+        <span>Dato obtenido del backend (fuente DGT normalizada). Frescura: <span className="text-text-primary">{incident.freshness}</span>.</span>
+      </div>
 
       <Panel>
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-4 py-4 sm:px-5">
@@ -140,7 +130,7 @@ export default async function IncidentDetailPage({ params }: PageProps) {
             )}
           </div>
           <p className="mt-3 text-xs text-text-secondary">
-            {isDemo ? "Ficha de demostración." : "La clasificación (categoría/severidad) es un mapeo conservador desde DATEX2; cuando la fuente no aporta severidad se muestra \"Sin datos\"."}
+La clasificación (categoría/severidad) es un mapeo conservador desde DATEX2; cuando la fuente no aporta severidad se muestra &quot;Sin datos&quot;.
           </p>
         </div>
       </Panel>

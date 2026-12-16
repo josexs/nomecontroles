@@ -14,7 +14,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: "Mapa de tráfico | Nomecontroles",
     description:
-      "Visualiza incidencias, cámaras y radares sobre un mapa interactivo. Fase de demostración con MapLibre GL JS.",
+      "Visualiza incidencias, cámaras y controles publicados sobre un mapa interactivo.",
     url: "/mapa",
   },
 };
