@@ -6,6 +6,7 @@ import threading
 from datetime import datetime, timezone
 from typing import Optional
 
+from nomecontroles_api.domain.models import compute_freshness
 from nomecontroles_api.repositories.base import IncidentRepository, SourceStatusRepository
 
 logger = logging.getLogger(__name__)
@@ -21,7 +22,8 @@ class IncidentPurgeService:
     - Never deletes current incidents.
     - Never deletes legacy records whose age cannot be determined safely.
     - Uses observedAt (unseen) / resolvedAt (resolved) only; never updatedAt.
-    - Skips when source status indicates error/unknown safety (no successful run).
+    - Skips when source status indicates error/unknown safety (no successful
+      run, error after success, or source freshness not live/stale).
     - Batched and idempotent; dry-run supported.
     - In-process lock prevents concurrent local runs.
     """
@@ -36,6 +38,7 @@ class IncidentPurgeService:
         resolved_retention_hours: int,
         batch_size: int = 500,
         dry_run: bool = False,
+        coordination_lock: threading.Lock | None = None,
     ) -> None:
         self.incident_repo = incident_repo
         self.source_status_repo = source_status_repo
@@ -44,10 +47,12 @@ class IncidentPurgeService:
         self.resolved_retention_hours = resolved_retention_hours
         self.batch_size = max(1, int(batch_size))
         self.dry_run = dry_run
-        self._lock = threading.Lock()
+        # Shared lock coordinates ingestion and purge for the same source.
+        # One lock makes the "is other running?" check and acquisition atomic.
+        self._lock = coordination_lock or threading.Lock()
         self.last_result: dict[str, int | str] | None = None
 
-    def _source_is_safe(self) -> tuple[bool, str]:
+    def _source_is_safe(self, *, now: datetime) -> tuple[bool, str]:
         src = self.source_status_repo.get(_DGT_SOURCE_KEY)
         if src is None:
             return False, "source_status_missing"
@@ -58,6 +63,16 @@ class IncidentPurgeService:
         # If there was an error after the last success, be conservative.
         if src.lastErrorAt is not None and src.lastSuccessAt is not None and src.lastErrorAt > src.lastSuccessAt:
             return False, "error_after_last_success"
+        # A stale/unavailable freshness means we have not observed the source
+        # recently enough to trust absence-based lifecycle decisions. Do not
+        # purge on the basis of an old "ok" run alone.
+        freshness = compute_freshness(
+            last_success_at=src.lastSuccessAt,
+            stale_after_seconds=src.staleAfterSeconds,
+            now=now,
+        )
+        if freshness != "live":
+            return False, f"source_not_fresh:{freshness}"
         return True, "ok"
 
     def run_once(self, *, now: Optional[datetime] = None) -> dict[str, int | str]:
@@ -66,7 +81,8 @@ class IncidentPurgeService:
             return {"skipped": 1, "reason": "already_running", "deleted": 0, "examined": 0}
 
         try:
-            safe, reason = self._source_is_safe()
+            moment = now or datetime.now(timezone.utc)
+            safe, reason = self._source_is_safe(now=moment)
             if not safe:
                 logger.info("incidents.purge.skip reason=%s dry_run=%s", reason, self.dry_run)
                 result: dict[str, int | str] = {
@@ -78,8 +94,6 @@ class IncidentPurgeService:
                 }
                 self.last_result = result
                 return result
-
-            moment = now or datetime.now(timezone.utc)
             logger.info(
                 "incidents.purge.start dry_run=%s batch_size=%s unseen_retention_h=%s resolved_retention_h=%s fresh_after_s=%s",
                 self.dry_run,

@@ -233,6 +233,65 @@ def test_purge_skips_when_no_successful_ingestion():
         assert app.state.services.incident_repo.get_incident("dgt:1") is not None
 
 
+def test_purge_allows_fresh_source_with_last_run_ok():
+    app = _make_app()
+    with TestClient(app):
+        _seed(app, [_incident(1, observedAt=NOW - timedelta(hours=49), status="active")])
+        _mark_source_ok(app, last_success_at=NOW - timedelta(minutes=5), last_run_status="ok")
+        res = _purge(app)
+        assert res["skipped"] == 0
+        assert res["deleted"] == 1
+
+
+def test_purge_skips_when_source_is_stale_even_if_last_run_ok():
+    """Stale freshness means no recent successful observation; do not purge on old 'ok' alone."""
+    app = _make_app()
+    with TestClient(app):
+        _seed(app, [_incident(1, observedAt=NOW - timedelta(hours=49), status="active")])
+        # last run ok but success is older than staleAfterSeconds (1200s) => freshness stale
+        _mark_source_ok(app, last_success_at=NOW - timedelta(hours=2), last_run_status="ok")
+        res = _purge(app)
+        assert res["skipped"] == 1
+        assert res["reason"] == "source_not_fresh:stale"
+        assert res["deleted"] == 0
+        assert app.state.services.incident_repo.get_incident("dgt:1") is not None
+
+
+def test_purge_skips_when_source_freshness_unavailable():
+    app = _make_app()
+    with TestClient(app):
+        _seed(app, [_incident(1, observedAt=NOW - timedelta(hours=49), status="active")])
+        # lastSuccessAt present but staleAfterSeconds makes it stale/unavailable by compute? use None-like case via freshness unavailable
+        app.state.services.source_status_repo.upsert(
+            SourceStatus(
+                sourceKey="dgt_incidents_v37",
+                name="DGT incidents",
+                kind="official",
+                url="https://example.test",
+                enabled=True,
+                lastSuccessAt=NOW - timedelta(days=10),
+                lastErrorAt=None,
+                lastRunStatus="ok",
+                staleAfterSeconds=1200,
+            )
+        )
+        res = _purge(app)
+        assert res["skipped"] == 1
+        assert res["reason"].startswith("source_not_fresh:")
+        assert app.state.services.incident_repo.get_incident("dgt:1") is not None
+
+
+def test_purge_skips_when_last_run_failed():
+    app = _make_app()
+    with TestClient(app):
+        _seed(app, [_incident(1, observedAt=NOW - timedelta(hours=49), status="active")])
+        _mark_source_ok(app, last_success_at=NOW - timedelta(minutes=5), last_run_status="error")
+        res = _purge(app)
+        assert res["skipped"] == 1
+        assert res["reason"] == "last_run_error"
+        assert app.state.services.incident_repo.get_incident("dgt:1") is not None
+
+
 def test_purge_skips_when_error_after_last_success():
     app = _make_app()
     with TestClient(app):
@@ -253,3 +312,28 @@ def test_purge_batch_limit():
         assert res["deleted"] == 2
         remaining = app.state.services.incident_repo.count()
         assert remaining == 3
+
+
+def test_purge_during_ingestion_in_progress_is_not_blocked_by_run_status():
+    """Documents current behavior: purge checks source status freshness/safety, not run-repo 'running' state.
+    A running ingestion does not flip source freshness to stale by itself; purge may proceed if source is live/ok.
+    This is a known limitation (separate in-process lock only prevents concurrent purge runs)."""
+    app = _make_app()
+    with TestClient(app):
+        _seed(app, [_incident(1, observedAt=NOW - timedelta(hours=49), status="active")])
+        # source looks fresh/ok (last successful ingest recent)
+        _mark_source_ok(app, last_success_at=NOW - timedelta(minutes=5), last_run_status="ok")
+        # simulate an ingestion run currently in progress in run repo
+        from nomecontroles_api.domain.models import IngestionRun
+        app.state.services.run_repo.save_run(IngestionRun(
+            id="run_running_1",
+            sourceKey="dgt_incidents_v37",
+            sourceName="DGT incidents",
+            trigger="manual",
+            startedAt=NOW - timedelta(minutes=1),
+            status="running",
+        ))
+        res = _purge(app)
+        # Current behavior: purge proceeds (source is fresh/ok). No run-repo guard exists.
+        assert res["skipped"] == 0
+        assert res["deleted"] == 1

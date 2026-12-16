@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Optional
@@ -281,6 +282,9 @@ def build_services(app_settings: Settings) -> Services:
     # Any failure here must still close the single shared client exactly
     # once before propagating the original error.
     try:
+        # Single shared lock: incident ingestion and incident purge must never
+        # overlap (TOCTOU-safe: the check and acquisition are the same operation).
+        incidents_coordination_lock = threading.Lock()
         adapter = DGTDatex2IncidentAdapter(
             url=app_settings.dgt_incidents_url,
             timeout_seconds=app_settings.dgt_incidents_timeout_seconds,
@@ -292,6 +296,7 @@ def build_services(app_settings: Settings) -> Services:
             adapter=adapter,
             stale_after_seconds=app_settings.dgt_incidents_stale_after_seconds,
             run_repo=run_repo,
+            coordination_lock=incidents_coordination_lock,
         )
         camera_adapter = DGTCameraAdapter(
             url=app_settings.dgt_cameras_url,
@@ -325,6 +330,7 @@ def build_services(app_settings: Settings) -> Services:
             resolved_retention_hours=app_settings.incident_resolved_retention_hours,
             batch_size=app_settings.incident_purge_batch_size,
             dry_run=app_settings.incident_purge_dry_run,
+            coordination_lock=incidents_coordination_lock,
         )
         return Services(
             incident_repo=incident_repo,
