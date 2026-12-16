@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Filter, Gauge, MapPin, Clock, ShieldCheck, AlertTriangle, ChevronRight } from "lucide-react";
 import { Panel, PanelHeader, EmptyState } from "@/components/ui/panel";
-import { DemoDataBanner, FreshnessLabel } from "@/components/ui/status";
+import { FreshnessLabel } from "@/components/ui/status";
 import { cn, formatCameraDirection, formatKilometerPoint } from "@/lib/utils";
 import { formatSpeedControlKind, getRadarsSource, describeRadarsFreshness, buildSpeedControlsHref } from "@/lib/speed-controls";
 import type { SpeedControl } from "@/types/traffic";
@@ -85,7 +85,7 @@ export function SpeedControlsView({ query, road, province, kind, selectedId, con
       </div>
 
       {isDemo ? (
-        <DemoDataBanner message={error ?? "No se pudo conectar con la API: el catálogo de controles no está disponible sin backend. No se muestran ubicaciones de ejemplo."} />
+        <div className="rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary">{error ?? "No se pudo conectar con la API: el catálogo de controles no está disponible en este momento."}</div>
       ) : partial ? (
         <div className="flex items-start gap-3 rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary" role="status">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />

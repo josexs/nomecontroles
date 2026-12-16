@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, Camera as CameraIcon, Gauge, MapPin, Search, X } from "lucide-react";
 import { Panel, PanelHeader, EmptyState } from "@/components/ui/panel";
-import { DemoDataBanner, SeverityBadge, CameraStatusBadge, FreshnessLabel } from "@/components/ui/status";
+import { SeverityBadge, CameraStatusBadge, FreshnessLabel } from "@/components/ui/status";
 import { cn, formatCategory } from "@/lib/utils";
 import {
   hasSearchGeometry,
@@ -242,13 +242,11 @@ export function BuscarView({ initialQuery }: { initialQuery: string }) {
           </div>
         </Panel>
       ) : globalError ? (
-        <DemoDataBanner message={`No se pudo completar la búsqueda: ${globalError}. No se muestran resultados parciales inventados; reintenta en unos segundos.`} />
+        <div className="rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary">No se pudo completar la búsqueda: {globalError}. Reintenta en unos segundos.</div>
       ) : results ? (
         <>
           {failed.length === 3 ? (
-            <DemoDataBanner
-              message={`Ninguna categoría respondió (${failed.map((c) => results[c].error ?? c).join(" · ")}). Sin backend no hay resultados: no se muestran datos de ejemplo.`}
-            />
+            <div className="rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary">Ninguna categoría respondió ({failed.map((c) => results[c].error ?? c).join(" · ")}).</div>
           ) : (
             <>
               {failed.length > 0 && (

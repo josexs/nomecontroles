@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Camera, Filter, Grid2X2, LayoutGrid, MapPin, Clock, ShieldCheck, AlertTriangle, RefreshCw, Pause, Play } from "lucide-react";
 import { Panel, PanelHeader, EmptyState } from "@/components/ui/panel";
-import { DemoDataBanner, CameraStatusBadge, FreshnessLabel } from "@/components/ui/status";
+import { CameraStatusBadge, FreshnessLabel } from "@/components/ui/status";
 import { CameraImage, type CameraImageStatus } from "@/components/ui/camera-image";
 import { cn, formatCameraStatus, formatCameraDirection } from "@/lib/utils";
 import type { Camera as CameraType } from "@/types/traffic";
@@ -399,11 +399,7 @@ Catálogo de cámaras DGT (metadatos normalizados vía backend). Imágenes carga
             {filtered.length === 0 ? (
               <EmptyState
                 title="No hay cámaras con esos filtros"
-                description={
-                  isDemo
-                    ? "Prueba a ampliar la búsqueda o limpia los filtros para ver el catálogo de demostración."
-                    : "Prueba a ampliar la búsqueda o limpia los filtros. Si la fuente aún no publica cámaras, el catálogo estará vacío."
-                }
+                description="Prueba a ampliar la búsqueda o limpia los filtros."
               />
             ) : (
               <>
@@ -672,7 +668,7 @@ Catálogo de cámaras DGT (metadatos normalizados vía backend). Imágenes carga
                 )}
                 {filtered.length > mosaicSize && (
                   <p className="mt-3 text-xs text-text-secondary">
-                    Mostrando {Math.min(mosaicSize, filtered.length)} de {filtered.length} cámaras en el mosaico{isDemo ? " de demostración" : ""}. Ajusta filtros o tamaño para ver otras.
+                    Mostrando {Math.min(mosaicSize, filtered.length)} de {filtered.length} cámaras en el mosaico. Ajusta filtros o tamaño para ver otras.
                   </p>
                 )}
               </div>

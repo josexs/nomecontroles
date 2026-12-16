@@ -4,7 +4,7 @@ import { NomeAiView } from "@/features/nome-ai/nome-ai-view";
 export const metadata: Metadata = {
   title: "Nome AI",
   description:
-    "Asistente conversacional de Nomecontroles para consultar información de tráfico con fuente y hora de actualización. Fase de demostración sin IA conectada.",
+    "Asistente conversacional de Nomecontroles para consultar información de tráfico. En desarrollo.",
   alternates: {
     canonical: "/nome-ai",
   },

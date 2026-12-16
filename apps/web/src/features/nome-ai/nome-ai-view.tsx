@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Bot, Send, Sparkles, Clock, ShieldCheck, Info, User } from "lucide-react";
 import { Panel } from "@/components/ui/panel";
-import { DemoDataBanner } from "@/components/ui/status";
+
 import { cn } from "@/lib/utils";
 
 type Message = {
@@ -29,25 +29,25 @@ const initialMessages: Message[] = [
     id: "welcome",
     role: "assistant",
     content:
-      "Soy Nome AI, el asistente de Nomecontroles. Cuando esté conectado a fuentes validadas, podré responder con información de incidencias, cámaras, rutas y radares publicados, indicando siempre la fuente y la hora de actualización.\n\nAhora mismo estás viendo una interfaz de demostración: no tengo conexión a datos en tiempo real.",
+      "Soy Nome AI, el asistente de Nomecontroles. Cuando esté conectado a fuentes validadas, podré responder con información de incidencias, cámaras, rutas y radares publicados, indicando siempre la fuente y la hora de actualización.\n\nTodavía no estoy conectado a fuentes de datos en tiempo real.",
     meta: {
-      source: "Sistema Nome AI (demo)",
+      source: "Sistema Nome AI",
       updatedAt: "Sin datos en tiempo real",
       note: "Respuesta de ejemplo de interfaz.",
     },
   },
 ];
 
-function buildDemoResponse(question: string): Message {
+function buildUnavailableResponse(question: string): Message {
   return {
     id: `a-${Date.now()}`,
     role: "assistant",
     content:
-      `He recibido tu consulta: “${question}”.\n\nEn esta fase de demostración no puedo consultar fuentes reales ni confirmar el estado del tráfico. Cuando la integración esté activa, responderé con:\n\n• Resumen de la situación\n• Datos relevantes (incidencias, cámaras o ruta)\n• Fuente de cada dato\n• Hora de última actualización\n\nSi falta información o una fuente no está disponible, lo indicaré explícitamente en lugar de inventarla.`,
+      `He recibido tu consulta: “${question}”.\n\nTodavía no puedo consultar fuentes reales ni confirmar el estado del tráfico. Cuando la integración esté activa, responderé con:\n\n• Resumen de la situación\n• Datos relevantes (incidencias, cámaras o ruta)\n• Fuente de cada dato\n• Hora de última actualización\n\nSi falta información o una fuente no está disponible, lo indicaré explícitamente.`,
     meta: {
-      source: "Sistema Nome AI (demo)",
+      source: "Sistema Nome AI",
       updatedAt: "No disponible — sin conexión a fuentes",
-      note: "Respuesta estructural de ejemplo. No contiene datos reales de tráfico.",
+      note: "Respuesta de ejemplo. No contiene datos reales de tráfico.",
     },
   };
 }
@@ -64,7 +64,7 @@ export function NomeAiView() {
       role: "user",
       content: value,
     };
-    const reply = buildDemoResponse(value);
+    const reply = buildUnavailableResponse(value);
     setMessages((prev) => [...prev, userMessage, reply]);
     setInput("");
   };
@@ -84,11 +84,11 @@ export function NomeAiView() {
         </div>
         <div className="inline-flex items-center gap-2 rounded-full border border-border bg-surface px-3 py-1.5 text-xs text-text-secondary">
           <span className="h-1.5 w-1.5 rounded-full bg-warning" aria-hidden="true" />
-          Modo demostración · sin IA conectada
+Sin conexión a fuentes en tiempo real
         </div>
       </div>
 
-      <DemoDataBanner message="Nome AI no está conectado a ningún proveedor ni a fuentes de tráfico reales. Las respuestas muestran el formato previsto y no contienen información real." />
+      <div className="rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary">Nome AI no está conectado a ningún proveedor ni a fuentes de tráfico reales. Las respuestas no contienen información real.</div>
 
       <div className="grid gap-5 xl:grid-cols-12">
         <div className="xl:col-span-8">
