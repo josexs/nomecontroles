@@ -37,11 +37,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               Estado de la fuente
             </p>
             <div className="mt-2 flex items-center gap-2 text-sm text-text-primary">
-              <Radio className="h-4 w-4 text-warning" aria-hidden="true" />
-              <span>Fuente DGT (dev) / fallback demo</span>
+              <Radio className="h-4 w-4 text-success" aria-hidden="true" />
+              <span>Fuente oficial DGT/NAP</span>
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-text-secondary">
-              Se muestran datos reales solo cuando el backend responde. Si falla, se usa demo etiquetada.
+              Datos cargados desde fuentes oficiales a través de la API de Nomecontroles.
             </p>
           </div>
         </div>
@@ -69,8 +69,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
             <div className="ml-auto flex items-center gap-2 sm:gap-3">
               <div className="hidden items-center gap-2 rounded-full border border-border bg-surface px-3 py-1.5 text-xs text-text-secondary sm:flex">
-                <span className="h-1.5 w-1.5 rounded-full bg-warning" aria-hidden="true" />
-                <span>Dev: DGT + fallback demo</span>
+                <span className="h-1.5 w-1.5 rounded-full bg-success" aria-hidden="true" />
+                <span>DGT/NAP</span>
               </div>
               <div className="flex items-center gap-2 rounded-full border border-border bg-surface px-3 py-1.5 text-xs text-text-secondary">
                 <span className="font-medium text-text-primary">ES</span>
