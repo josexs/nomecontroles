@@ -155,7 +155,7 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
             Situación del tráfico en España
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-text-secondary sm:text-[15px]">
-            Vista general de incidencias y estado de fuentes. {controlsLive ? "Controles publicados DGT integrados." : "Controles pendientes de integración."} Cámaras/rutas permanecen en modo demo hasta su integración.
+            Vista general de incidencias, cámaras y controles publicados con datos de fuentes oficiales conectadas.
           </p>
         </div>
         <div className="flex items-center gap-2 text-xs text-text-secondary">
