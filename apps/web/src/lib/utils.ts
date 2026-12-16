@@ -43,7 +43,6 @@ export function formatLifecycle(lifecycle: string): string {
     current: "Vigente",
     unseen: "No observada",
     resolved: "Resuelta",
-    historic: "Histórica",
   };
   return map[lifecycle] ?? lifecycle;
 }

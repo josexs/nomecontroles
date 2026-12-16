@@ -27,13 +27,14 @@ export default async function IncidentsPage({ searchParams }: PageProps) {
   const params = await searchParams;
   const limit = Math.min(100, Math.max(1, Number(params.limit ?? "20") || 20));
   const offset = Math.max(0, Number(params.offset ?? "0") || 0);
+  const lifecycle = params.lifecycle || "current";
   const query = {
     road: params.road || undefined,
     province: params.province || undefined,
     category: params.category || undefined,
     severity: params.severity || undefined,
     status: params.status || undefined,
-    lifecycle: params.lifecycle || undefined,
+    lifecycle,
     limit,
     offset,
   };

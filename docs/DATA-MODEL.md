@@ -1,6 +1,6 @@
-# Data model (Phase 3 + lifecycle T1–T4)
+# Data model (Phase 3 + lifecycle/retention)
 
-> **Status:** incidents model implemented in code (Pydantic + in-memory repo + Mongo repo), including lifecycle fields (T1), conservative merge (T2), run traceability (T3) and lifecycle filters/sorting (T4). MongoDB Atlas M0 connected in development. Cameras catalogue (`cameras`), published speed controls (`speed_controls`), source status and ingestion runs (`ingestion_runs`) implemented.
+> **Status:** incidents model implemented in code (Pydantic + in-memory repo + Mongo repo), including lifecycle fields, conservative merge, run traceability, lifecycle filters/sorting and retention purge. MongoDB Atlas M0 connected in development. Cameras catalogue (`cameras`), published speed controls (`speed_controls`), source status and ingestion runs (`ingestion_runs`) implemented.
 > **DB target:** MongoDB Atlas Free (M0) only.
 > **Principle:** store normalized, minimal, attributable records; no camera images; no unnecessary history. Never delete records; never infer resolution from absence.
 
@@ -66,13 +66,14 @@ Purpose: normalized traffic incidents for dashboard/map/routes/list.
 | `lifecycle` | string | no | Derived on read, never persisted: `current\|unseen\|resolved\|historic` (see below). |
 | `raw` | object | no | Feed extras (record/version/cause details). Deep-merged on re-observation, never wiped. No image URLs. |
 
-`lifecycle` (derived per request from `status`/`observedAt`/`resolvedAt`, single timestamp):
-- `current`: not resolved, `status=active`, `observedAt` within the last 300 s (`INCIDENT_CURRENT_THRESHOLD_SECONDS`, centralized in the domain model).
-- `unseen`: not resolved and not `current` (stale or missing observation, or non-active status). Absence never resolves.
-- `resolved`: `resolvedAt` set (explicit confirmation only).
-- `historic`: `resolved` with `resolvedAt` strictly more than 90 days ago (`INCIDENT_HISTORIC_AFTER_DAYS`). Exactly 90 days is still `resolved`.
+`lifecycle` (derived per request from `status`/`observedAt`/`resolvedAt`, single timestamp, unified freshness threshold):
+- `current`: `status == "active"` and `observedAt` within the freshness window (default 1200 s = 20 min, `DGT_INCIDENTS_STALE_AFTER_SECONDS`). Scheduled/unknown are **not** current.
+- `unseen`: not `current` and not explicitly resolved (stale active, not observed recently, or observed recently as `scheduled`/`unknown`).
+- `resolved`: `resolvedAt` set (explicit confirmation only; absence from feed never sets it).
 
-`endAt` in the past does **not** imply resolution. `stale` (display freshness) must not be confused with resolution: stale records remain queryable and visible.
+No permanent `historic` state. `endAt` in the past does **not** imply resolution. `stale` (display freshness) must not be confused with resolution. Operational views default to `current`; `unseen`/`resolved` are secondary/temporary states until retention purge.
+
+Retention/purge (controlled job, not TTL): `unseen` records older than 48h since last valid `observedAt` and `resolved` records older than 48h since `resolvedAt` are purged in batches. Current records are never purged. Legacy records without a safe age (`observedAt`/`resolvedAt` missing) are never purged. Purge skips when source last run is unsafe/error. Dry-run supported (`INCIDENT_PURGE_DRY_RUN=true`).
 
 Indexes (unchanged):
 - Unique: `{ source.name: 1, sourceId: 1 }` (dedup key; also the public `id` basis).

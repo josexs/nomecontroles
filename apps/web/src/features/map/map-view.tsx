@@ -726,8 +726,8 @@ export function MapView(initial: MapViewProps) {
           {incidentsWithoutGeometry > 0 && (
             <> {incidentsWithoutGeometry} sin geometría solo en <Link href="/incidencias" className="font-medium text-brand hover:text-brand-soft">listado</Link>.</>
           )}
-            {" "}Cámaras: {camerasMode === "demo-fallback" ? "demo" : `backend (${cameraCollection.features.length} en vista de ${camerasTotal} en catálogo)`}.
-            {" "}Controles: {speedControlsMode === "demo-fallback" ? "no disponibles (sin backend)" : speedControlsPartial ? `backend parcial (${speedControlCollection.features.length} en vista de ${speedControlsTotal} publicados; carga incompleta)` : `backend (${speedControlCollection.features.length} en vista de ${speedControlsTotal} publicados)`}.
+            {" "}Cámaras: {camerasMode === "demo-fallback" ? "no disponibles" : `${cameraCollection.features.length} en vista de ${camerasTotal} en catálogo`}.
+            {" "}Controles: {speedControlsMode === "demo-fallback" ? "no disponibles" : speedControlsPartial ? `parcial (${speedControlCollection.features.length} en vista de ${speedControlsTotal} publicados; carga incompleta)` : `${speedControlCollection.features.length} en vista de ${speedControlsTotal} publicados`}.
             {isTruncated && <span className="text-warning"> El mapa muestra una carga parcial por el límite de seguridad; quedan {Math.max(0, total - filteredIncidents.length)} incidencias fuera del mapa.</span>}
             {camerasTruncated && <span className="text-warning"> Carga parcial de cámaras por el límite de seguridad.</span>}
           </span>

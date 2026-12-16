@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from nomecontroles_api.domain.models import (
+    INCIDENT_CURRENT_THRESHOLD_SECONDS,
     Camera,
     Incident,
     IngestionRun,
@@ -79,6 +80,7 @@ class InMemoryIncidentRepository:
         offset: int = 0,
         lifecycle: Optional[str] = None,
         lifecycle_now: Optional[datetime] = None,
+        fresh_after_seconds: int | None = None,
         observed_after: Optional[datetime] = None,
         observed_before: Optional[datetime] = None,
         resolved: Optional[bool] = None,
@@ -114,17 +116,19 @@ class InMemoryIncidentRepository:
             items = [
                 i
                 for i in items
-                if compute_lifecycle(status=i.status, observed_at=i.observedAt, resolved_at=i.resolvedAt, now=now)
+                if compute_lifecycle(
+                    status=i.status,
+                    observed_at=i.observedAt,
+                    resolved_at=i.resolvedAt,
+                    now=now,
+                    fresh_after_seconds=(INCIDENT_CURRENT_THRESHOLD_SECONDS if fresh_after_seconds is None else int(fresh_after_seconds)),
+                )
                 == lifecycle
             ]
         if sort == "updated":
-            # Stable total order (see mongo): id ASC breaks timestamp ties.
-            # Pre-sort first: Python's sort is stable, so the DESC pass below
-            # preserves id order within equal timestamps.
             items.sort(key=lambda i: i.id)
             items.sort(key=lambda i: (i.updatedAt or i.reportedAt or datetime.min.replace(tzinfo=timezone.utc)), reverse=True)
         else:
-            # Default: most recently observed first, id ASC within ties.
             items.sort(key=lambda i: i.id)
             items.sort(key=lambda i: (_as_aware_or_min(i.observedAt), _as_aware_or_min(i.reportedAt)), reverse=True)
         total = len(items)
@@ -138,6 +142,70 @@ class InMemoryIncidentRepository:
 
     def count(self) -> int:
         return len(self._items)
+
+    def purge_incidents(
+        self,
+        *,
+        now: datetime,
+        fresh_after_seconds: int,
+        unseen_retention_hours: int,
+        resolved_retention_hours: int,
+        batch_size: int = 500,
+        dry_run: bool = False,
+    ) -> dict[str, int]:
+        now = now if now.tzinfo else now.replace(tzinfo=timezone.utc)
+        fresh_cutoff = now.timestamp() - int(fresh_after_seconds)
+        unseen_cutoff = now.timestamp() - int(unseen_retention_hours) * 3600
+        resolved_cutoff = now.timestamp() - int(resolved_retention_hours) * 3600
+        candidates = []
+        for k, item in self._items.items():
+            resolved_at = item.resolvedAt
+            observed_at = item.observedAt
+            if resolved_at is not None:
+                ra = resolved_at if resolved_at.tzinfo else resolved_at.replace(tzinfo=timezone.utc)
+                if ra.timestamp() < resolved_cutoff:
+                    candidates.append((k, "resolved"))
+                continue
+            # unseen: needs a known observation age; legacy without observedAt is kept
+            if observed_at is None:
+                continue
+            oa = observed_at if observed_at.tzinfo else observed_at.replace(tzinfo=timezone.utc)
+            if oa.timestamp() < unseen_cutoff:
+                # never purge current (active + within freshness) - defensive
+                if item.status == "active" and oa.timestamp() >= fresh_cutoff:
+                    continue
+                candidates.append((k, "unseen"))
+        # deterministic batch selection
+        candidates.sort(key=lambda kv: kv[0])
+        batch = candidates[: max(1, int(batch_size))]
+        deleted = 0
+        if not dry_run:
+            for k, _kind in batch:
+                item = self._items.get(k)
+                if item is None:
+                    continue
+                # Re-validate eligibility at delete time (race: item may have been
+                # re-observed/changed since selection).
+                resolved_at = item.resolvedAt
+                observed_at = item.observedAt
+                eligible = False
+                if resolved_at is not None:
+                    ra = resolved_at if resolved_at.tzinfo else resolved_at.replace(tzinfo=timezone.utc)
+                    eligible = ra.timestamp() < resolved_cutoff
+                elif observed_at is not None:
+                    oa = observed_at if observed_at.tzinfo else observed_at.replace(tzinfo=timezone.utc)
+                    if oa.timestamp() < unseen_cutoff:
+                        eligible = not (item.status == "active" and oa.timestamp() >= fresh_cutoff)
+                if eligible:
+                    del self._items[k]
+                    deleted += 1
+        return {
+            "examined": len(batch),
+            "eligible_unseen": sum(1 for _, kind in batch if kind == "unseen"),
+            "eligible_resolved": sum(1 for _, kind in batch if kind == "resolved"),
+            "deleted": deleted,
+            "dry_run": 1 if dry_run else 0,
+        }
 
 
 class InMemorySourceStatusRepository:

@@ -23,6 +23,7 @@ class IncidentRepository(Protocol):
         offset: int = 0,
         lifecycle: Optional[str] = None,
         lifecycle_now: Optional[datetime] = None,
+        fresh_after_seconds: int | None = None,
         observed_after: Optional[datetime] = None,
         observed_before: Optional[datetime] = None,
         resolved: Optional[bool] = None,
@@ -35,6 +36,19 @@ class IncidentRepository(Protocol):
 
     def count(self) -> int:
         """Total records in the collection (no filter)."""
+        ...
+
+    def purge_incidents(
+        self,
+        *,
+        now: datetime,
+        fresh_after_seconds: int,
+        unseen_retention_hours: int,
+        resolved_retention_hours: int,
+        batch_size: int = 500,
+        dry_run: bool = False,
+    ) -> dict[str, int]:
+        """Delete old unseen/resolved incidents safely. Returns counters."""
         ...
 
 

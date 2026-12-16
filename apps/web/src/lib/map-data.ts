@@ -154,12 +154,10 @@ export function buildIncidentCollection(incidents: Incident[]): MapFeatureCollec
  * Lifecycle-driven marker presentation.
  *
  * - `current`: full opacity, severity color — clearly visible.
- * - `unseen`: dimmed (same as legacy stale), severity color kept.
- * - `resolved`: confirmed finished — neutral gray, medium opacity.
- * - `historic`: most discreet (gray, faint) but still rendered/clickable.
+ * - `unseen`: dimmed, severity color kept (not confirmed current).
+ * - `resolved`: explicitly confirmed finished — neutral gray.
  *
- * Records without `lifecycle` (demo fixtures, old clients) fall back to
- * the legacy freshness rule so nothing disappears or changes meaning.
+ * Records without `lifecycle` fall back to the freshness rule.
  */
 export function incidentMarkerPresentation(incident: Incident): { color: string; opacity: number } {
   const lifecycle = incident.lifecycle;
@@ -176,8 +174,6 @@ export function incidentMarkerPresentation(incident: Incident): { color: string;
       return { color: incidentSeverityColor(incident.severity), opacity: 0.45 };
     case "resolved":
       return { color: "#9CA3AF", opacity: 0.7 };
-    case "historic":
-      return { color: "#9CA3AF", opacity: 0.35 };
   }
 }
 

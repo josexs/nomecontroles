@@ -8,7 +8,6 @@ describe("LifecycleBadge", () => {
     ["current", "Vigente"],
     ["unseen", "No observada"],
     ["resolved", "Resuelta"],
-    ["historic", "Histórica"],
   ] as const)("communicates %s as text, not color alone", (lifecycle, label) => {
     render(<LifecycleBadge lifecycle={lifecycle} />);
     expect(screen.getByText(label)).toBeInTheDocument();

@@ -42,8 +42,22 @@ class Settings(BaseSettings):
     # in-process loop). Set an explicit positive interval to opt in; the
     # first cycle then runs immediately at startup, then every interval.
     dgt_incidents_poll_interval_seconds: int = Field(default=0, alias="DGT_INCIDENTS_POLL_INTERVAL_SECONDS")
-    dgt_incidents_stale_after_seconds: int = Field(default=300, alias="DGT_INCIDENTS_STALE_AFTER_SECONDS")
+    # Unified freshness/lifecycle window (seconds). An incident is "current"
+    # only while its last observation is this recent. Default 20 min (1200s)
+    # for a 10-min polling cadence (>= 2 missed cycles of margin).
+    dgt_incidents_stale_after_seconds: int = Field(default=1200, alias="DGT_INCIDENTS_STALE_AFTER_SECONDS")
     dgt_incidents_max_bytes: int = Field(default=15 * 1024 * 1024, alias="DGT_INCIDENTS_MAX_BYTES")
+
+    # Retention (hours). Unseen/resolved incidents older than these are
+    # eligible for physical purge. Never applied to "current" incidents.
+    incident_unseen_retention_hours: int = Field(default=48, alias="INCIDENT_UNSEEN_RETENTION_HOURS")
+    incident_resolved_retention_hours: int = Field(default=48, alias="INCIDENT_RESOLVED_RETENTION_HOURS")
+
+    # Purge job (independent of ingestion). Disabled by default; safe dry-run.
+    incident_purge_enabled: bool = Field(default=False, alias="INCIDENT_PURGE_ENABLED")
+    incident_purge_interval_seconds: int = Field(default=600, alias="INCIDENT_PURGE_INTERVAL_SECONDS")
+    incident_purge_batch_size: int = Field(default=500, alias="INCIDENT_PURGE_BATCH_SIZE")
+    incident_purge_dry_run: bool = Field(default=False, alias="INCIDENT_PURGE_DRY_RUN")
 
     dgt_cameras_url: str = Field(
         default="https://nap.dgt.es/datex2/v3/dgt/DevicePublication/camaras_datex2_v37.xml",

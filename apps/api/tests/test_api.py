@@ -98,27 +98,27 @@ def test_list_incidents_and_filters():
     with TestClient(app) as client:
         seed(app)
 
-        res = client.get("/api/v1/incidents")
+        res = client.get("/api/v1/incidents", params={"lifecycle": "all"})
         assert res.status_code == 200
         body = res.json()
         assert body["meta"]["total"] == 2
         assert len(body["data"]) == 2
 
-        res = client.get("/api/v1/incidents", params={"road": "A-6"})
+        res = client.get("/api/v1/incidents", params={"road": "A-6", "lifecycle": "all"})
         assert res.status_code == 200
         assert res.json()["meta"]["total"] == 1
         assert res.json()["data"][0]["road"] == "A-6"
 
-        res = client.get("/api/v1/incidents", params={"province": "Toledo"})
+        res = client.get("/api/v1/incidents", params={"province": "Toledo", "lifecycle": "all"})
         assert res.json()["meta"]["total"] == 1
 
-        res = client.get("/api/v1/incidents", params={"severity": "critical"})
+        res = client.get("/api/v1/incidents", params={"severity": "critical", "lifecycle": "all"})
         assert res.json()["meta"]["total"] == 1
 
-        res = client.get("/api/v1/incidents", params={"category": "works"})
+        res = client.get("/api/v1/incidents", params={"category": "works", "lifecycle": "all"})
         assert res.json()["meta"]["total"] == 1
 
-        res = client.get("/api/v1/incidents", params={"status": "active", "limit": 1, "offset": 0})
+        res = client.get("/api/v1/incidents", params={"status": "active", "limit": 1, "offset": 0, "lifecycle": "all"})
         body = res.json()
         assert body["meta"]["limit"] == 1
         assert body["meta"]["offset"] == 0

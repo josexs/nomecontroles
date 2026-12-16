@@ -24,11 +24,10 @@ function incident(overrides: Partial<Incident> = {}): Incident {
 }
 
 describe("formatLifecycle", () => {
-  it("labels the four states in Spanish", () => {
+  it("labels lifecycle states in Spanish", () => {
     expect(formatLifecycle("current")).toBe("Vigente");
     expect(formatLifecycle("unseen")).toBe("No observada");
     expect(formatLifecycle("resolved")).toBe("Resuelta");
-    expect(formatLifecycle("historic")).toBe("Histórica");
   });
 
   it("passes unknown values through", () => {
@@ -56,21 +55,13 @@ describe("incidentMarkerPresentation", () => {
     });
   });
 
-  it("keeps historic accessible but most discreet", () => {
-    expect(incidentMarkerPresentation(incident({ lifecycle: "historic" }))).toEqual({
-      color: "#9CA3AF",
-      opacity: 0.35,
-    });
-  });
-
-  it("falls back to the freshness rule without lifecycle (old payloads, demo)", () => {
+  it("falls back to the freshness rule without lifecycle (old payloads)", () => {
     expect(incidentMarkerPresentation(incident({ lifecycle: undefined, freshness: "live" })).opacity).toBe(1);
     expect(incidentMarkerPresentation(incident({ lifecycle: undefined, freshness: "stale" })).opacity).toBe(0.45);
-    expect(incidentMarkerPresentation(incident({ lifecycle: undefined, freshness: "demo" })).opacity).toBe(1);
   });
 
-  it("never hides unseen records", () => {
-    for (const lifecycle of ["current", "unseen", "resolved", "historic"] as const) {
+  it("never hides non-current records", () => {
+    for (const lifecycle of ["current", "unseen", "resolved"] as const) {
       expect(incidentMarkerPresentation(incident({ lifecycle })).opacity).toBeGreaterThan(0);
     }
   });

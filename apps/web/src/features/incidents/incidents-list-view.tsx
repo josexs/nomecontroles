@@ -2,7 +2,7 @@ import Link from "next/link";
 import { AlertTriangle, Clock, MapPin, Filter, X, ChevronLeft, ChevronRight } from "lucide-react";
 import { Panel, PanelHeader, EmptyState } from "@/components/ui/panel";
 import { LifecycleBadge, SeverityBadge } from "@/components/ui/status";
-import { cn, formatCategory, formatLifecycle, formatStatus } from "@/lib/utils";
+import { formatCategory, formatStatus } from "@/lib/utils";
 import type { Incident } from "@/types/traffic";
 import type { DataMode, SourceStatus } from "@/lib/api";
 
@@ -42,6 +42,7 @@ function buildHref(query: Props["query"], overrides: Record<string, string | num
     // don't include defaults unnecessarily
     if (k === "offset" && Number(v) === 0) continue;
     if (k === "limit" && Number(v) === 20) continue;
+    if (k === "lifecycle" && v === "current") continue;
     params.set(k, String(v));
   }
   const qs = params.toString();
@@ -51,7 +52,11 @@ function buildHref(query: Props["query"], overrides: Record<string, string | num
 const categoryOptions = ["", "accident", "works", "congestion", "closure", "weather", "restriction", "obstruction", "other", "unknown"];
 const severityOptions = ["", "critical", "moderate", "minor", "info", "unknown"];
 const statusOptions = ["", "active", "cleared", "scheduled", "unknown"];
-const lifecycleOptions = ["", "current", "unseen", "resolved", "historic"];
+const lifecycleOptions = [
+  { value: "current", label: "Vigentes (actuales)" },
+  { value: "unseen", label: "No observadas recientemente" },
+  { value: "resolved", label: "Resueltas (retención 48h)" },
+];
 
 function ObservationLine({ incident }: { incident: Incident }) {
   const parts: Array<{ label: string; value: string }> = [];
@@ -79,7 +84,7 @@ function ObservationLine({ incident }: { incident: Incident }) {
 export function IncidentsListView({ incidents, total, limit, offset, mode, isEmpty, error, query, sourceStatus }: Props) {
   const isUnavailable = mode === "demo-fallback";
   const primary = sourceStatus.find((s) => s.sourceKey === "dgt_incidents_v37") ?? sourceStatus[0];
-  const hasFilters = !!(query.road || query.province || query.category || query.severity || query.status || query.lifecycle);
+  const hasFilters = !!(query.road || query.province || query.category || query.severity || query.status || (query.lifecycle && query.lifecycle !== "current"));
   const page = Math.floor(offset / limit) + 1;
   const totalPages = Math.max(1, Math.ceil(total / limit));
   const prevOffset = Math.max(0, offset - limit);
@@ -151,9 +156,9 @@ Datos normalizados desde DGT DATEX2 v3.7 (vía backend).
             </select>
           </label>
           <label className="block text-sm">
-            <span className="mb-1 block text-text-secondary">Ciclo de vida</span>
-            <select name="lifecycle" defaultValue={query.lifecycle ?? ""} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-text-primary">
-              {lifecycleOptions.map((v) => <option key={v || "all"} value={v}>{v ? formatLifecycle(v) : "Todos"}</option>)}
+            <span className="mb-1 block text-text-secondary">Vista operativa</span>
+            <select name="lifecycle" defaultValue={query.lifecycle ?? "current"} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-text-primary">
+              {lifecycleOptions.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
             </select>
           </label>
           <div className="flex items-end gap-2">
@@ -173,6 +178,11 @@ Datos normalizados desde DGT DATEX2 v3.7 (vía backend).
           description={`${total} incidencia${total === 1 ? "" : "s"}${hasFilters ? " (filtradas)" : ""}. Página ${page} de ${totalPages}.`}
           action={{ label: "Ver mapa", href: "/mapa" }}
         />
+        {query.lifecycle && query.lifecycle !== "current" ? (
+          <div className="border-b border-border px-4 py-3 text-xs text-text-secondary sm:px-5">
+            Vista secundaria: no se muestran como incidencias vigentes. Las incidencias no observadas/resueltas se conservan temporalmente y se depuran automáticamente.
+          </div>
+        ) : null}
         <div className="divide-y divide-border">
           {isEmpty ? (
             <EmptyState

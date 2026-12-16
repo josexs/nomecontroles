@@ -57,14 +57,12 @@ describe("IncidentsListView lifecycle", () => {
       incident({ id: "dgt:1", lifecycle: "current" }),
       incident({ id: "dgt:2", lifecycle: "unseen" }),
       incident({ id: "dgt:3", lifecycle: "resolved" }),
-      incident({ id: "dgt:4", lifecycle: "historic" }),
     ]);
     const articles = screen.getAllByRole("article");
-    expect(articles).toHaveLength(4);
+    expect(articles).toHaveLength(3);
     expect(within(articles[0] as HTMLElement).getByText("Vigente")).toBeInTheDocument();
     expect(within(articles[1] as HTMLElement).getByText("No observada")).toBeInTheDocument();
     expect(within(articles[2] as HTMLElement).getByText("Resuelta")).toBeInTheDocument();
-    expect(within(articles[3] as HTMLElement).getByText("Histórica")).toBeInTheDocument();
   });
 
   it("renders no badge for records without lifecycle (old API payloads, demo)", () => {
@@ -89,12 +87,12 @@ describe("IncidentsListView lifecycle", () => {
 
   it("offers the lifecycle filter and keeps the selection", () => {
     renderList([incident()], { lifecycle: "unseen" });
-    const select = screen.getByLabelText("Ciclo de vida") as HTMLSelectElement;
+    const select = screen.getByLabelText("Vista operativa") as HTMLSelectElement;
     expect(select.value).toBe("unseen");
     const options = within(select)
       .getAllByRole("option")
       .map((o) => (o as HTMLOptionElement).value);
-    expect(options).toEqual(["", "current", "unseen", "resolved", "historic"]);
+    expect(options).toEqual(["current", "unseen", "resolved"]);
   });
 
   it("keeps the lifecycle filter in pagination links", () => {
@@ -106,12 +104,12 @@ describe("IncidentsListView lifecycle", () => {
         offset={0}
         mode="live"
         isEmpty={false}
-        query={{ ...baseQuery, lifecycle: "current" }}
+        query={{ ...baseQuery, lifecycle: "unseen" }}
         sourceStatus={[]}
       />,
     );
     const next = screen.getByText("Siguiente").closest("a");
-    expect(next?.getAttribute("href")).toContain("lifecycle=current");
+    expect(next?.getAttribute("href")).toContain("lifecycle=unseen");
     expect(next?.getAttribute("href")).toContain("offset=20");
   });
 

@@ -9,7 +9,6 @@ from pymongo.errors import DuplicateKeyError
 
 from nomecontroles_api.domain.models import (
     INCIDENT_CURRENT_THRESHOLD_SECONDS,
-    INCIDENT_HISTORIC_AFTER_DAYS,
     Camera,
     Incident,
     IngestionRun,
@@ -56,6 +55,10 @@ class MongoIncidentRepository:
         self.col.create_index([("status", ASCENDING), ("updatedAt", DESCENDING)])
         self.col.create_index([("road", ASCENDING), ("status", ASCENDING), ("updatedAt", DESCENDING)])
         self.col.create_index([("province", ASCENDING), ("updatedAt", DESCENDING)])
+        # Lifecycle/purge support: freshness window and retention lookups.
+        self.col.create_index([("observedAt", DESCENDING)])
+        self.col.create_index([("resolvedAt", ASCENDING)])
+        self.col.create_index([("status", ASCENDING), ("observedAt", DESCENDING)])
         # Sparse geo index (only docs with geometry)
         self.col.create_index([("geometry", GEOSPHERE)], sparse=True)
 
@@ -111,6 +114,7 @@ class MongoIncidentRepository:
         offset: int = 0,
         lifecycle: Optional[str] = None,
         lifecycle_now: Optional[datetime] = None,
+        fresh_after_seconds: int | None = None,
         observed_after: Optional[datetime] = None,
         observed_before: Optional[datetime] = None,
         resolved: Optional[bool] = None,
@@ -140,19 +144,18 @@ class MongoIncidentRepository:
         elif resolved is False:
             query["resolvedAt"] = None
         if lifecycle is not None:
-            # Query translation of compute_lifecycle (same constants, same
-            # inclusive/exclusive boundaries). Memory applies the domain
-            # function itself; test_incident_lifecycle_api asserts both
-            # backends agree, including exact-boundary records.
+            # Query translation of compute_lifecycle (same boundaries).
+            # Memory applies the domain function itself; parity tests assert
+            # both backends agree, including exact-boundary records.
             now = _dt(lifecycle_now) or datetime.now(timezone.utc)
-            if lifecycle not in ("current", "unseen", "resolved", "historic"):
+            if lifecycle not in ("current", "unseen", "resolved"):
                 return [], 0
-            if lifecycle in ("resolved", "historic") and resolved is False:
+            if lifecycle == "resolved" and resolved is False:
                 return [], 0
             if lifecycle in ("current", "unseen") and resolved is True:
                 return [], 0
-            fresh_cutoff = now - timedelta(seconds=INCIDENT_CURRENT_THRESHOLD_SECONDS)
-            historic_cutoff = now - timedelta(days=INCIDENT_HISTORIC_AFTER_DAYS)
+            threshold = INCIDENT_CURRENT_THRESHOLD_SECONDS if fresh_after_seconds is None else int(fresh_after_seconds)
+            fresh_cutoff = now - timedelta(seconds=threshold)
             if lifecycle == "current":
                 if status is not None and status != "active":
                     return [], 0
@@ -167,30 +170,22 @@ class MongoIncidentRepository:
                 query["observedAt"] = observed_range
             elif lifecycle == "unseen":
                 query["resolvedAt"] = None
-                # status is pinned by the base query when given; the $ne
-                # branch below stays correct either way (uniform conjunction).
                 unseen_or = [
                     {"status": {"$ne": "active"}},
                     {"observedAt": None},
                     {"observedAt": {"$lt": fresh_cutoff}},
                 ]
-                # Preserve an existing $or (e.g. text search from _apply_text_query)
-                # by composing both conditions explicitly.
                 if "$or" in query:
                     existing_or = query.pop("$or")
                     query.setdefault("$and", []).extend([{"$or": existing_or}, {"$or": unseen_or}])
                 else:
                     query["$or"] = unseen_or
-            elif lifecycle == "resolved":
-                # Inclusive lower bound: exactly 90 days is still resolved.
-                query["resolvedAt"] = {"$gte": historic_cutoff}
-            else:  # historic: strictly more than 90 days.
-                query["resolvedAt"] = {"$lt": historic_cutoff}
+            else:  # resolved: explicit confirmation only
+                query["resolvedAt"] = {"$exists": True, "$ne": None}
         total = self.col.count_documents(query)
         # Stable total order: the public id is unique per incident and breaks
         # timestamp ties identically on every request and backend, so
-        # limit/offset pages never duplicate or skip records. No new index:
-        # the tiebreaker only orders within equal timestamps.
+        # limit/offset pages never duplicate or skip records.
         if sort == "updated":
             sort_spec: list[tuple[str, int]] = [("updatedAt", DESCENDING), ("reportedAt", DESCENDING), ("id", ASCENDING)]
         else:
@@ -210,6 +205,62 @@ class MongoIncidentRepository:
 
     def count(self) -> int:
         return self.col.count_documents({})
+
+    def purge_incidents(
+        self,
+        *,
+        now: datetime,
+        fresh_after_seconds: int,
+        unseen_retention_hours: int,
+        resolved_retention_hours: int,
+        batch_size: int = 500,
+        dry_run: bool = False,
+    ) -> dict[str, int]:
+        """Delete old unseen/resolved incidents safely (idempotent, batched).
+
+        Never deletes current incidents. Never deletes legacy records whose age
+        cannot be determined safely (missing observedAt/resolvedAt). Uses only
+        observedAt (for unseen) and resolvedAt (for resolved) — never updatedAt.
+        """
+        now = _dt(now) or datetime.now(timezone.utc)
+        fresh_cutoff = now - timedelta(seconds=int(fresh_after_seconds))
+        unseen_cutoff = now - timedelta(hours=int(unseen_retention_hours))
+        resolved_cutoff = now - timedelta(hours=int(resolved_retention_hours))
+
+        unseen_query = {
+            "resolvedAt": None,
+            "observedAt": {"$type": "date", "$lt": unseen_cutoff},
+            "$nor": [
+                {"status": "active", "observedAt": {"$gte": fresh_cutoff}},
+            ],
+        }
+        resolved_query = {
+            "resolvedAt": {"$type": "date", "$lt": resolved_cutoff},
+        }
+        # Only ids are needed; batch limit prevents mass operations.
+        stale_filter = {"$or": [unseen_query, resolved_query]}
+        cursor = self.col.find(stale_filter, {"_id": 1, "observedAt": 1, "resolvedAt": 1}).limit(max(1, int(batch_size)))
+        ids = [doc["_id"] for doc in cursor]
+        examined = len(ids)
+        # Classify for reporting (best-effort, same criteria).
+        # We re-count using the selected ids to avoid deleting outside the batch.
+        resolved_ids_filter = {"_id": {"$in": ids}, "resolvedAt": {"$type": "date", "$lt": resolved_cutoff}}
+        unresolved_ids_filter = {"_id": {"$in": ids}, "resolvedAt": None}
+        resolved_candidates = self.col.count_documents(resolved_ids_filter)
+        unseen_candidates = self.col.count_documents(unresolved_ids_filter)
+        deleted = 0
+        if not dry_run and ids:
+            # Re-apply eligibility filter at delete time to avoid a race where a
+            # document changed (e.g. re-observed/current again) after selection.
+            res = self.col.delete_many({"_id": {"$in": ids}, "$or": [unseen_query, resolved_query]})
+            deleted = int(res.deleted_count or 0)
+        return {
+            "examined": examined,
+            "eligible_unseen": unseen_candidates,
+            "eligible_resolved": resolved_candidates,
+            "deleted": deleted,
+            "dry_run": 1 if dry_run else 0,
+        }
 
 
 def _camera_doc(camera: Camera) -> dict[str, Any]:
@@ -281,6 +332,62 @@ class MongoCameraRepository:
 
     def count(self) -> int:
         return self.col.count_documents({})
+
+    def purge_incidents(
+        self,
+        *,
+        now: datetime,
+        fresh_after_seconds: int,
+        unseen_retention_hours: int,
+        resolved_retention_hours: int,
+        batch_size: int = 500,
+        dry_run: bool = False,
+    ) -> dict[str, int]:
+        """Delete old unseen/resolved incidents safely (idempotent, batched).
+
+        Never deletes current incidents. Never deletes legacy records whose age
+        cannot be determined safely (missing observedAt/resolvedAt). Uses only
+        observedAt (for unseen) and resolvedAt (for resolved) — never updatedAt.
+        """
+        now = _dt(now) or datetime.now(timezone.utc)
+        fresh_cutoff = now - timedelta(seconds=int(fresh_after_seconds))
+        unseen_cutoff = now - timedelta(hours=int(unseen_retention_hours))
+        resolved_cutoff = now - timedelta(hours=int(resolved_retention_hours))
+
+        unseen_query = {
+            "resolvedAt": None,
+            "observedAt": {"$type": "date", "$lt": unseen_cutoff},
+            "$nor": [
+                {"status": "active", "observedAt": {"$gte": fresh_cutoff}},
+            ],
+        }
+        resolved_query = {
+            "resolvedAt": {"$type": "date", "$lt": resolved_cutoff},
+        }
+        # Only ids are needed; batch limit prevents mass operations.
+        stale_filter = {"$or": [unseen_query, resolved_query]}
+        cursor = self.col.find(stale_filter, {"_id": 1, "observedAt": 1, "resolvedAt": 1}).limit(max(1, int(batch_size)))
+        ids = [doc["_id"] for doc in cursor]
+        examined = len(ids)
+        # Classify for reporting (best-effort, same criteria).
+        # We re-count using the selected ids to avoid deleting outside the batch.
+        resolved_ids_filter = {"_id": {"$in": ids}, "resolvedAt": {"$type": "date", "$lt": resolved_cutoff}}
+        unresolved_ids_filter = {"_id": {"$in": ids}, "resolvedAt": None}
+        resolved_candidates = self.col.count_documents(resolved_ids_filter)
+        unseen_candidates = self.col.count_documents(unresolved_ids_filter)
+        deleted = 0
+        if not dry_run and ids:
+            # Re-apply eligibility filter at delete time to avoid a race where a
+            # document changed (e.g. re-observed/current again) after selection.
+            res = self.col.delete_many({"_id": {"$in": ids}, "$or": [unseen_query, resolved_query]})
+            deleted = int(res.deleted_count or 0)
+        return {
+            "examined": examined,
+            "eligible_unseen": unseen_candidates,
+            "eligible_resolved": resolved_candidates,
+            "deleted": deleted,
+            "dry_run": 1 if dry_run else 0,
+        }
 
 
 def _speed_control_doc(control: SpeedControl) -> dict[str, Any]:
@@ -356,6 +463,62 @@ class MongoSpeedControlRepository:
 
     def count(self) -> int:
         return self.col.count_documents({})
+
+    def purge_incidents(
+        self,
+        *,
+        now: datetime,
+        fresh_after_seconds: int,
+        unseen_retention_hours: int,
+        resolved_retention_hours: int,
+        batch_size: int = 500,
+        dry_run: bool = False,
+    ) -> dict[str, int]:
+        """Delete old unseen/resolved incidents safely (idempotent, batched).
+
+        Never deletes current incidents. Never deletes legacy records whose age
+        cannot be determined safely (missing observedAt/resolvedAt). Uses only
+        observedAt (for unseen) and resolvedAt (for resolved) — never updatedAt.
+        """
+        now = _dt(now) or datetime.now(timezone.utc)
+        fresh_cutoff = now - timedelta(seconds=int(fresh_after_seconds))
+        unseen_cutoff = now - timedelta(hours=int(unseen_retention_hours))
+        resolved_cutoff = now - timedelta(hours=int(resolved_retention_hours))
+
+        unseen_query = {
+            "resolvedAt": None,
+            "observedAt": {"$type": "date", "$lt": unseen_cutoff},
+            "$nor": [
+                {"status": "active", "observedAt": {"$gte": fresh_cutoff}},
+            ],
+        }
+        resolved_query = {
+            "resolvedAt": {"$type": "date", "$lt": resolved_cutoff},
+        }
+        # Only ids are needed; batch limit prevents mass operations.
+        stale_filter = {"$or": [unseen_query, resolved_query]}
+        cursor = self.col.find(stale_filter, {"_id": 1, "observedAt": 1, "resolvedAt": 1}).limit(max(1, int(batch_size)))
+        ids = [doc["_id"] for doc in cursor]
+        examined = len(ids)
+        # Classify for reporting (best-effort, same criteria).
+        # We re-count using the selected ids to avoid deleting outside the batch.
+        resolved_ids_filter = {"_id": {"$in": ids}, "resolvedAt": {"$type": "date", "$lt": resolved_cutoff}}
+        unresolved_ids_filter = {"_id": {"$in": ids}, "resolvedAt": None}
+        resolved_candidates = self.col.count_documents(resolved_ids_filter)
+        unseen_candidates = self.col.count_documents(unresolved_ids_filter)
+        deleted = 0
+        if not dry_run and ids:
+            # Re-apply eligibility filter at delete time to avoid a race where a
+            # document changed (e.g. re-observed/current again) after selection.
+            res = self.col.delete_many({"_id": {"$in": ids}, "$or": [unseen_query, resolved_query]})
+            deleted = int(res.deleted_count or 0)
+        return {
+            "examined": examined,
+            "eligible_unseen": unseen_candidates,
+            "eligible_resolved": resolved_candidates,
+            "deleted": deleted,
+            "dry_run": 1 if dry_run else 0,
+        }
 
 
 class MongoSourceStatusRepository:

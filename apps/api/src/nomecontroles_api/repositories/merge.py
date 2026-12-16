@@ -251,6 +251,21 @@ def merge_incident_docs(old: Optional[dict[str, Any]], new: dict[str, Any]) -> t
     policy_keys.update({"resolvedAt", "lastRunId"})
     if new.get("resolvedAt") is not None:
         merged["resolvedAt"] = deepcopy(new["resolvedAt"])
+    else:
+        # Reopen only on explicit re-observation: a fresh active observation
+        # newer than the stored resolution means the source is reporting the
+        # incident as active again. This avoids permanent lock-out while never
+        # resolving by absence.
+        old_resolved = old.get("resolvedAt")
+        if old_resolved is not None:
+            new_status = new.get("status")
+            new_observed = new.get("observedAt")
+            if (
+                new_status == "active"
+                and _is_strictly_newer(new_observed, old_resolved)
+                and _is_newer_or_equal(new_observed, old.get("observedAt"))
+            ):
+                merged["resolvedAt"] = None
     if new.get("lastRunId") is not None:
         merged["lastRunId"] = deepcopy(new["lastRunId"])
 

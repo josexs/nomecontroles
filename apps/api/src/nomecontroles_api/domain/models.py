@@ -22,20 +22,25 @@ Category = Literal[
 SourceKind = Literal["official", "demo", "community"]
 Freshness = Literal["live", "stale", "unavailable", "demo"]
 #: Operational lifecycle of an incident (derived, never persisted as state).
-#: - ``current``: active and recently observed.
-#: - ``unseen``: not resolved but not recently observed (never auto-resolved).
-#: - ``resolved``: explicitly confirmed as finished.
-#: - ``historic``: resolved more than ``INCIDENT_HISTORIC_AFTER_DAYS`` ago.
-Lifecycle = Literal["current", "unseen", "resolved", "historic"]
+#: - ``current``: active and observed within the freshness window.
+#: - ``unseen``: known before but not observed recently (never auto-resolved).
+#: - ``resolved``: explicitly confirmed as finished by a reliable source signal
+#:   or an authorized administrative action; kept only for a retention window.
+#: There is no permanent "historic" state: old unseen/resolved records are
+#: purged by a controlled retention job.
+Lifecycle = Literal["current", "unseen", "resolved"]
 
-#: Single centralized freshness threshold (seconds) for the incident
-#: lifecycle (D3). An incident is ``current`` only while its last
-#: observation is this recent. Display freshness keeps its own
-#: per-source settings; this constant governs the lifecycle rule.
-INCIDENT_CURRENT_THRESHOLD_SECONDS = 300
-#: Resolved incidents older than this become ``historic`` (D5).
-#: They are never deleted; they stay queryable.
-INCIDENT_HISTORIC_AFTER_DAYS = 90
+#: Unified freshness/lifecycle threshold (seconds). An incident is ``current``
+#: only while its last valid observation is this recent. Default 20 min for a
+#: 10-min polling cadence (>= 2 missed cycles of margin). Configurable via
+#: ``DGT_INCIDENTS_STALE_AFTER_SECONDS``; this constant is the fallback default.
+INCIDENT_CURRENT_THRESHOLD_SECONDS = 1200
+#: Retention windows (hours). Unseen is measured from last valid observation;
+#: resolved from the explicit resolution timestamp. Purge never touches current.
+INCIDENT_UNSEEN_RETENTION_HOURS = 48
+INCIDENT_RESOLVED_RETENTION_HOURS = 48
+# Backwards-compat name kept for imports; no "historic" lifecycle exists.
+INCIDENT_HISTORIC_AFTER_DAYS = 0
 CameraStatus = Literal["available", "unavailable", "unknown"]
 #: Published speed-control device kinds (DGT radars catalogue).
 #: ``fixed`` = published cinemometer cabin (CabinasCinemometro point);
@@ -201,7 +206,7 @@ class SourceStatus(BaseModel):
     lastDurationMs: Optional[int] = None
     lastRunStatus: Optional[Literal["ok", "error"]] = None
     freshness: Freshness = "unavailable"
-    staleAfterSeconds: int = 300
+    staleAfterSeconds: int = 1200
 
 
 RunStatus = Literal["running", "ok", "error"]
@@ -263,11 +268,11 @@ def compute_lifecycle(
     resolved_at: Optional[datetime],
     now: Optional[datetime] = None,
     fresh_after_seconds: int = INCIDENT_CURRENT_THRESHOLD_SECONDS,
-    historic_after_days: int = INCIDENT_HISTORIC_AFTER_DAYS,
+    historic_after_days: int = INCIDENT_HISTORIC_AFTER_DAYS,  # kept for signature compat; unused
 ) -> Lifecycle:
-    """Derive the operational lifecycle of an incident (T1).
+    """Derive the operational lifecycle of an incident.
 
-    Precedence is strict: resolution/historic first, freshness second.
+    Precedence is strict: explicit resolution first, freshness second.
     ``resolved`` requires ``resolved_at`` to be set — absence from a feed
     never resolves, and a ``cleared`` status alone (without ``resolved_at``)
     does not count as an explicit confirmation. Missing or naive dates are
@@ -278,12 +283,12 @@ def compute_lifecycle(
     ``unknown`` observations are intentionally classified as ``unseen`` (not
     resolved, but not actively current) to avoid presenting unconfirmed states
     as active traffic.
+
+    There is no permanent "historic" state: retention/purge handles old
+    ``unseen``/``resolved`` records outside the lifecycle classification.
     """
     moment = _as_aware(now) if now is not None else datetime.now(timezone.utc)
     if resolved_at is not None:
-        resolved_age = (moment - _as_aware(resolved_at)).total_seconds()
-        if resolved_age > historic_after_days * 86400:
-            return "historic"
         return "resolved"
     if status == "active" and observed_at is not None:
         observed_age = (moment - _as_aware(observed_at)).total_seconds()

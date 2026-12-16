@@ -4,7 +4,7 @@ export type SourceKind = "demo" | "official" | "community";
 export type FreshnessState = "demo" | "live" | "stale" | "unavailable";
 
 /** Operational lifecycle derived by the API on read (never persisted as state). */
-export type LifecycleState = "current" | "unseen" | "resolved" | "historic";
+export type LifecycleState = "current" | "unseen" | "resolved";
 
 export interface DataSource {
   name: string;

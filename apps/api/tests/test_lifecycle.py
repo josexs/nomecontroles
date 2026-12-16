@@ -4,7 +4,8 @@ from datetime import datetime, timedelta, timezone
 
 from nomecontroles_api.domain.models import (
     INCIDENT_CURRENT_THRESHOLD_SECONDS,
-    INCIDENT_HISTORIC_AFTER_DAYS,
+    INCIDENT_RESOLVED_RETENTION_HOURS,
+    INCIDENT_UNSEEN_RETENTION_HOURS,
     Incident,
     SourceRef,
     compute_lifecycle,
@@ -26,9 +27,10 @@ def _incident(**overrides):
 
 
 def test_lifecycle_threshold_constants():
-    # D3 (single centralized threshold) and D5 (90-day historic rule).
-    assert INCIDENT_CURRENT_THRESHOLD_SECONDS == 300
-    assert INCIDENT_HISTORIC_AFTER_DAYS == 90
+    # Unified freshness/lifecycle window (20 min) and 48h retention windows.
+    assert INCIDENT_CURRENT_THRESHOLD_SECONDS == 1200
+    assert INCIDENT_UNSEEN_RETENTION_HOURS == 48
+    assert INCIDENT_RESOLVED_RETENTION_HOURS == 48
 
 
 def test_model_defaults_keep_old_records_valid():
@@ -36,7 +38,6 @@ def test_model_defaults_keep_old_records_valid():
     assert incident.firstSeenAt is None
     assert incident.resolvedAt is None
     assert incident.lastRunId is None
-    # Old shape stays valid and serializes with the new optional fields.
     data = incident.model_dump(mode="json")
     assert data["firstSeenAt"] is None
     assert data["resolvedAt"] is None
@@ -61,14 +62,14 @@ def test_current_requires_active_and_fresh_observation():
     )
     # Exact boundary is still current.
     assert (
-        compute_lifecycle(status="active", observed_at=NOW - timedelta(seconds=300), resolved_at=None, now=NOW)
+        compute_lifecycle(status="active", observed_at=NOW - timedelta(seconds=1200), resolved_at=None, now=NOW)
         == "current"
     )
 
 
 def test_unseen_when_not_recently_observed():
     assert (
-        compute_lifecycle(status="active", observed_at=NOW - timedelta(seconds=301), resolved_at=None, now=NOW)
+        compute_lifecycle(status="active", observed_at=NOW - timedelta(seconds=1201), resolved_at=None, now=NOW)
         == "unseen"
     )
     # Missing observation can never be current.
@@ -99,39 +100,14 @@ def test_resolution_takes_precedence_over_freshness():
     )
 
 
-def test_historic_only_after_more_than_90_days_resolved():
-    # Exactly 90 days is still resolved; historic requires MORE than 90 days.
+def test_resolved_has_no_historic_state():
+    # Even very old resolved incidents remain "resolved" (purge handles removal).
     assert (
-        compute_lifecycle(
-            status="active",
-            observed_at=NOW - timedelta(seconds=10),
-            resolved_at=NOW - timedelta(days=90),
-            now=NOW,
-        )
+        compute_lifecycle(status="active", observed_at=None, resolved_at=NOW - timedelta(days=200), now=NOW)
         == "resolved"
     )
     assert (
-        compute_lifecycle(status="active", observed_at=None, resolved_at=NOW - timedelta(days=200), now=NOW)
-        == "historic"
-    )
-    # 90 days plus one instant crosses into historic.
-    assert (
-        compute_lifecycle(
-            status="active",
-            observed_at=NOW - timedelta(seconds=10),
-            resolved_at=NOW - timedelta(days=90, seconds=1),
-            now=NOW,
-        )
-        == "historic"
-    )
-    # Just under the boundary is still resolved.
-    assert (
-        compute_lifecycle(
-            status="active",
-            observed_at=None,
-            resolved_at=NOW - timedelta(days=89),
-            now=NOW,
-        )
+        compute_lifecycle(status="active", observed_at=NOW - timedelta(seconds=10), resolved_at=NOW - timedelta(days=90), now=NOW)
         == "resolved"
     )
 
@@ -146,7 +122,8 @@ def test_naive_datetimes_read_as_utc():
     )
     naive_resolved = (NOW - timedelta(days=100)).replace(tzinfo=None)
     assert (
-        compute_lifecycle(status="active", observed_at=None, resolved_at=naive_resolved, now=NOW) == "historic"
+        compute_lifecycle(status="active", observed_at=None, resolved_at=naive_resolved, now=NOW)
+        == "resolved"
     )
 
 
@@ -156,7 +133,7 @@ def test_future_dates_never_crash_nor_misclassify():
         compute_lifecycle(status="active", observed_at=NOW + timedelta(minutes=5), resolved_at=None, now=NOW)
         == "current"
     )
-    # A future resolution is confirmed but not historic.
+    # A future resolution is confirmed but not deleted/misclassified.
     assert (
         compute_lifecycle(status="active", observed_at=None, resolved_at=NOW + timedelta(days=1), now=NOW)
         == "resolved"
@@ -177,12 +154,12 @@ def test_custom_thresholds_are_honored():
     assert (
         compute_lifecycle(
             status="active",
-            observed_at=None,
-            resolved_at=NOW - timedelta(days=10),
+            observed_at=NOW - timedelta(seconds=120),
+            resolved_at=None,
             now=NOW,
-            historic_after_days=7,
+            fresh_after_seconds=150,
         )
-        == "historic"
+        == "current"
     )
 
 
@@ -202,10 +179,8 @@ def test_old_record_shape_computes_unseen_and_new_record_current():
 
 
 def test_recent_scheduled_or_unknown_are_not_current():
-    # B2 decision: only active observations can be "current". Recent scheduled/
-    # unknown incidents remain "unseen" (not resolved, not actively current).
+    # Only active observations can be "current".
     recent = NOW - timedelta(minutes=1)
     assert compute_lifecycle(status="scheduled", observed_at=recent, resolved_at=None, now=NOW) == "unseen"
     assert compute_lifecycle(status="unknown", observed_at=recent, resolved_at=None, now=NOW) == "unseen"
-    # Active remains current when fresh.
     assert compute_lifecycle(status="active", observed_at=recent, resolved_at=None, now=NOW) == "current"

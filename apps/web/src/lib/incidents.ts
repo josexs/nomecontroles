@@ -75,10 +75,12 @@ export async function loadAllIncidentsForMap(maxItems = 1500, signal?: AbortSign
   const pageSize = 100;
   const concurrency = 10;
   signal?.throwIfAborted();
-  const first = await getIncidents({ limit: pageSize, offset: 0, signal });
+  // Operational map shows current incidents only (backend-filtered).
+  const base = { lifecycle: "current" as const };
+  const first = await getIncidents({ ...base, limit: pageSize, offset: 0, signal });
 
   if (first.mode === "demo-fallback") {
-    const demo = await loadIncidents({ limit: maxItems, offset: 0 });
+    const demo = await loadIncidents({ ...base, limit: maxItems, offset: 0 });
     return { ...demo, isTruncated: demo.total > demo.incidents.length };
   }
 
@@ -94,7 +96,7 @@ export async function loadAllIncidentsForMap(maxItems = 1500, signal?: AbortSign
     signal?.throwIfAborted();
     const batch = offsets.slice(i, i + concurrency);
     const pages = await Promise.all(
-      batch.map((offset) => getIncidents({ limit: Math.min(pageSize, maxItems - offset), offset, signal })),
+      batch.map((offset) => getIncidents({ ...base, limit: Math.min(pageSize, maxItems - offset), offset, signal })),
     );
     for (const next of pages) {
       if (next.mode !== "live") {

@@ -70,6 +70,7 @@ from nomecontroles_api.repositories.memory import (
 from nomecontroles_api.services.camera_ingestion import CameraIngestionService
 from nomecontroles_api.services.ingestion import AlreadyRunningError, IngestionService, _safe_error
 from nomecontroles_api.services.radar_ingestion import RadarIngestionService
+from nomecontroles_api.services.purge import IncidentPurgeService
 
 logger = logging.getLogger(__name__)
 
@@ -153,6 +154,7 @@ class Services:
         run_repo: IngestionRunRepository | None = None,
         speed_control_repo: SpeedControlRepository | None = None,
         radar_ingestion: RadarIngestionService | None = None,
+        purge: IncidentPurgeService | None = None,
         mongo_client=None,
     ) -> None:
         self.incident_repo = incident_repo
@@ -163,6 +165,7 @@ class Services:
         self.ingestion = ingestion
         self.camera_ingestion = camera_ingestion
         self.radar_ingestion = radar_ingestion
+        self.purge = purge
         self.mongo_client = mongo_client
 
 logger = logging.getLogger(__name__)
@@ -314,6 +317,15 @@ def build_services(app_settings: Settings) -> Services:
             stale_after_seconds=app_settings.dgt_radars_stale_after_seconds,
             run_repo=run_repo,
         )
+        purge = IncidentPurgeService(
+            incident_repo=incident_repo,
+            source_status_repo=source_status_repo,
+            fresh_after_seconds=app_settings.dgt_incidents_stale_after_seconds,
+            unseen_retention_hours=app_settings.incident_unseen_retention_hours,
+            resolved_retention_hours=app_settings.incident_resolved_retention_hours,
+            batch_size=app_settings.incident_purge_batch_size,
+            dry_run=app_settings.incident_purge_dry_run,
+        )
         return Services(
             incident_repo=incident_repo,
             camera_repo=camera_repo,
@@ -323,6 +335,7 @@ def build_services(app_settings: Settings) -> Services:
             ingestion=ingestion,
             camera_ingestion=camera_ingestion,
             radar_ingestion=radar_ingestion,
+            purge=purge,
             mongo_client=mongo_client,
         )
     except Exception:
@@ -390,6 +403,17 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
                 )
             else:
                 logger.info("ingestion.loop.disabled source=%s", RADARS_SOURCE_KEY)
+            # Retention purge (independent of ingestion). Disabled by default.
+            if app_settings.incident_purge_enabled and services.purge is not None:
+                tasks.append(
+                    asyncio.create_task(
+                        services.purge.run_periodic(
+                            app_settings.incident_purge_interval_seconds, stop_event=stop_event
+                        )
+                    )
+                )
+            else:
+                logger.info("incidents.purge.loop.disabled")
             try:
                 yield
             finally:
@@ -529,7 +553,7 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         severity: Optional[str] = Query(default=None),
         status: Optional[str] = Query(default=None),
         q: Optional[str] = Query(default=None, max_length=100, description="Text search over road, title, location and province (case-insensitive substring)"),
-        lifecycle: Optional[str] = Query(default=None, description="Filter by operational lifecycle: current | unseen | resolved | historic"),
+        lifecycle: Optional[str] = Query(default="current", description="Operational lifecycle filter: current (default) | unseen | resolved | all"),
         observed_after: Optional[datetime] = Query(default=None, description="Only incidents observed at or after this time (ISO 8601)"),
         observed_before: Optional[datetime] = Query(default=None, description="Only incidents observed at or before this time (ISO 8601)"),
         resolved: Optional[bool] = Query(default=None, description="Only resolved (true) or only unresolved (false) incidents"),
@@ -537,12 +561,17 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         limit: int = Query(default=20, ge=1, le=100),
         offset: int = Query(default=0, ge=0),
     ) -> Envelope[list[IncidentOut]]:
-        if lifecycle is not None and lifecycle not in {"current", "unseen", "resolved", "historic"}:
-            raise HTTPException(status_code=422, detail="Invalid lifecycle (expected current | unseen | resolved | historic)")
+        if lifecycle is not None and lifecycle not in {"current", "unseen", "resolved", "all"}:
+            raise HTTPException(status_code=422, detail="Invalid lifecycle (expected current | unseen | resolved | all)")
         if sort not in {"observed", "updated"}:
             raise HTTPException(status_code=422, detail="Invalid sort (expected observed | updated)")
         services = _services(request)
         now = _now()
+        stale_after = app_settings.dgt_incidents_stale_after_seconds
+        src = services.source_status_repo.get("dgt_incidents_v37")
+        if src and src.staleAfterSeconds:
+            stale_after = src.staleAfterSeconds
+        lifecycle_filter = None if lifecycle == "all" else lifecycle
         items, total = services.incident_repo.list_incidents(
             road=road,
             province=province,
@@ -552,20 +581,14 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
             q=q,
             limit=limit,
             offset=offset,
-            lifecycle=lifecycle,
+            lifecycle=lifecycle_filter,
             lifecycle_now=now,
+            fresh_after_seconds=stale_after,
             observed_after=observed_after,
             observed_before=observed_before,
             resolved=resolved,
             sort=sort,
         )
-        # Recompute freshness on read from observedAt. This prevents old incidents
-        # (not seen in recent ingestions) from appearing "live" just because a later
-        # feed fetch succeeded.
-        stale_after = app_settings.dgt_incidents_stale_after_seconds
-        src = services.source_status_repo.get("dgt_incidents_v37")
-        if src and src.staleAfterSeconds:
-            stale_after = src.staleAfterSeconds
         # One shared timestamp per request: freshness and lifecycle always agree.
         data = []
         for item in items:
@@ -582,6 +605,7 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
                         observed_at=item.observedAt,
                         resolved_at=item.resolvedAt,
                         now=now,
+                        fresh_after_seconds=stale_after,
                     ),
                 )
             )
@@ -610,6 +634,7 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
                     observed_at=item.observedAt,
                     resolved_at=item.resolvedAt,
                     now=now,
+                    fresh_after_seconds=stale_after,
                 ),
             ),
             meta=Meta(generatedAt=now),

@@ -59,7 +59,7 @@ def test_incident_freshness_is_computed_from_observed_at():
                 raw={"sourceKey": "dgt_incidents_v37"},
             ),
         ])
-        res = client.get("/api/v1/incidents", params={"limit": 10})
+        res = client.get("/api/v1/incidents", params={"limit": 10, "lifecycle": "all"})
         assert res.status_code == 200
         items = {i["id"]: i for i in res.json()["data"]}
         # Old incident must not be reported as live even though it was stored as live.

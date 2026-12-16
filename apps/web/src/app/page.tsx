@@ -27,30 +27,28 @@ export default async function HomePage() {
     statusData,
     speedControlsData,
     camerasData,
-    activeIncidentsData,
     criticalData,
     moderateData,
     minorData,
     infoData,
     unknownData,
   ] = await Promise.all([
-    loadIncidents({ limit: 50, offset: 0 }),
+    loadIncidents({ lifecycle: "current", limit: 50, offset: 0 }),
     loadSourceStatus(),
     loadAllSpeedControls(),
     loadCameras({ limit: 4, offset: 0 }),
-    loadIncidents({ status: "active", limit: 1, offset: 0 }),
-    loadIncidents({ severity: "critical", limit: 1, offset: 0 }),
-    loadIncidents({ severity: "moderate", limit: 1, offset: 0 }),
-    loadIncidents({ severity: "minor", limit: 1, offset: 0 }),
-    loadIncidents({ severity: "info", limit: 1, offset: 0 }),
-    loadIncidents({ severity: "unknown", limit: 1, offset: 0 }),
+    loadIncidents({ lifecycle: "current", severity: "critical", limit: 1, offset: 0 }),
+    loadIncidents({ lifecycle: "current", severity: "moderate", limit: 1, offset: 0 }),
+    loadIncidents({ lifecycle: "current", severity: "minor", limit: 1, offset: 0 }),
+    loadIncidents({ lifecycle: "current", severity: "info", limit: 1, offset: 0 }),
+    loadIncidents({ lifecycle: "current", severity: "unknown", limit: 1, offset: 0 }),
   ]);
 
   // Use API totals only when the corresponding count query succeeded in live mode.
   // A fallback/error on a totals query must not produce a misleading "real total".
   const liveTotals = incidentsData.mode === "live";
   const pickCount = (d: { mode: string; total: number }) => (liveTotals && d.mode === "live") ? d.total : null;
-  const activeTotal = pickCount(activeIncidentsData);
+  const activeTotal = pickCount(incidentsData);
   const severityTotals = {
     critical: pickCount(criticalData),
     moderate: pickCount(moderateData),

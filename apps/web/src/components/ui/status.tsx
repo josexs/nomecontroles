@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2, Clock, History, Info, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Clock, Info, XCircle } from "lucide-react";
 import { cn, formatSeverity, formatCameraStatus, formatLifecycle } from "@/lib/utils";
 import type { Severity, FreshnessState, LifecycleState } from "@/types/traffic";
 
@@ -54,9 +54,8 @@ export function LifecycleBadge({ lifecycle }: { lifecycle: LifecycleState }) {
     current: "bg-success/12 text-success border-success/25",
     unseen: "bg-warning/12 text-warning border-warning/25",
     resolved: "bg-information/12 text-information border-information/25",
-    historic: "bg-surface-raised text-text-secondary border-border",
   };
-  const Icon = lifecycle === "current" ? CheckCircle2 : lifecycle === "unseen" ? Clock : lifecycle === "resolved" ? Info : History;
+  const Icon = lifecycle === "current" ? CheckCircle2 : lifecycle === "unseen" ? Clock : Info;
   return (
     <span
       className={cn(

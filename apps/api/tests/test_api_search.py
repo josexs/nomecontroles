@@ -22,7 +22,7 @@ def make_app(**overrides):
     return create_app(Settings(**base))
 
 
-NOW = datetime(2026, 12, 14, 10, 0, tzinfo=timezone.utc)
+NOW = datetime.now(timezone.utc)
 SOURCE = SourceRef(name="DGT (test)", kind="official")
 
 
