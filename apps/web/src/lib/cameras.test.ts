@@ -71,7 +71,7 @@ describe("loadCameras", () => {
     expect(res.isEmpty).toBe(true);
   });
 
-  it("falls back to demo fixtures when the API fails", async () => {
+  it("returns empty result when the API fails (no demo fixtures)", async () => {
     mockedGetCameras.mockResolvedValue({
       items: [],
       total: 0,
@@ -83,21 +83,10 @@ describe("loadCameras", () => {
     const res = await loadCameras({});
     expect(res.mode).toBe("demo-fallback");
     expect(res.isDemoFallback).toBe(true);
-    expect(res.cameras).toHaveLength(1);
-    expect(res.apiError).toContain("ECONNREFUSED");
-  });
-
-  it("filters demo fixtures by road", async () => {
-    mockedGetCameras.mockResolvedValue({
-      items: [],
-      total: 0,
-      limit: 50,
-      offset: 0,
-      mode: "demo-fallback",
-    });
-    const res = await loadCameras({ road: "M-30" });
-    expect(res.cameras).toHaveLength(0);
+    expect(res.cameras).toEqual([]);
+    expect(res.total).toBe(0);
     expect(res.isEmpty).toBe(true);
+    expect(res.apiError).toContain("ECONNREFUSED");
   });
 
   it("preserves the feed imageUrl for hotlink display", async () => {

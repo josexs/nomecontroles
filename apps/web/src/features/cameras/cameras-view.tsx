@@ -272,17 +272,13 @@ export function CamerasView({ query, road, status, selectedId, view, cameras, to
             Cámaras de tráfico
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-text-secondary sm:text-[15px]">
-            {isDemo
-              ? "Explora el catálogo de cámaras por carretera, provincia o estado. La conexión a imágenes reales se activará solo con fuentes validadas y permisos confirmados."
-              : "Catálogo de cámaras DGT (metadatos normalizados vía backend). Imágenes cargadas directamente desde DGT, sin almacenamiento."}
+Catálogo de cámaras DGT (metadatos normalizados vía backend). Imágenes cargadas directamente desde DGT, sin almacenamiento.
           </p>
         </div>
         <div className="flex items-center gap-2 text-xs text-text-secondary">
           <Clock className="h-3.5 w-3.5" aria-hidden="true" />
           <span>
-            {isDemo ? (
-              <>Catálogo de demostración</>
-            ) : primarySource?.lastSuccessAt ? (
+            {primarySource?.lastSuccessAt ? (
               <>Última lectura fuente: {formatDate(primarySource.lastSuccessAt)}</>
             ) : (
               <>Estado de fuente: sin lectura registrada</>
@@ -292,12 +288,17 @@ export function CamerasView({ query, road, status, selectedId, view, cameras, to
       </div>
 
       {isDemo ? (
-        <DemoDataBanner message="Backend no disponible. Se muestran fichas de demostración claramente identificadas. No representan cámaras reales en vivo." />
+        <div className="flex items-start gap-3 rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+          <span>
+            <span className="font-medium text-text-primary">Fuente no disponible:</span>{" "}no se pudieron cargar las cámaras desde la API en este momento.
+          </span>
+        </div>
       ) : (
         <div className="flex items-start gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm text-text-secondary">
           <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden="true" />
           <span>
-            <span className="font-medium text-text-primary">Fuente conectada (desarrollo):</span>{" "}
+            <span className="font-medium text-text-primary">Fuente conectada:</span>{" "}
             DGT DATEX2 v3.7 vía backend. {total} cámaras en catálogo. Imágenes en directo desde DGT (hotlink).
           </span>
         </div>
@@ -609,10 +610,7 @@ export function CamerasView({ query, road, status, selectedId, view, cameras, to
                       </div>
                     </div>
                     <div className="rounded-lg border border-border-subtle bg-background/40 px-3 py-2.5 text-xs leading-relaxed text-text-secondary">
-                      <span className="font-medium text-text-primary">Nota:</span>{" "}
-                      {isDemo
-                        ? "esta ficha muestra la estructura prevista. La imagen real solo se mostrará cuando exista una fuente autorizada."
-                        : "imagen cargada directamente desde DGT (hotlink, sin almacenamiento). Si no carga, la fuente no la publica en este momento."}
+                      <span className="font-medium text-text-primary">Nota:</span>{" "}imagen cargada directamente desde DGT (hotlink, sin almacenamiento). Si no carga, la fuente no la publica en este momento.
                     </div>
                   </div>
                 </div>
@@ -620,18 +618,12 @@ export function CamerasView({ query, road, status, selectedId, view, cameras, to
             ) : (
               <div className="p-4 sm:p-5">
                 <p className="mb-4 text-sm text-text-secondary">
-                  {isDemo
-                    ? "Mosaico de ejemplo con las cámaras filtradas. Preparado para mostrar varias fuentes a la vez."
-                    : "Mosaico con las cámaras filtradas (imágenes directas desde DGT). El refresco automático solo actualiza imágenes visibles."}
+                  Mosaico con las cámaras filtradas (imágenes directas desde DGT). El refresco automático solo actualiza imágenes visibles.
                 </p>
                 {filtered.length === 0 ? (
                   <EmptyState
                     title="No hay cámaras para el mosaico"
-                    description={
-                      isDemo
-                        ? "Ajusta los filtros para ver cámaras de ejemplo."
-                        : "Ajusta los filtros o espera a la próxima lectura de la fuente."
-                    }
+                    description="Ajusta los filtros o espera a la próxima lectura de la fuente."
                   />
                 ) : (
                   <div className={cn(

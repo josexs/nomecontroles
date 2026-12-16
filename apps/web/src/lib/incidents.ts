@@ -1,4 +1,3 @@
-import { incidents as demoIncidents } from "@/data/demo";
 import { getIncidents, getSourceStatus, type IncidentsQuery, type IncidentsResult, type StatusResult, type SourceStatus, type DataMode } from "@/lib/api";
 import type { Incident } from "@/types/traffic";
 
@@ -24,35 +23,15 @@ export async function loadIncidents(query: IncidentsQuery = {}): Promise<Inciden
   const result: IncidentsResult = await getIncidents(query);
 
   if (result.mode === "demo-fallback") {
-    // Apply client-side-like filtering to demo fixtures so filters still feel functional.
-    let items = [...demoIncidents];
-    if (query.road) {
-      const r = query.road.toLowerCase();
-      items = items.filter((i) => i.road.toLowerCase().includes(r));
-    }
-    if (query.province) {
-      const p = query.province.toLowerCase();
-      items = items.filter((i) => (i.province || "").toLowerCase() === p);
-    }
-    if (query.category) items = items.filter((i) => i.category === query.category);
-    if (query.severity) items = items.filter((i) => i.severity === query.severity);
-    if (query.status) items = items.filter((i) => i.status === query.status);
-    // No lifecycle filtering on demo fixtures: they predate the lifecycle
-    // contract and carry no lifecycle value. Showing all of them (labeled
-    // demo) is more honest than filtering them out.
-    const total = items.length;
-    const offset = query.offset ?? 0;
-    const limit = query.limit ?? 50;
-    items = items.slice(offset, offset + limit);
     return {
-      incidents: items,
-      total,
-      limit,
-      offset,
+      incidents: [],
+      total: 0,
+      limit: query.limit ?? 50,
+      offset: query.offset ?? 0,
       mode: "demo-fallback",
       apiError: result.error,
       isDemoFallback: true,
-      isEmpty: items.length === 0,
+      isEmpty: true,
     };
   }
 

@@ -24,23 +24,23 @@ describe("loadIncidents", () => {
     expect(res.incidents).toEqual([]);
   });
 
-  it("falls back to demo fixtures when API fails and marks demo", async () => {
+  it("returns empty result when API fails (no demo fixtures)", async () => {
     mockedGetIncidents.mockResolvedValue({ items: [], total: 0, limit: 20, offset: 0, mode: "demo-fallback", error: "boom" });
     const res = await loadIncidents({ limit: 20, offset: 0 });
     expect(res.mode).toBe("demo-fallback");
     expect(res.isDemoFallback).toBe(true);
-    expect(res.incidents.length).toBeGreaterThan(0);
+    expect(res.incidents).toEqual([]);
+    expect(res.total).toBe(0);
+    expect(res.isEmpty).toBe(true);
     expect(res.apiError).toBe("boom");
-    // all demo fixtures should be demo freshness
-    expect(res.incidents.every((i) => i.freshness === "demo")).toBe(true);
   });
 
-  it("applies filters to demo fallback", async () => {
+  it("keeps empty fallback even when filters are provided", async () => {
     mockedGetIncidents.mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0, mode: "demo-fallback", error: "down" });
     const res = await loadIncidents({ road: "A-6", limit: 50, offset: 0 });
     expect(res.isDemoFallback).toBe(true);
-    expect(res.incidents.length).toBeGreaterThan(0);
-    expect(res.incidents.every((i) => i.road.toLowerCase().includes("a-6"))).toBe(true);
+    expect(res.incidents).toEqual([]);
+    expect(res.total).toBe(0);
   });
 
   it("forwards the lifecycle filter to the API in live mode", async () => {
@@ -49,12 +49,11 @@ describe("loadIncidents", () => {
     expect(mockedGetIncidents).toHaveBeenCalledWith({ lifecycle: "unseen", limit: 20, offset: 0 });
   });
 
-  it("ignores the lifecycle filter for demo fixtures (no lifecycle to match)", async () => {
+  it("returns empty fallback (no demo fixtures) even when lifecycle is requested", async () => {
     mockedGetIncidents.mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0, mode: "demo-fallback", error: "down" });
     const res = await loadIncidents({ lifecycle: "current", limit: 50, offset: 0 });
     expect(res.isDemoFallback).toBe(true);
-    // Demo fixtures predate the lifecycle contract: filtering them out would
-    // hide clearly-labeled demo data instead of real results.
-    expect(res.incidents.length).toBeGreaterThan(0);
+    expect(res.incidents).toEqual([]);
+    expect(res.total).toBe(0);
   });
 });

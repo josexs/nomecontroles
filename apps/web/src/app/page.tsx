@@ -37,7 +37,7 @@ export default async function HomePage() {
     loadIncidents({ limit: 50, offset: 0 }),
     loadSourceStatus(),
     loadAllSpeedControls(),
-    loadCameras({ limit: 1, offset: 0 }),
+    loadCameras({ limit: 4, offset: 0 }),
     loadIncidents({ status: "active", limit: 1, offset: 0 }),
     loadIncidents({ severity: "critical", limit: 1, offset: 0 }),
     loadIncidents({ severity: "moderate", limit: 1, offset: 0 }),
@@ -49,36 +49,39 @@ export default async function HomePage() {
   // Use API totals only when the corresponding count query succeeded in live mode.
   // A fallback/error on a totals query must not produce a misleading "real total".
   const liveTotals = incidentsData.mode === "live";
-  const liveCount = (d: { mode: string; total: number }) => liveTotals && d.mode === "live";
-  const demoCount = (d: { mode: string; total: number }) => !liveTotals && d.mode === "demo-fallback";
-  const pickCount = (d: { mode: string; total: number }) => (liveCount(d) || demoCount(d)) ? d.total : null;
+  const pickCount = (d: { mode: string; total: number }) => (liveTotals && d.mode === "live") ? d.total : null;
   const activeTotal = pickCount(activeIncidentsData);
   const severityTotals = {
     critical: pickCount(criticalData),
     moderate: pickCount(moderateData),
     minor: pickCount(minorData),
-    info: (liveCount(infoData) && liveCount(unknownData))
+    info: (liveTotals && infoData.mode === "live" && unknownData.mode === "live")
       ? infoData.total + unknownData.total
-      : (demoCount(infoData) && demoCount(unknownData) ? infoData.total + unknownData.total : null),
+      : null,
   };
+
+  const incidentsLive = incidentsData.mode === "live";
+  const camerasLive = camerasData.mode === "live";
 
   return (
     <DashboardView
-      incidents={incidentsData.incidents}
-      total={incidentsData.total}
+      incidents={incidentsLive ? incidentsData.incidents : []}
+      total={incidentsLive ? incidentsData.total : 0}
       activeTotal={activeTotal}
       severityTotals={severityTotals}
       mode={incidentsData.mode}
       sourceStatus={statusData.sources}
       error={incidentsData.apiError || statusData.apiError}
-      isEmpty={incidentsData.isEmpty}
+      isEmpty={!incidentsLive || incidentsData.isEmpty}
       controls={speedControlsData.controls}
       controlsTotal={speedControlsData.total}
       controlsMode={speedControlsData.mode}
       controlsError={speedControlsData.apiError}
       controlsPartial={speedControlsData.isPartial}
-      camerasTotal={camerasData.mode === "live" ? camerasData.total : null}
+      cameras={camerasLive ? camerasData.cameras : []}
+      camerasTotal={camerasLive ? camerasData.total : null}
       camerasMode={camerasData.mode}
+      camerasError={camerasData.apiError}
     />
   );
 }

@@ -1,4 +1,3 @@
-import { cameras as demoCameras } from "@/data/demo";
 import { getCameras, getSourceStatus, type CamerasQuery, type CamerasResult, type StatusResult, type SourceStatus, type DataMode } from "@/lib/api";
 import { formatKilometerPoint } from "@/lib/utils";
 import type { Camera } from "@/types/traffic";
@@ -36,29 +35,15 @@ export async function loadCameras(query: CamerasQuery = {}): Promise<CamerasView
   const result: CamerasResult = await getCameras(query);
 
   if (result.mode === "demo-fallback") {
-    // Keep demo fixtures searchable so filters still feel functional offline.
-    let items = [...demoCameras];
-    if (query.road) {
-      const r = query.road.toLowerCase();
-      items = items.filter((c) => c.road.toLowerCase().includes(r));
-    }
-    if (query.province) {
-      const p = query.province.toLowerCase();
-      items = items.filter((c) => (c.province || "").toLowerCase() === p);
-    }
-    const total = items.length;
-    const offset = query.offset ?? 0;
-    const limit = query.limit ?? 50;
-    items = items.slice(offset, offset + limit);
     return {
-      cameras: items,
-      total,
-      limit,
-      offset,
+      cameras: [],
+      total: 0,
+      limit: query.limit ?? 50,
+      offset: query.offset ?? 0,
       mode: "demo-fallback",
       apiError: result.error,
       isDemoFallback: true,
-      isEmpty: items.length === 0,
+      isEmpty: true,
     };
   }
 
