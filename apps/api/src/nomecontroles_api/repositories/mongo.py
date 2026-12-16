@@ -333,63 +333,6 @@ class MongoCameraRepository:
     def count(self) -> int:
         return self.col.count_documents({})
 
-    def purge_incidents(
-        self,
-        *,
-        now: datetime,
-        fresh_after_seconds: int,
-        unseen_retention_hours: int,
-        resolved_retention_hours: int,
-        batch_size: int = 500,
-        dry_run: bool = False,
-    ) -> dict[str, int]:
-        """Delete old unseen/resolved incidents safely (idempotent, batched).
-
-        Never deletes current incidents. Never deletes legacy records whose age
-        cannot be determined safely (missing observedAt/resolvedAt). Uses only
-        observedAt (for unseen) and resolvedAt (for resolved) — never updatedAt.
-        """
-        now = _dt(now) or datetime.now(timezone.utc)
-        fresh_cutoff = now - timedelta(seconds=int(fresh_after_seconds))
-        unseen_cutoff = now - timedelta(hours=int(unseen_retention_hours))
-        resolved_cutoff = now - timedelta(hours=int(resolved_retention_hours))
-
-        unseen_query = {
-            "resolvedAt": None,
-            "observedAt": {"$type": "date", "$lt": unseen_cutoff},
-            "$nor": [
-                {"status": "active", "observedAt": {"$gte": fresh_cutoff}},
-            ],
-        }
-        resolved_query = {
-            "resolvedAt": {"$type": "date", "$lt": resolved_cutoff},
-        }
-        # Only ids are needed; batch limit prevents mass operations.
-        stale_filter = {"$or": [unseen_query, resolved_query]}
-        cursor = self.col.find(stale_filter, {"_id": 1, "observedAt": 1, "resolvedAt": 1}).limit(max(1, int(batch_size)))
-        ids = [doc["_id"] for doc in cursor]
-        examined = len(ids)
-        # Classify for reporting (best-effort, same criteria).
-        # We re-count using the selected ids to avoid deleting outside the batch.
-        resolved_ids_filter = {"_id": {"$in": ids}, "resolvedAt": {"$type": "date", "$lt": resolved_cutoff}}
-        unresolved_ids_filter = {"_id": {"$in": ids}, "resolvedAt": None}
-        resolved_candidates = self.col.count_documents(resolved_ids_filter)
-        unseen_candidates = self.col.count_documents(unresolved_ids_filter)
-        deleted = 0
-        if not dry_run and ids:
-            # Re-apply eligibility filter at delete time to avoid a race where a
-            # document changed (e.g. re-observed/current again) after selection.
-            res = self.col.delete_many({"_id": {"$in": ids}, "$or": [unseen_query, resolved_query]})
-            deleted = int(res.deleted_count or 0)
-        return {
-            "examined": examined,
-            "eligible_unseen": unseen_candidates,
-            "eligible_resolved": resolved_candidates,
-            "deleted": deleted,
-            "dry_run": 1 if dry_run else 0,
-        }
-
-
 def _speed_control_doc(control: SpeedControl) -> dict[str, Any]:
     return control.model_dump(mode="python")
 
@@ -463,63 +406,6 @@ class MongoSpeedControlRepository:
 
     def count(self) -> int:
         return self.col.count_documents({})
-
-    def purge_incidents(
-        self,
-        *,
-        now: datetime,
-        fresh_after_seconds: int,
-        unseen_retention_hours: int,
-        resolved_retention_hours: int,
-        batch_size: int = 500,
-        dry_run: bool = False,
-    ) -> dict[str, int]:
-        """Delete old unseen/resolved incidents safely (idempotent, batched).
-
-        Never deletes current incidents. Never deletes legacy records whose age
-        cannot be determined safely (missing observedAt/resolvedAt). Uses only
-        observedAt (for unseen) and resolvedAt (for resolved) — never updatedAt.
-        """
-        now = _dt(now) or datetime.now(timezone.utc)
-        fresh_cutoff = now - timedelta(seconds=int(fresh_after_seconds))
-        unseen_cutoff = now - timedelta(hours=int(unseen_retention_hours))
-        resolved_cutoff = now - timedelta(hours=int(resolved_retention_hours))
-
-        unseen_query = {
-            "resolvedAt": None,
-            "observedAt": {"$type": "date", "$lt": unseen_cutoff},
-            "$nor": [
-                {"status": "active", "observedAt": {"$gte": fresh_cutoff}},
-            ],
-        }
-        resolved_query = {
-            "resolvedAt": {"$type": "date", "$lt": resolved_cutoff},
-        }
-        # Only ids are needed; batch limit prevents mass operations.
-        stale_filter = {"$or": [unseen_query, resolved_query]}
-        cursor = self.col.find(stale_filter, {"_id": 1, "observedAt": 1, "resolvedAt": 1}).limit(max(1, int(batch_size)))
-        ids = [doc["_id"] for doc in cursor]
-        examined = len(ids)
-        # Classify for reporting (best-effort, same criteria).
-        # We re-count using the selected ids to avoid deleting outside the batch.
-        resolved_ids_filter = {"_id": {"$in": ids}, "resolvedAt": {"$type": "date", "$lt": resolved_cutoff}}
-        unresolved_ids_filter = {"_id": {"$in": ids}, "resolvedAt": None}
-        resolved_candidates = self.col.count_documents(resolved_ids_filter)
-        unseen_candidates = self.col.count_documents(unresolved_ids_filter)
-        deleted = 0
-        if not dry_run and ids:
-            # Re-apply eligibility filter at delete time to avoid a race where a
-            # document changed (e.g. re-observed/current again) after selection.
-            res = self.col.delete_many({"_id": {"$in": ids}, "$or": [unseen_query, resolved_query]})
-            deleted = int(res.deleted_count or 0)
-        return {
-            "examined": examined,
-            "eligible_unseen": unseen_candidates,
-            "eligible_resolved": resolved_candidates,
-            "deleted": deleted,
-            "dry_run": 1 if dry_run else 0,
-        }
-
 
 class MongoSourceStatusRepository:
     def __init__(self, db):
