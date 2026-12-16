@@ -12,11 +12,10 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { Panel, PanelHeader, EmptyState } from "@/components/ui/panel";
-import { SeverityBadge, DemoDataBanner, CameraStatusBadge } from "@/components/ui/status";
+import { SeverityBadge, CameraStatusBadge } from "@/components/ui/status";
 import { cn, formatCategory } from "@/lib/utils";
-import { cameras } from "@/data/demo";
 import { formatSpeedControlKind, SPEED_CONTROLS_SOURCE_KEY } from "@/lib/speed-controls";
-import type { Incident, SpeedControl } from "@/types/traffic";
+import type { Incident, SpeedControl, Camera as CameraType } from "@/types/traffic";
 import type { SourceStatus, DataMode } from "@/lib/api";
 
 interface DashboardViewProps {
@@ -35,8 +34,10 @@ interface DashboardViewProps {
   controlsError?: string;
   /** True when the shown controls are real but the load failed partway. */
   controlsPartial: boolean;
+  cameras: CameraType[];
   camerasTotal: number | null;
   camerasMode: DataMode;
+  camerasError?: string;
 }
 
 function MetricCard({
@@ -93,8 +94,8 @@ function freshnessLabel(status: SourceStatus | undefined): { label: string; tone
   return { label: "No disponible", tone: "text-text-secondary" };
 }
 
-export function DashboardView({ incidents, total, activeTotal, severityTotals, mode, sourceStatus, error, isEmpty, controls, controlsTotal, controlsMode, controlsError, controlsPartial, camerasTotal, camerasMode }: DashboardViewProps) {
-  const isDemo = mode === "demo-fallback";
+export function DashboardView({ incidents, total, activeTotal, severityTotals, mode, sourceStatus, error, isEmpty, controls, controlsTotal, controlsMode, controlsError, controlsPartial, cameras, camerasTotal, camerasMode, camerasError }: DashboardViewProps) {
+  const incidentsLive = mode === "live";
   const primarySource = sourceStatus.find((s) => s.sourceKey === "dgt_incidents_v37") ?? sourceStatus[0];
   const controlsSource = sourceStatus.find((s) => s.sourceKey === SPEED_CONTROLS_SOURCE_KEY);
   const freshness = freshnessLabel(primarySource);
@@ -113,14 +114,14 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
       id: "active-incidents",
       label: "Incidencias activas",
       value: activeTotal === null ? "—" : String(activeTotal),
-      detail: isDemo ? "Muestra de demostración" : activeTotal === null ? `${total} incidencias totales en catálogo (total activo no disponible)` : `${total} incidencias totales en catálogo`,
+      detail: !incidentsLive ? "Datos no disponibles" : activeTotal === null ? `${total} incidencias totales en catálogo (total activo no disponible)` : `${total} incidencias totales en catálogo`,
       tone: (activeTotal ?? 0) > 0 ? "critical" : "success",
     },
     {
       id: "roads",
       label: "Carreteras (muestra)",
       value: String(roadsAffected),
-      detail: isDemo ? "Muestra de demostración" : `Calculado sobre ${incidents.length} incidencias recientes cargadas`,
+      detail: !incidentsLive ? "Datos no disponibles" : `Calculado sobre ${incidents.length} incidencias recientes cargadas`,
       tone: "brand",
     },
     {
@@ -163,20 +164,15 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
         </div>
       </div>
 
-      {isDemo ? (
-        <DemoDataBanner message="No se pudo obtener datos reales del backend. Se muestran fixtures de demostración claramente identificados (no son tráfico en vivo)." />
-      ) : (
-        <div className="flex items-start gap-3 rounded-lg border border-border bg-surface px-4 py-3" role="status">
-          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden="true" />
-          <div className="text-sm text-text-secondary">
-            <span className="font-medium text-text-primary">Fuente conectada (desarrollo):</span>{" "}
-            DGT DATEX2 v3.7 vía backend. Frescura: <span className={freshness.tone}>{freshness.label}</span>.
-            {primarySource?.lastSuccessAt && <span> Última lectura correcta: {formatDate(primarySource.lastSuccessAt)}.</span>}
-          </div>
+      <div className="flex items-start gap-3 rounded-lg border border-border bg-surface px-4 py-3" role="status">
+        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden="true" />
+        <div className="text-sm text-text-secondary">
+          <span className="font-medium text-text-primary">Fuentes conectadas:</span>{" "}incidencias, cámaras y controles publicados desde DGT/NAP vía backend. Frescura: <span className={freshness.tone}>{freshness.label}</span>.
+          {primarySource?.lastSuccessAt && <span> Última lectura correcta: {formatDate(primarySource.lastSuccessAt)}.</span>}
         </div>
-      )}
+      </div>
 
-      {error && !isDemo && (
+      {error && (
         <div className="flex items-start gap-3 rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
           <span>Aviso de fuente: {error}</span>
@@ -191,33 +187,33 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
                 Estado general
               </p>
               <h2 className="mt-1 font-display text-xl font-semibold tracking-tight text-text-primary sm:text-2xl">
-                {isDemo ? "Modo demostración (fallback)" : activeTotal === null ? "Incidencias en la red" : activeTotal > 0 ? "Incidencias activas en la red" : "Sin incidencias activas"}
+                {!incidentsLive ? "Datos no disponibles" : activeTotal === null ? "Incidencias en la red" : activeTotal > 0 ? "Incidencias activas en la red" : "Sin incidencias activas"}
               </h2>
             </div>
             <div className={cn(
               "inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm font-medium",
-              isDemo ? "border-warning/25 bg-warning/10 text-warning" : "border-success/25 bg-success/10 text-success",
+              incidentsLive ? "border-success/25 bg-success/10 text-success" : "border-warning/25 bg-warning/10 text-warning",
             )}>
-              <span className={cn("h-2 w-2 rounded-full", isDemo ? "bg-warning" : "bg-success")} aria-hidden="true" />
-              {isDemo ? "Fallback DEMO" : "Fuente DGT conectada"}
+              <span className={cn("h-2 w-2 rounded-full", incidentsLive ? "bg-success" : "bg-warning")} aria-hidden="true" />
+              {incidentsLive ? "Fuente DGT conectada" : "Fuente no disponible"}
             </div>
           </div>
           <p className="mt-3 max-w-3xl text-sm leading-relaxed text-text-secondary">
-            {isDemo
-              ? "El backend no respondió. Se muestran datos de ejemplo para no dejar la interfaz vacía. Esto no representa tráfico real."
-              : "Totales calculados desde la API (incidencias, cámaras y controles). La lista inferior muestra incidencias recientes como muestra. La cobertura DGT NAP excluye Cataluña y País Vasco."}
+            {incidentsLive
+              ? "Totales calculados desde la API (incidencias, cámaras y controles). La lista inferior muestra incidencias recientes como muestra. La cobertura DGT NAP excluye Cataluña y País Vasco."
+              : "No se pudieron cargar los datos de incidencias en este momento. Inténtalo de nuevo más tarde."}
           </p>
           <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-xs text-text-secondary">
             <span className="inline-flex items-center gap-1.5"><Clock className="h-3.5 w-3.5" aria-hidden="true" />Última actualización: {lastUpdated}</span>
-            <span className="inline-flex items-center gap-1.5"><ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />Fuente: {isDemo ? "Datos de demostración" : "DGT (NAP DATEX2 v3.7)"}</span>
+            <span className="inline-flex items-center gap-1.5"><ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />Fuente: {incidentsLive ? "DGT (NAP DATEX2 v3.7)" : "No disponible"}</span>
           </div>
         </div>
         <div className="grid grid-cols-2 gap-px bg-border sm:grid-cols-4">
           {[
-            { label: "Críticas (total)", value: isDemo ? String(incidents.filter((i) => i.severity === "critical").length) : (severityTotals.critical === null ? "—" : String(severityTotals.critical)), color: "text-critical" },
-            { label: "Moderadas (total)", value: isDemo ? String(incidents.filter((i) => i.severity === "moderate").length) : (severityTotals.moderate === null ? "—" : String(severityTotals.moderate)), color: "text-brand" },
-            { label: "Leves (total)", value: isDemo ? String(incidents.filter((i) => i.severity === "minor").length) : (severityTotals.minor === null ? "—" : String(severityTotals.minor)), color: "text-warning" },
-            { label: "Info/sin clasificar (total)", value: isDemo ? String(incidents.filter((i) => i.severity === "info" || i.severity === "unknown").length) : (severityTotals.info === null ? "—" : String(severityTotals.info)), color: "text-information" },
+            { label: "Críticas (total)", value: severityTotals.critical === null ? "—" : String(severityTotals.critical), color: "text-critical" },
+            { label: "Moderadas (total)", value: severityTotals.moderate === null ? "—" : String(severityTotals.moderate), color: "text-brand" },
+            { label: "Leves (total)", value: severityTotals.minor === null ? "—" : String(severityTotals.minor), color: "text-warning" },
+            { label: "Info/sin clasificar (total)", value: severityTotals.info === null ? "—" : String(severityTotals.info), color: "text-information" },
           ].map((item) => (
             <div key={item.label} className="bg-surface px-4 py-3 sm:px-5">
               <p className="text-xs text-text-secondary">{item.label}</p>
@@ -238,12 +234,12 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
           <Panel className="flex h-full flex-col">
             <PanelHeader
               title="Incidencias relevantes"
-              description={isDemo ? "Ejemplos de demostración (backend no disponible)." : `Muestra de ${incidents.length} incidencias recientes; total en catálogo: ${total}.` }
+              description={!incidentsLive ? "No se pudieron cargar incidencias." : `Muestra de ${incidents.length} incidencias recientes; total en catálogo: ${total}.` }
               action={{ label: "Ver mapa", href: "/mapa" }}
             />
             <div className="flex-1 divide-y divide-border">
               {isEmpty ? (
-                <EmptyState title="No hay incidencias para mostrar" description={isDemo ? "El backend no está disponible y no hay fixtures que mostrar." : "La fuente no ha devuelto incidencias activas o todavía no se ha ejecutado la ingesta."} />
+                <EmptyState title="No hay incidencias para mostrar" description={!incidentsLive ? "No se pudieron cargar incidencias desde la API." : "La fuente no ha devuelto incidencias o todavía no se ha ejecutado la ingesta."} />
               ) : (
                 incidents.slice(0, 6).map((incident) => (
                   <article key={incident.id} className="px-4 py-4 sm:px-5">
@@ -273,7 +269,7 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
             <div className="border-t border-border px-4 py-3 sm:px-5">
               <p className="text-xs text-text-secondary">
                 Mostrando {Math.min(incidents.length, 6)} incidencias recientes de {total} totales.{" "}
-                {isDemo ? <span className="text-warning">Datos de demostración.</span> : <span className="text-text-secondary">Fuente: DGT.</span>}
+                <span className="text-text-secondary">Fuente: DGT.</span>
               </p>
             </div>
           </Panel>
@@ -285,7 +281,7 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
               <div className="rounded-lg border border-border-subtle bg-background/40 p-4">
                 <p className="text-sm font-medium text-text-primary">Ir al mapa interactivo</p>
                 <p className="mt-1 text-sm text-text-secondary">
-                  El mapa muestra marcadores a partir de la geometría de incidencias (Point/LineString). {controlsLive ? "La capa de controles publicados está activa; la de cámaras sigue en modo demo." : "Las capas de cámaras/radares siguen en modo demo."}
+                  El mapa muestra incidencias, cámaras y controles publicados con datos reales de la API.
                 </p>
                 <Link href="/mapa" className="mt-4 inline-flex items-center gap-2 rounded-lg bg-brand px-4 py-2.5 text-sm font-semibold text-[#11161C] transition-colors hover:bg-brand-soft">
                   Abrir mapa <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -298,9 +294,9 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
             <div className="grid grid-cols-2 gap-2 p-3 sm:p-4">
               {[
                 { href: "/mapa", label: "Mapa", description: "Ver red y capas", icon: Map, color: "text-information", bg: "bg-information/10" },
-                { href: "/camaras", label: "Cámaras", description: "Catálogo (demo)", icon: Camera, color: "text-brand", bg: "bg-brand/10" },
-                { href: "/rutas", label: "Rutas", description: "Consulta (demo)", icon: Route, color: "text-success", bg: "bg-success/10" },
-                { href: "/nome-ai", label: "Nome AI", description: "Interfaz (demo)", icon: Bot, color: "text-text-primary", bg: "bg-surface-raised" },
+                { href: "/camaras", label: "Cámaras", description: "Catálogo DGT", icon: Camera, color: "text-brand", bg: "bg-brand/10" },
+                { href: "/rutas", label: "Rutas", description: "Planificar ruta", icon: Route, color: "text-success", bg: "bg-success/10" },
+                { href: "/nome-ai", label: "Nome AI", description: "Asistente", icon: Bot, color: "text-text-primary", bg: "bg-surface-raised" },
               ].map((action) => {
                 const Icon = action.icon;
                 return (
@@ -321,26 +317,32 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
       <div className="grid gap-5 lg:grid-cols-2 xl:grid-cols-12">
         <div className="xl:col-span-7">
           <Panel className="flex h-full flex-col">
-            <PanelHeader title="Cámaras destacadas" description="Sección en modo demo (fuente de cámaras no conectada)." action={{ label: "Ver todas", href: "/camaras" }} />
+            <PanelHeader title="Cámaras destacadas" description={camerasLive ? `Cámaras del catálogo DGT (${camerasTotal ?? cameras.length} en total).` : "No se pudieron cargar cámaras."} action={{ label: "Ver todas", href: "/camaras" }} />
+            {cameras.length === 0 ? (
+              <div className="p-4 sm:p-5">
+                <EmptyState title="No hay cámaras para mostrar" description={camerasLive ? "No hay cámaras disponibles en este momento." : (camerasError ? `No se pudieron cargar cámaras (${camerasError}).` : "No se pudieron cargar cámaras desde la API.")} />
+              </div>
+            ) : (
             <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 sm:p-5">
               {cameras.slice(0, 4).map((camera) => (
                 <Link key={camera.id} href={`/camaras?camara=${encodeURIComponent(camera.id)}`} className="group rounded-lg border border-border-subtle bg-background/30 p-3 transition-colors hover:border-border hover:bg-surface-raised/40">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <p className="truncate text-sm font-medium text-text-primary group-hover:text-brand">{camera.name}</p>
-                      <p className="mt-0.5 text-xs text-text-secondary">{camera.road} · {camera.province}</p>
+                      <p className="mt-0.5 text-xs text-text-secondary">{camera.road}{camera.province ? ` · ${camera.province}` : ""}</p>
                     </div>
                     <span className="shrink-0 rounded border border-border bg-surface-raised px-1.5 py-0.5 font-display text-[10px] font-semibold text-text-secondary">{camera.road}</span>
                   </div>
                   <div className="mt-3 flex items-center justify-between gap-2">
                     <CameraStatusBadge status={camera.status} />
-                    <span className="text-[11px] text-text-secondary">{camera.updatedAt}</span>
+                    <span className="text-[11px] text-text-secondary">{camera.updatedAt ?? ""}</span>
                   </div>
                 </Link>
               ))}
             </div>
+            )}
             <div className="mt-auto border-t border-border px-4 py-3 sm:px-5">
-              <p className="text-xs text-text-secondary">Catálogo de ejemplo. <span className="text-warning">Sin imágenes reales de cámaras.</span></p>
+              <p className="text-xs text-text-secondary">Fuente: DGT (catálogo de cámaras). Imágenes en directo al abrir cada cámara.</p>
             </div>
           </Panel>
         </div>
