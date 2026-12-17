@@ -217,9 +217,9 @@ export async function loadAllSpeedControls(maxItems = 2000, signal?: AbortSignal
 
 /** Human label for a device kind (matches the DGT device-set semantics). */
 export function formatSpeedControlKind(kind: SpeedControl["kind"] | string | null | undefined): string {
-  if (kind === "fixed") return "Fijo (cabina publicada)";
-  if (kind === "section") return "Tramo (velocidad media)";
-  return "Control publicado";
+  if (kind === "fixed") return "Radar fijo";
+  if (kind === "section") return "Tramo de velocidad media";
+  return "Elemento publicado";
 }
 
 /** Display name for a kilometre point; null when the source provides none. */

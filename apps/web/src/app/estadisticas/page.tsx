@@ -1,0 +1,118 @@
+import type { Metadata } from "next";
+import { StatsView } from "@/features/stats/stats-view";
+import { loadAllIncidentsForMap, loadSourceStatus } from "@/lib/incidents";
+import { loadAllCameras } from "@/lib/cameras";
+import { loadAllSpeedControls } from "@/lib/speed-controls";
+import { computeTrafficStats, type StatsDatasetMeta } from "@/lib/stats";
+import type { StatsMapPoint } from "@/features/stats/stats-map";
+
+export const metadata: Metadata = {
+  title: "Estadísticas del tráfico",
+  description:
+    "Estadísticas actuales de incidencias, cámaras, radares fijos y tramos de velocidad media en las carreteras de España. Datos oficiales DGT.",
+  alternates: { canonical: "/estadisticas" },
+};
+
+export const dynamic = "force-dynamic";
+
+function metaFromIncidents(d: Awaited<ReturnType<typeof loadAllIncidentsForMap>>): StatsDatasetMeta {
+  return {
+    total: d.total,
+    loaded: d.incidents.length,
+    isComplete: d.mode === "live" && !d.isTruncated && !d.apiError,
+    isPartial: d.mode === "demo-fallback" || d.isTruncated || Boolean(d.apiError && d.incidents.length > 0 && d.isTruncated),
+    isTruncated: d.isTruncated,
+    mode: d.mode,
+    error: d.apiError,
+  };
+}
+
+function metaFromCameras(d: Awaited<ReturnType<typeof loadAllCameras>>): StatsDatasetMeta {
+  return {
+    total: d.total,
+    loaded: d.cameras.length,
+    isComplete: d.mode === "live" && !d.isTruncated && !d.apiError,
+    isPartial: d.mode === "demo-fallback" || d.isTruncated || Boolean(d.apiError && d.cameras.length > 0 && d.isTruncated),
+    isTruncated: d.isTruncated,
+    mode: d.mode,
+    error: d.apiError,
+  };
+}
+
+function metaFromControls(d: Awaited<ReturnType<typeof loadAllSpeedControls>>): StatsDatasetMeta {
+  return {
+    total: d.total,
+    loaded: d.controls.length,
+    isComplete: d.mode === "live" && !d.isTruncated && !d.isPartial && !d.apiError,
+    isPartial: d.mode === "demo-fallback" || d.isTruncated || d.isPartial,
+    isTruncated: d.isTruncated,
+    mode: d.mode,
+    error: d.apiError,
+  };
+}
+
+function pointFromGeometry(geometry: { type?: string; coordinates?: unknown } | null | undefined): { lng: number; lat: number } | null {
+  if (!geometry || !geometry.type || !geometry.coordinates) return null;
+  if (geometry.type === "Point" && Array.isArray(geometry.coordinates) && geometry.coordinates.length >= 2) {
+    const [lng, lat] = geometry.coordinates as unknown[];
+    if (typeof lng === "number" && typeof lat === "number" && isFinite(lng) && isFinite(lat)) return { lng, lat };
+  }
+  if (geometry.type === "LineString" && Array.isArray(geometry.coordinates) && geometry.coordinates.length > 0) {
+    const first = geometry.coordinates[0] as unknown;
+    if (Array.isArray(first) && first.length >= 2 && typeof first[0] === "number" && typeof first[1] === "number") {
+      return { lng: first[0] as number, lat: first[1] as number };
+    }
+  }
+  return null;
+}
+
+export default async function EstadisticasPage() {
+  const [incidentsData, camerasData, controlsData, statusData] = await Promise.all([
+    loadAllIncidentsForMap(),
+    loadAllCameras(),
+    loadAllSpeedControls(),
+    loadSourceStatus(),
+  ]);
+
+  const stats = computeTrafficStats({
+    incidents: incidentsData.incidents,
+    incidentsMeta: metaFromIncidents(incidentsData),
+    cameras: camerasData.cameras,
+    camerasMeta: metaFromCameras(camerasData),
+    controls: controlsData.controls,
+    controlsMeta: metaFromControls(controlsData),
+  });
+
+  const mapPoints: StatsMapPoint[] = [];
+  for (const c of camerasData.cameras) {
+    const p = pointFromGeometry(c.geometry);
+    if (p) mapPoints.push({ id: c.id, kind: "cameras", lng: p.lng, lat: p.lat, label: c.name || c.road || "Cámara", province: c.province, road: c.road });
+  }
+  for (const c of controlsData.controls) {
+    const p = pointFromGeometry(c.geometry);
+    if (!p) continue;
+    mapPoints.push({
+      id: c.id,
+      kind: c.kind === "section" ? "radar_section" : "radar_fixed",
+      lng: p.lng,
+      lat: p.lat,
+      label: c.name || c.road || (c.kind === "section" ? "Tramo de velocidad media" : "Radar fijo"),
+      province: c.province,
+      road: c.road,
+    });
+  }
+  for (const i of incidentsData.incidents) {
+    const p = pointFromGeometry(i.geometry);
+    if (p) mapPoints.push({ id: i.id, kind: "incidents", lng: p.lng, lat: p.lat, label: i.road || i.title || "Incidencia", province: i.province, road: i.road });
+  }
+
+  return (
+    <StatsView
+      stats={stats}
+      generatedAt={new Date().toISOString()}
+      sourceStatus={statusData.sources}
+      sourceStatusError={statusData.apiError}
+      mapPoints={mapPoints}
+    />
+  );
+}

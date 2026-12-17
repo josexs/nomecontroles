@@ -1,18 +1,19 @@
 import type { Metadata } from "next";
 import { SpeedControlsView } from "@/features/speed-controls/speed-controls-view";
-import { loadAllSpeedControls, loadSpeedControlStatus } from "@/lib/speed-controls";
+import { loadAllSpeedControls } from "@/lib/speed-controls";
+import { loadSourceStatus } from "@/lib/incidents";
 
 export const metadata: Metadata = {
-  title: "Controles de velocidad publicados",
+  title: "Radares y tramos de vigilancia de velocidad",
   description:
-    "Catálogo de ubicaciones de control de velocidad publicadas oficialmente por la DGT: cabinas fijas y tramos de velocidad media. Busca por carretera, provincia o tipo.",
+    "Localizaciones de radares fijos y tramos de velocidad media publicados por la DGT. Busca por carretera, provincia o tipo.",
   alternates: {
     canonical: "/controles",
   },
   openGraph: {
-    title: "Controles de velocidad | Nomecontroles",
+    title: "Radares y tramos de velocidad | Nomecontroles",
     description:
-      "Explora las ubicaciones de control de velocidad publicadas por la DGT por carretera, provincia y tipo.",
+      "Explora radares fijos y tramos de velocidad media publicados por la DGT por carretera, provincia y tipo.",
     url: "/controles",
   },
 };
@@ -32,7 +33,7 @@ type PageProps = {
 export default async function ControlesPage({ searchParams }: PageProps) {
   const params = await searchParams;
 
-  const [data, statusData] = await Promise.all([loadAllSpeedControls(), loadSpeedControlStatus()]);
+  const [data, statusData] = await Promise.all([loadAllSpeedControls(), loadSourceStatus()]);
 
   const query = params.q ?? "";
   const road = params.carretera ?? "";

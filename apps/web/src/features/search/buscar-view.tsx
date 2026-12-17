@@ -21,7 +21,7 @@ import type { Camera, Incident, SpeedControl } from "@/types/traffic";
 const CATEGORY_META: Record<SearchCategory, { title: string; description: string }> = {
   incidents: { title: "Incidencias", description: "Tráfico en tiempo real (DGT)." },
   cameras: { title: "Cámaras", description: "Catálogo DGT con imagen directa." },
-  speedControls: { title: "Controles publicados", description: "Cabinas y tramos DGT (no son radares confirmados)." },
+  speedControls: { title: "Radares y tramos de velocidad", description: "Radares fijos y tramos de vigilancia publicados por la DGT." },
 };
 
 function formatDate(value: string | null | undefined): string {
@@ -191,7 +191,7 @@ export function BuscarView({ initialQuery }: { initialQuery: string }) {
           Buscar en Nomecontroles
         </h1>
         <p className="mt-2 max-w-2xl text-sm leading-relaxed text-text-secondary sm:text-[15px]">
-          Incidencias, cámaras y controles publicados oficialmente. Solo datos reales del backend; sin backend no hay resultados.
+          Incidencias, cámaras y radares/tramos publicados oficialmente. Solo datos reales del backend; sin backend no hay resultados.
         </p>
       </div>
 
@@ -290,7 +290,7 @@ export function BuscarView({ initialQuery }: { initialQuery: string }) {
               {results.speedControls.mode === "live" && (
                 <SectionShell category="speedControls" count={results.speedControls.items.length} total={results.speedControls.total} action={{ label: "Ver en controles", href: `/controles?q=${encodeURIComponent(q)}` }}>
                   {results.speedControls.items.length === 0 ? (
-                    <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Sin controles publicados para este texto.</p>
+                    <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Sin radares ni tramos de velocidad media para este texto.</p>
                   ) : (
                     <div className="divide-y divide-border">
                       {results.speedControls.items.map((control) => <SpeedControlRow key={control.id} control={control} />)}

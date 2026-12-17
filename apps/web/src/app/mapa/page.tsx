@@ -7,14 +7,14 @@ import { loadAllIncidentsForMap, loadSourceStatus } from "@/lib/incidents";
 export const metadata: Metadata = {
   title: "Mapa de tráfico",
   description:
-    "Mapa interactivo del tráfico en España con capas de incidencias, cámaras y radares. Integración técnica preparada con MapLibre GL JS.",
+    "Mapa interactivo del tráfico en España con capas de incidencias, cámaras y radares/tramos de velocidad. Integración técnica preparada con MapLibre GL JS.",
   alternates: {
     canonical: "/mapa",
   },
   openGraph: {
     title: "Mapa de tráfico | Nomecontroles",
     description:
-      "Visualiza incidencias, cámaras y controles publicados sobre un mapa interactivo.",
+      "Visualiza incidencias, cámaras y radares/tramos de velocidad publicados sobre un mapa interactivo.",
     url: "/mapa",
   },
 };

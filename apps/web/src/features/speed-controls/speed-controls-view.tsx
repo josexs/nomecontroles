@@ -69,14 +69,12 @@ export function SpeedControlsView({ query, road, province, kind, selectedId, con
     <div className="mx-auto max-w-[1600px] space-y-5 px-4 py-5 sm:px-6 sm:py-6">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-brand">Controles publicados</p>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-brand">Radares DGT</p>
           <h1 className="mt-2 font-display text-2xl font-semibold tracking-tight text-text-primary sm:text-3xl">
-            Radares y tramos de la DGT
+            Radares y tramos de vigilancia de velocidad
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-text-secondary sm:text-[15px]">
-            Ubicaciones de control de velocidad publicadas oficialmente por la DGT (cabinas fijas y tramos de
-            velocidad media). Una cabina publicada no confirma un radar instalado o activo, y la fuente no incluye
-            límites de velocidad.
+            Localizaciones de radares fijos y tramos de velocidad media publicados por la DGT. La fuente publica ubicación y tipo; no confirma equipos instalados, actividad operativa ni límites de velocidad.
           </p>
         </div>
         <div className="flex items-center gap-2 text-xs text-text-secondary">
@@ -110,7 +108,7 @@ export function SpeedControlsView({ query, road, province, kind, selectedId, con
           )}
           <span>
             {sourceFreshness.isStale ? "Datos pueden estar desactualizados. " : sourceFreshness.isUnavailable ? "Estado de fuente no disponible. " : ""}
-            Catálogo oficial DGT ({total} ubicaciones publicadas{filtered.length !== controls.length ? `, ${filtered.length} en vista` : ""}: {fixed} fijas · {sections} tramos).
+            Catálogo oficial DGT ({total} elementos publicados{filtered.length !== controls.length ? `, ${filtered.length} en vista` : ""}: {fixed} radares fijos · {sections} tramos de velocidad media).
             Frescura: <span className={radarsFreshness.live ? "text-success" : radarsFreshness.stale ? "text-warning" : "text-text-secondary"}>{radarsFreshness.label}</span>.
             {lastCorrect ? <> Última lectura correcta: {lastCorrect}.</> : sourceFreshness.isUnavailable ? <> No se confirma una lectura correcta reciente.</> : null}
           </span>
@@ -127,7 +125,7 @@ export function SpeedControlsView({ query, road, province, kind, selectedId, con
       <div className="grid gap-5 xl:grid-cols-12">
         <div className="space-y-5 xl:col-span-4">
           <Panel>
-            <PanelHeader title="Filtros" description="Busca por texto, carretera, provincia o tipo." />
+            <PanelHeader title="Filtros" description="Busca por texto, carretera, provincia o tipo (radar fijo / tramo de velocidad media)." />
             <form action="/controles" method="get" className="space-y-3 p-4 sm:p-5">
               <label className="block">
                 <span className="mb-1 block text-sm font-medium text-text-primary">Búsqueda</span>
@@ -145,8 +143,8 @@ export function SpeedControlsView({ query, road, province, kind, selectedId, con
                 <label className="block">
                   <span className="mb-1 block text-xs text-text-secondary">Tipo</span>
                   <select name="tipo" defaultValue={kind} className="h-10 w-full rounded-lg border border-border bg-background/50 px-2 text-xs text-text-primary focus:border-brand/60 focus:outline-none">
-                    <option value="">Fijos + tramos</option>
-                    <option value="fixed">Fijos (cabinas)</option>
+                    <option value="">Radares fijos y tramos de velocidad media</option>
+                    <option value="fixed">Radares fijos</option>
                     <option value="section">Tramos</option>
                   </select>
                 </label>
@@ -174,7 +172,7 @@ export function SpeedControlsView({ query, road, province, kind, selectedId, con
 
           {selected && !isDemo && (
             <Panel className="border-brand/25">
-              <PanelHeader title="Ficha de control" description={formatSpeedControlKind(selected.kind)} />
+              <PanelHeader title="Ficha del elemento" description={formatSpeedControlKind(selected.kind)} />
               <div className="space-y-3 p-4 sm:p-5">
                 <div className="flex items-center gap-2">
                   <span
@@ -198,11 +196,11 @@ export function SpeedControlsView({ query, road, province, kind, selectedId, con
                   <div className="flex justify-between gap-2"><dt className="text-text-secondary">Publicación origen</dt><dd className="text-right text-text-primary">{formatDate(selected.feedPublicationTime)}</dd></div>
                   <div className="flex justify-between gap-2"><dt className="text-text-secondary">Observada por Nomecontroles</dt><dd className="text-right text-text-primary">{formatDate(selected.observedAt)}</dd></div>
                 </dl>
-                <FreshnessLabel freshness={selected.freshness} updatedAt={selected.observedAt ?? ""} sourceName={selected.source.name} />
+                <FreshnessLabel freshness={selected.freshness} updatedAt={selected.observedAt ?? ""} sourceName="DGT (radares fijos y tramos de velocidad media)" />
                 <p className="text-[11px] leading-relaxed text-text-secondary">
                   {selected.kind === "section"
-                    ? "Tramo de velocidad media publicado por la DGT."
-                    : "Cabina de cinemómetro publicada por la DGT. No confirma que haya un radar instalado o activo en este punto."}
+                    ? "Tramo de velocidad media publicado por la DGT (conjunto DATEX2 CinemometrosVelocidadMedia). La publicación no confirma equipos instalados ni actividad operativa."
+                    : "Localización de radar fijo publicada por la DGT. La publicación no confirma actividad operativa."}
                 </p>
                 <Link href={`/mapa?capa=radares`} className="inline-flex items-center gap-1 text-sm font-medium text-brand hover:text-brand-soft">
                   Ver en el mapa <ChevronRight className="h-4 w-4" aria-hidden="true" />
@@ -215,11 +213,11 @@ export function SpeedControlsView({ query, road, province, kind, selectedId, con
         <div className="xl:col-span-8">
           <Panel className="flex h-full flex-col">
             <PanelHeader
-              title={isDemo ? "Catálogo no disponible" : partial ? `Carga parcial: ${controls.length} de ${total} publicadas` : `Ubicaciones publicadas (${filtered.length})`}
-              description={isDemo ? "Sin backend no hay datos que mostrar." : "Fuente: DGT (NAP DATEX2). Sin límites de velocidad publicados."}
+              title={isDemo ? "Catálogo no disponible" : partial ? `Carga parcial: ${controls.length} de ${total} publicados` : `Radares y tramos publicados (${filtered.length})`}
+              description={isDemo ? "Sin backend no hay datos que mostrar." : "Fuente: DGT (NAP DATEX2). Localizaciones publicadas; sin límites de velocidad."}
             />
             {isDemo ? (
-              <EmptyState title="Sin conexión con el backend" description="El catálogo de controles publicados solo existe con datos oficiales. No mostramos ubicaciones inventadas." />
+              <EmptyState title="Sin conexión con el backend" description="El catálogo de radares y tramos de velocidad solo existe con datos oficiales. No mostramos ubicaciones inventadas." />
             ) : filtered.length === 0 ? (
               <EmptyState title="Sin resultados" description="Ninguna ubicación publicada coincide con los filtros. Prueba a ampliar la búsqueda." />
             ) : (
@@ -260,8 +258,7 @@ export function SpeedControlsView({ query, road, province, kind, selectedId, con
       </div>
 
       <p className="pb-2 text-center text-xs text-text-secondary">
-        Ubicaciones publicadas oficialmente por la DGT. No incluyen controles operativos policiales ni predicciones.
-        Sigue siempre la señalización oficial.
+        Localizaciones publicadas oficialmente por la DGT (radares fijos y tramos de velocidad media). No incluyen otros dispositivos ni controles operativos no publicados. Sigue siempre la señalización oficial.
       </p>
     </div>
   );

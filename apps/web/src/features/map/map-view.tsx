@@ -892,11 +892,11 @@ export function MapView(initial: MapViewProps) {
                         <div className="flex justify-between gap-2"><dt className="text-text-secondary">Publicación origen</dt><dd className="text-right text-text-primary">{formatDate(selectedRadar.feedPublicationTime)}</dd></div>
                         <div className="flex justify-between gap-2"><dt className="text-text-secondary">Observada por Nomecontroles</dt><dd className="text-right text-text-primary">{formatDate(selectedRadar.observedAt)}</dd></div>
                       </dl>
-                      <FreshnessLabel freshness={selectedRadar.freshness} updatedAt={selectedRadar.observedAt ?? ""} sourceName={selectedRadar.source.name} />
+                      <FreshnessLabel freshness={selectedRadar.freshness} updatedAt={selectedRadar.observedAt ?? ""} sourceName="DGT (radares fijos y tramos de velocidad media)" />
                       <p className="text-[11px] leading-relaxed text-text-secondary">
                         {selectedRadar.kind === "section"
-                          ? "Tramo de velocidad media publicado por la DGT (inicio–fin aproximados por los extremos del segmento)."
-                          : "Cabina de cinemómetro publicada por la DGT. No confirma que haya un radar instalado o activo en este punto."}
+                          ? "Tramo de velocidad media publicado por la DGT (conjunto DATEX2 CinemometrosVelocidadMedia). Inicio y fin aproximados según el segmento publicado. La publicación no confirma equipos instalados ni actividad operativa."
+                          : "Localización de radar fijo publicada por la DGT. La publicación no confirma actividad operativa."}
                         {" "}La DGT no publica límites de velocidad en esta fuente.
                       </p>
                       <Link href="/controles" className="inline-flex items-center gap-1 text-sm font-medium text-brand hover:text-brand-soft">
@@ -920,7 +920,7 @@ export function MapView(initial: MapViewProps) {
               {[
                 { key: "incidents" as const, label: "Incidencias", count: incidentCollection.features.length, icon: AlertTriangle, color: "text-brand", note: isDemo ? "no disponible" : "DGT" },
                 { key: "cameras" as const, label: "Cámaras", count: cameraCollection.features.length, icon: Camera, color: "text-information", note: camerasMode === "demo-fallback" ? "demo" : "backend" },
-                { key: "radars" as const, label: "Controles de velocidad", count: speedControlCollection.features.length, icon: Radar, color: "text-[#A78BFA]", note: speedControlsMode === "demo-fallback" ? "sin backend" : speedControlsPartial ? "backend (parcial)" : "backend" },
+                { key: "radars" as const, label: "Radares y tramos de velocidad", count: speedControlCollection.features.length, icon: Radar, color: "text-[#A78BFA]", note: speedControlsMode === "demo-fallback" ? "sin backend" : speedControlsPartial ? "backend (parcial)" : "backend" },
               ].map((layer) => {
                 const Icon = layer.icon;
                 const active = layers[layer.key];
@@ -1013,13 +1013,13 @@ export function MapView(initial: MapViewProps) {
                 </div>
               </div>
               <div>
-                <p className="mb-1.5 text-xs font-semibold uppercase tracking-[0.1em] text-text-secondary">Controles de velocidad</p>
+                <p className="mb-1.5 text-xs font-semibold uppercase tracking-[0.1em] text-text-secondary">Radares y tramos de velocidad</p>
                 <div className="grid grid-cols-2 gap-2">
                   <label className="block">
                     <span className="mb-1 block text-[11px] text-text-secondary">Tipo</span>
                     <select className={selectClass} value={speedControlFilter.kind ?? ""} onChange={(e) => setSpeedControlFilter((f) => ({ ...f, kind: (e.target.value || undefined) as SpeedControlMapFilter["kind"] }))}>
                       <option value="">Fijos + tramos</option>
-                      <option value="fixed">Fijos (cabinas)</option>
+                      <option value="fixed">Radares fijos</option>
                       <option value="section">Tramos</option>
                     </select>
                   </label>

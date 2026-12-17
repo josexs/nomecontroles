@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { CamerasView } from "@/features/cameras/cameras-view";
-import { loadAllCameras, loadCameraStatus } from "@/lib/cameras";
+import { loadAllCameras } from "@/lib/cameras";
+import { loadSourceStatus } from "@/lib/incidents";
 
 export const metadata: Metadata = {
   title: "Cámaras de tráfico",
@@ -33,7 +34,7 @@ type PageProps = {
 export default async function CamerasPage({ searchParams }: PageProps) {
   const params = await searchParams;
 
-  const [data, statusData] = await Promise.all([loadAllCameras(), loadCameraStatus()]);
+  const [data, statusData] = await Promise.all([loadAllCameras(), loadSourceStatus()]);
 
   return (
     <CamerasView
