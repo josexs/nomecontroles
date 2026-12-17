@@ -7,7 +7,7 @@ import { loadAllSpeedControls } from "@/lib/speed-controls";
 export const metadata: Metadata = {
   title: "Panel de tráfico en España",
   description:
-    "Consulta un resumen visual de incidencias, cámaras, rutas y radares publicados oficialmente en España.",
+    "Consulta un resumen visual de incidencias, cámaras, rutas y radares/tramos de vigilancia publicados oficialmente en España.",
   alternates: {
     canonical: "/",
   },

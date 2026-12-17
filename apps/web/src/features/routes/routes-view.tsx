@@ -575,14 +575,14 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
                 <Panel>
                   <PanelHeader
                     title={corridor.controls.availability.available ? `Controles próximos (${corridor.controls.matches.length})` : "Controles: no disponibles"}
-                    description="Cabinas y tramos publicados. No son radares confirmados."
+                    description="Radares fijos y tramos de velocidad media publicados por la DGT."
                   />
                   {!corridor.controls.availability.available ? (
                     <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Catálogo de controles no disponible{corridor.controls.availability.error ? `: ${corridor.controls.availability.error}` : ""}. No se puede concluir si hay elementos próximos.</p>
                   ) : corridor.controls.availability.partial ? (
                     <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Carga incompleta ({corridor.controls.matches.length} de {corridor.controls.availability.total} cargadas): puede haber más elementos próximos.</p>
                   ) : corridor.controls.matches.length === 0 ? (
-                    <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Sin controles publicados próximos al trazado.</p>
+                    <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Sin radares ni tramos de velocidad media próximos al trazado.</p>
                   ) : (
                     <ul className="divide-y divide-border">
                       {corridor.controls.matches.slice(0, 20).map(({ item: control, distanceM, point }) => (

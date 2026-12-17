@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Radio, CircleDot } from "lucide-react";
 import { SidebarNav, BottomNav } from "@/components/navigation/nav-links";
 import { GlobalSearch } from "@/components/layout/global-search";
+import { NavigationProgressProvider } from "@/components/navigation/navigation-progress";
 
 function BrandMark() {
   return (
@@ -15,7 +16,7 @@ function BrandMark() {
           Nomecontroles
         </span>
         <span className="mt-1 text-[10px] font-medium uppercase tracking-[0.18em] text-text-secondary">
-          Control de tráfico
+          Tráfico en España
         </span>
       </span>
     </Link>
@@ -24,6 +25,7 @@ function BrandMark() {
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   return (
+    <NavigationProgressProvider>
     <div className="min-h-screen bg-background text-text-primary">
       {/* Desktop sidebar */}
       <aside className="fixed inset-y-0 left-0 z-40 hidden w-[260px] flex-col border-r border-border bg-[#0F141A] md:flex">
@@ -91,5 +93,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <BottomNav />
     </div>
+    </NavigationProgressProvider>
   );
 }

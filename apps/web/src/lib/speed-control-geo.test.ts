@@ -60,11 +60,12 @@ describe("getSpeedControlMarkerPoint", () => {
 });
 
 describe("speed-control labels", () => {
-  it("distinguishes cabins from stretches without claiming active radars", () => {
-    expect(formatSpeedControlKind("fixed")).toMatch(/cabina/i);
-    expect(formatSpeedControlKind("fixed")).not.toMatch(/activo/i);
-    expect(formatSpeedControlKind("section")).toMatch(/tramo/i);
-    expect(formatSpeedControlKind("weird")).toBe("Control publicado");
+  it("labels fixed as radar fijo and section as tramo de velocidad media (no 'radar de tramo', no INVIVE)", () => {
+    expect(formatSpeedControlKind("fixed")).toBe("Radar fijo");
+    expect(formatSpeedControlKind("section")).toBe("Tramo de velocidad media");
+    expect(formatSpeedControlKind("section").toLowerCase()).not.toMatch(/radar de tramo|invive/);
+    expect(formatSpeedControlKind("fixed").toLowerCase()).not.toMatch(/control de tráfico|cabina/);
+    expect(formatSpeedControlKind("weird")).toBe("Elemento publicado");
   });
 
   it("normalizes backend records preserving province and kind", () => {

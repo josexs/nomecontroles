@@ -21,7 +21,7 @@ const suggestions = [
   "¿Hay incidencias en la A-6?",
   "¿Qué cámaras hay disponibles cerca de Valencia?",
   "¿Cómo está la salida de Madrid por la A-42?",
-  "¿Qué radares publicados hay en la A-1?",
+  "¿Qué radares fijos o tramos de velocidad media hay publicados en la A-1?",
 ];
 
 const initialMessages: Message[] = [
@@ -29,7 +29,7 @@ const initialMessages: Message[] = [
     id: "welcome",
     role: "assistant",
     content:
-      "Soy Nome AI, el asistente de Nomecontroles. Cuando esté conectado a fuentes validadas, podré responder con información de incidencias, cámaras, rutas y radares publicados, indicando siempre la fuente y la hora de actualización.\n\nTodavía no estoy conectado a fuentes de datos en tiempo real.",
+      "Soy Nome AI, el asistente de Nomecontroles. Cuando esté conectado a fuentes validadas, podré responder con información de incidencias, cámaras, rutas y radares/tramos de vigilancia publicados, indicando siempre la fuente y la hora de actualización.\n\nTodavía no estoy conectado a fuentes de datos en tiempo real.",
     meta: {
       source: "Sistema Nome AI",
       updatedAt: "Sin datos en tiempo real",

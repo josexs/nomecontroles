@@ -11,7 +11,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: "Búsqueda global | Nomecontroles",
     description:
-      "Localiza incidencias, cámaras y controles publicados con resultados agrupados y acceso a detalle y mapa.",
+      "Localiza incidencias, cámaras y radares/tramos de velocidad publicados con resultados agrupados y acceso a detalle y mapa.",
     url: "/buscar",
   },
 };

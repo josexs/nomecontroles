@@ -62,6 +62,12 @@ body {
   outline-offset: 2px;
 }
 
+/* Top navigation progress bar */
+@keyframes nav-progress {
+  0% { transform: translateX(-120%); }
+  100% { transform: translateX(320%); }
+}
+
 /* Subtle scrollbar for desktop panels */
 .scrollbar-thin {
   scrollbar-width: thin;

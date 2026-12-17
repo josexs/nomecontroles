@@ -28,7 +28,7 @@ export const metadata: Metadata = {
     "tráfico España",
     "incidencias de tráfico",
     "cámaras de tráfico",
-    "radares DGT",
+    "radares DGT","tramos de velocidad media DGT",
     "estado de carreteras",
     "Nomecontroles",
   ],

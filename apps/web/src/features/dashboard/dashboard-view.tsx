@@ -117,11 +117,11 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
   const staleSources: string[] = [];
   if (describeSourceFreshness(primarySource?.freshness).isStale) staleSources.push("incidencias");
   if (describeSourceFreshness(camerasSource?.freshness).isStale) staleSources.push("cámaras");
-  if (describeSourceFreshness(controlsSource?.freshness).isStale) staleSources.push("controles publicados");
+  if (describeSourceFreshness(controlsSource?.freshness).isStale) staleSources.push("radares y tramos de velocidad");
   const unavailableSources: string[] = [];
   if (!incidentsLive || describeSourceFreshness(primarySource?.freshness).isUnavailable) unavailableSources.push("incidencias");
   if (!camerasLive || describeSourceFreshness(camerasSource?.freshness).isUnavailable) unavailableSources.push("cámaras");
-  if (!controlsLive || describeSourceFreshness(controlsSource?.freshness).isUnavailable) unavailableSources.push("controles publicados");
+  if (!controlsLive || describeSourceFreshness(controlsSource?.freshness).isUnavailable) unavailableSources.push("radares y tramos de velocidad");
 
   const metrics = [
     {
@@ -147,13 +147,13 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
     },
     {
       id: "radars-published",
-      label: "Controles publicados",
+      label: "Radares y tramos",
       value: controlsLive ? String(controlsTotal) : "—",
       detail: !controlsLive
         ? "Fuente oficial pendiente de integrar y validar"
         : controlsPartial
           ? `${controls.length} de ${controlsTotal} cargadas (carga parcial)`
-          : `${controls.filter((c) => c.kind === "fixed").length} cabinas fijas · ${controls.filter((c) => c.kind === "section").length} tramos publicados`,
+          : `${controls.filter((c) => c.kind === "fixed").length} radares fijos · ${controls.filter((c) => c.kind === "section").length} tramos de velocidad media publicados`,
       tone: controlsLive ? "brand" : "neutral",
     },
   ] as const;
@@ -169,7 +169,7 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
             Situación del tráfico en España
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-text-secondary sm:text-[15px]">
-            Vista general de incidencias, cámaras y controles publicados con datos de fuentes oficiales conectadas.
+            Vista general de incidencias, cámaras y radares/tramos de vigilancia publicados con datos de fuentes oficiales conectadas.
           </p>
         </div>
         <div className="flex items-center gap-2 text-xs text-text-secondary">
@@ -202,7 +202,7 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
                   ? "Datos pueden estar desactualizados:"
                   : "Estado de fuentes no disponible:"}
           </span>{" "}
-          incidencias (<span className={freshness.tone}>{freshness.label}</span>), cámaras (<span className={camerasFreshness.tone}>{camerasFreshness.label}</span>) y controles publicados (<span className={controlsFreshness.tone}>{controlsFreshness.label}</span>).
+          incidencias (<span className={freshness.tone}>{freshness.label}</span>), cámaras (<span className={camerasFreshness.tone}>{camerasFreshness.label}</span>) y radares/tramos (<span className={controlsFreshness.tone}>{controlsFreshness.label}</span>).
           {staleSources.length > 0 && (
             <span> Puede haber datos desactualizados en {staleSources.join(", ")}.</span>
           )}
@@ -336,7 +336,7 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
               <div className="rounded-lg border border-border-subtle bg-background/40 p-4">
                 <p className="text-sm font-medium text-text-primary">Ir al mapa interactivo</p>
                 <p className="mt-1 text-sm text-text-secondary">
-                  El mapa muestra incidencias, cámaras y controles publicados con datos reales de la API.
+                  El mapa muestra incidencias, cámaras y radares/tramos publicados con datos reales de la API.
                 </p>
                 <Link href="/mapa" className="mt-4 inline-flex items-center gap-2 rounded-lg bg-brand px-4 py-2.5 text-sm font-semibold text-[#11161C] transition-colors hover:bg-brand-soft">
                   Abrir mapa <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -403,7 +403,7 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
         </div>
         <div className="space-y-5 xl:col-span-5">
           <Panel className="flex h-full flex-col">
-            <PanelHeader title="Controles publicados" description={controlsLive ? `DGT · ${controlsTotal} ubicaciones publicadas.` : "Formato previsto. Sin integración oficial en esta fase."} action={{ label: "Ver catálogo", href: "/controles" }} />
+            <PanelHeader title="Radares y tramos de velocidad" description={controlsLive ? `DGT · ${controlsTotal} elementos publicados.` : "Formato previsto. Sin integración oficial en esta fase."} action={{ label: "Ver catálogo", href: "/controles" }} />
             <div className="divide-y divide-border">
               {(controlsLive ? controls.slice(0, 3) : []).map((control) => (
                 <div key={control.id} className="px-4 py-4 sm:px-5">
@@ -430,7 +430,7 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
                 {controlsLive && controlsPartial ? (
                   <><span className="font-medium text-warning">Carga parcial:</span> {controls.length} de {controlsTotal} ubicaciones ({controlsError ?? "fallo de carga"}). No es el catálogo completo.</>
                 ) : controlsLive ? (
-                  <>Fuente: DGT (NAP DATEX2) · frescura <span className={controlsFreshness.tone}>{controlsFreshness.label}</span>. Cabinas publicadas, no radares confirmados.</>
+                  <>Fuente: DGT (NAP DATEX2) · frescura <span className={controlsFreshness.tone}>{controlsFreshness.label}</span>. Radares fijos y tramos de velocidad media publicados.</>
                 ) : (
                   <><span className="font-medium text-warning">Aviso:</span> sin datos oficiales en esta fase.</>
                 )}
