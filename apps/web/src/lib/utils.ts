@@ -71,3 +71,20 @@ export function formatKilometerPoint(km: unknown): string | null {
   if (typeof km !== "number" || !Number.isFinite(km)) return null;
   return `km ${String(km).replace(".", ",")}`;
 }
+
+/**
+ * Decodes a URL path param for display. Decodes once; returns the original
+ * value when the input contains an invalid escape sequence.
+ *
+ * Next.js route params for this app arrive URL-encoded (e.g. `%3A`), so we
+ * decode once for human display. If the value has no percent-escapes, it is
+ * returned unchanged (avoids accidental over-decoding).
+ */
+export function safeDecodePathParam(value: string): string {
+  if (!/%[0-9A-Fa-f]{2}/.test(value)) return value;
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}

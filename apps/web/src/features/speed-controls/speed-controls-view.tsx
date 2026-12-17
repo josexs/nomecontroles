@@ -1,9 +1,10 @@
 import Link from "next/link";
-import { Filter, Gauge, MapPin, Clock, ShieldCheck, AlertTriangle, ChevronRight } from "lucide-react";
+import { Filter, Gauge, MapPin, Clock, ShieldCheck, AlertTriangle, ChevronRight, Info } from "lucide-react";
 import { Panel, PanelHeader, EmptyState } from "@/components/ui/panel";
 import { FreshnessLabel } from "@/components/ui/status";
 import { cn, formatCameraDirection, formatKilometerPoint } from "@/lib/utils";
 import { formatSpeedControlKind, getRadarsSource, describeRadarsFreshness, buildSpeedControlsHref } from "@/lib/speed-controls";
+import { describeSourceFreshness, formatFreshnessDate } from "@/lib/freshness";
 import type { SpeedControl } from "@/types/traffic";
 import type { DataMode, SourceStatus } from "@/lib/api";
 
@@ -39,6 +40,8 @@ export function SpeedControlsView({ query, road, province, kind, selectedId, con
   const isDemo = mode === "demo-fallback";
   const primarySource = getRadarsSource(sourceStatus);
   const radarsFreshness = describeRadarsFreshness(primarySource);
+  const sourceFreshness = describeSourceFreshness(primarySource?.freshness);
+  const lastCorrect = formatFreshnessDate(primarySource?.lastSuccessAt);
   const roads = Array.from(new Set(controls.map((c) => c.road))).sort();
   const provinces = Array.from(new Set(controls.map((c) => c.province).filter((p): p is string => !!p))).sort((a, b) =>
     a.localeCompare(b, "es"),
@@ -94,11 +97,22 @@ export function SpeedControlsView({ query, road, province, kind, selectedId, con
           </span>
         </div>
       ) : (
-        <div className="flex items-start gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm text-text-secondary">
-          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden="true" />
+        <div className={cn(
+          "flex items-start gap-3 rounded-lg border px-4 py-3 text-sm text-text-secondary",
+          sourceFreshness.isStale ? "border-warning/20 bg-warning/[0.06]" : "border-border bg-surface",
+        )}>
+          {sourceFreshness.isStale ? (
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+          ) : sourceFreshness.isUnavailable ? (
+            <Info className="mt-0.5 h-4 w-4 shrink-0 text-text-secondary" aria-hidden="true" />
+          ) : (
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden="true" />
+          )}
           <span>
+            {sourceFreshness.isStale ? "Datos pueden estar desactualizados. " : sourceFreshness.isUnavailable ? "Estado de fuente no disponible. " : ""}
             Catálogo oficial DGT ({total} ubicaciones publicadas{filtered.length !== controls.length ? `, ${filtered.length} en vista` : ""}: {fixed} fijas · {sections} tramos).
             Frescura: <span className={radarsFreshness.live ? "text-success" : radarsFreshness.stale ? "text-warning" : "text-text-secondary"}>{radarsFreshness.label}</span>.
+            {lastCorrect ? <> Última lectura correcta: {lastCorrect}.</> : sourceFreshness.isUnavailable ? <> No se confirma una lectura correcta reciente.</> : null}
           </span>
         </div>
       )}
