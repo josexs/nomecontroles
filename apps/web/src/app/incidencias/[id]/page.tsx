@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, MapPin, ShieldCheck, AlertTriangle } from "lucide-react";
+import { ArrowLeft, MapPin, ShieldCheck, AlertTriangle, Info } from "lucide-react";
 import { Panel } from "@/components/ui/panel";
 import { LifecycleBadge, SeverityBadge } from "@/components/ui/status";
 import { getIncidentById } from "@/lib/api";
-import { formatCategory, formatStatus } from "@/lib/utils";
+import { describeSourceFreshness } from "@/lib/freshness";
+import { formatCategory, formatStatus, cn, safeDecodePathParam } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -13,8 +14,9 @@ type PageProps = { params: Promise<{ id: string }> };
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { id } = await params;
+  const displayId = safeDecodePathParam(id);
   return {
-    title: `Incidencia ${id}`,
+    title: `Incidencia ${displayId}`,
     description: "Detalle de incidencia de tráfico en Nomecontroles.",
     alternates: { canonical: `/incidencias/${id}` },
   };
@@ -38,7 +40,7 @@ function Field({ label, value }: { label: string; value: string }) {
 
 export default async function IncidentDetailPage({ params }: PageProps) {
   const { id } = await params;
-  const decoded = decodeURIComponent(id);
+  const decoded = safeDecodePathParam(id);
 
   const result = await getIncidentById(decoded);
   // 404 from a reachable API means "does not exist".
@@ -79,10 +81,27 @@ export default async function IncidentDetailPage({ params }: PageProps) {
         <p className="mt-2 text-sm text-text-secondary">{incident.location || incident.province || "Ubicación no disponible"}</p>
       </div>
 
-      <div className="flex items-start gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm text-text-secondary">
-        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden="true" />
-        <span>Dato obtenido del backend (fuente DGT normalizada). Frescura: <span className="text-text-primary">{incident.freshness}</span>.</span>
-      </div>
+      {(() => {
+        const f = describeSourceFreshness(incident.freshness);
+        return (
+          <div className={cn(
+            "flex items-start gap-3 rounded-lg border px-4 py-3 text-sm text-text-secondary",
+            f.isStale ? "border-warning/20 bg-warning/[0.06]" : "border-border bg-surface",
+          )}>
+            {f.isStale ? (
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+            ) : f.isUnavailable ? (
+              <Info className="mt-0.5 h-4 w-4 shrink-0 text-text-secondary" aria-hidden="true" />
+            ) : (
+              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden="true" />
+            )}
+            <span>
+              Dato obtenido del backend (fuente DGT normalizada). Frescura: <span className={f.isStale ? "text-warning font-medium" : f.isUnavailable ? "text-text-secondary font-medium" : "text-text-primary font-medium"}>{f.label}</span>.
+              {f.isStale && " Puede estar desactualizado."}
+            </span>
+          </div>
+        );
+      })()}
 
       <Panel>
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-4 py-4 sm:px-5">

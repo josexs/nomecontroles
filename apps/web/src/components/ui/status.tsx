@@ -81,7 +81,7 @@ export function FreshnessLabel({
   const config: Record<FreshnessState, { label: string; className: string; icon: typeof Info }> = {
     demo: { label: "Demo", className: "text-warning", icon: Info },
     live: { label: "Actualizado", className: "text-success", icon: CheckCircle2 },
-    stale: { label: "Antiguo", className: "text-warning", icon: AlertTriangle },
+    stale: { label: "Desactualizado", className: "text-warning", icon: AlertTriangle },
     unavailable: { label: "No disponible", className: "text-text-secondary", icon: XCircle },
   };
   const c = config[freshness];
@@ -93,7 +93,7 @@ export function FreshnessLabel({
         {c.label}
       </span>
       <span>Fuente: {sourceName}</span>
-      <span>Actualización: {updatedAt}</span>
+      {updatedAt ? <span>Actualización: {updatedAt}</span> : null}
     </div>
   );
 }

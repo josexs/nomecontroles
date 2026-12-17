@@ -10,11 +10,13 @@ import {
   Radar,
   ShieldCheck,
   AlertTriangle,
+  Info,
 } from "lucide-react";
 import { Panel, PanelHeader, EmptyState } from "@/components/ui/panel";
 import { SeverityBadge, CameraStatusBadge } from "@/components/ui/status";
 import { cn, formatCategory } from "@/lib/utils";
 import { formatSpeedControlKind, SPEED_CONTROLS_SOURCE_KEY } from "@/lib/speed-controls";
+import { describeSourceFreshness, overallFreshness } from "@/lib/freshness";
 import type { Incident, SpeedControl, Camera as CameraType } from "@/types/traffic";
 import type { SourceStatus, DataMode } from "@/lib/api";
 
@@ -88,18 +90,20 @@ function formatDate(value: string | null | undefined): string {
 }
 
 function freshnessLabel(status: SourceStatus | undefined): { label: string; tone: string } {
-  if (!status) return { label: "No disponible", tone: "text-text-secondary" };
-  if (status.freshness === "live") return { label: "Actualizada", tone: "text-success" };
-  if (status.freshness === "stale") return { label: "Obsoleta", tone: "text-warning" };
-  return { label: "No disponible", tone: "text-text-secondary" };
+  const p = describeSourceFreshness(status?.freshness);
+  if (p.tone === "success") return { label: p.label, tone: "text-success" };
+  if (p.tone === "warning") return { label: p.label, tone: "text-warning" };
+  return { label: p.label, tone: "text-text-secondary" };
 }
 
 export function DashboardView({ incidents, total, activeTotal, severityTotals, mode, sourceStatus, error, isEmpty, controls, controlsTotal, controlsMode, controlsError, controlsPartial, cameras, camerasTotal, camerasMode, camerasError }: DashboardViewProps) {
   const incidentsLive = mode === "live";
   const primarySource = sourceStatus.find((s) => s.sourceKey === "dgt_incidents_v37") ?? sourceStatus[0];
+  const camerasSource = sourceStatus.find((s) => s.sourceKey === "dgt_cameras_v37");
   const controlsSource = sourceStatus.find((s) => s.sourceKey === SPEED_CONTROLS_SOURCE_KEY);
   const freshness = freshnessLabel(primarySource);
   const controlsFreshness = freshnessLabel(controlsSource);
+  const camerasFreshness = freshnessLabel(camerasSource);
   const controlsLive = controlsMode !== "demo-fallback";
 
   const roadsAffected = new Set(incidents.map((i) => i.road)).size;
@@ -108,6 +112,16 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
   const lastUpdated = primarySource?.lastSuccessAt
     ? formatDate(primarySource.lastSuccessAt)
     : (incidents[0]?.updatedAt ? formatDate(incidents[0].updatedAt) : "Sin datos");
+
+  const overall = overallFreshness([primarySource, camerasSource, controlsSource]);
+  const staleSources: string[] = [];
+  if (describeSourceFreshness(primarySource?.freshness).isStale) staleSources.push("incidencias");
+  if (describeSourceFreshness(camerasSource?.freshness).isStale) staleSources.push("cámaras");
+  if (describeSourceFreshness(controlsSource?.freshness).isStale) staleSources.push("controles publicados");
+  const unavailableSources: string[] = [];
+  if (!incidentsLive || describeSourceFreshness(primarySource?.freshness).isUnavailable) unavailableSources.push("incidencias");
+  if (!camerasLive || describeSourceFreshness(camerasSource?.freshness).isUnavailable) unavailableSources.push("cámaras");
+  if (!controlsLive || describeSourceFreshness(controlsSource?.freshness).isUnavailable) unavailableSources.push("controles publicados");
 
   const metrics = [
     {
@@ -164,11 +178,35 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
         </div>
       </div>
 
-      <div className="flex items-start gap-3 rounded-lg border border-border bg-surface px-4 py-3" role="status">
-        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden="true" />
+      <div
+        className={cn(
+          "flex items-start gap-3 rounded-lg border px-4 py-3",
+          overall === "live" ? "border-border bg-surface" : "border-warning/20 bg-warning/[0.06]",
+        )}
+        role="status"
+      >
+        {overall === "live" ? (
+          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden="true" />
+        ) : overall === "unavailable" ? (
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-text-secondary" aria-hidden="true" />
+        ) : (
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+        )}
         <div className="text-sm text-text-secondary">
-          <span className="font-medium text-text-primary">Fuentes conectadas:</span>{" "}incidencias, cámaras y controles publicados desde DGT/NAP vía backend. Frescura: <span className={freshness.tone}>{freshness.label}</span>.
-          {primarySource?.lastSuccessAt && <span> Última lectura correcta: {formatDate(primarySource.lastSuccessAt)}.</span>}
+          <span className="font-medium text-text-primary">
+            {overall === "live"
+              ? "Fuentes actualizadas:"
+              : overall === "mixed"
+                ? "Estado mixto de fuentes:"
+                : overall === "stale"
+                  ? "Datos pueden estar desactualizados:"
+                  : "Estado de fuentes no disponible:"}
+          </span>{" "}
+          incidencias (<span className={freshness.tone}>{freshness.label}</span>), cámaras (<span className={camerasFreshness.tone}>{camerasFreshness.label}</span>) y controles publicados (<span className={controlsFreshness.tone}>{controlsFreshness.label}</span>).
+          {staleSources.length > 0 && (
+            <span> Puede haber datos desactualizados en {staleSources.join(", ")}.</span>
+          )}
+          {primarySource?.lastSuccessAt && <span> Última lectura correcta (incidencias): {formatDate(primarySource.lastSuccessAt)}.</span>}
         </div>
       </div>
 
@@ -192,10 +230,27 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
             </div>
             <div className={cn(
               "inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm font-medium",
-              incidentsLive ? "border-success/25 bg-success/10 text-success" : "border-warning/25 bg-warning/10 text-warning",
+              !incidentsLive
+                ? "border-warning/25 bg-warning/10 text-warning"
+                : describeSourceFreshness(primarySource?.freshness).isStale
+                  ? "border-warning/25 bg-warning/10 text-warning"
+                  : describeSourceFreshness(primarySource?.freshness).isUnavailable
+                    ? "border-border bg-surface-raised text-text-secondary"
+                    : "border-success/25 bg-success/10 text-success",
             )}>
-              <span className={cn("h-2 w-2 rounded-full", incidentsLive ? "bg-success" : "bg-warning")} aria-hidden="true" />
-              {incidentsLive ? "Fuente DGT conectada" : "Fuente no disponible"}
+              <span className={cn(
+                "h-2 w-2 rounded-full",
+                !incidentsLive || describeSourceFreshness(primarySource?.freshness).isStale ? "bg-warning"
+                  : describeSourceFreshness(primarySource?.freshness).isUnavailable ? "bg-text-secondary"
+                  : "bg-success",
+              )} aria-hidden="true" />
+              {!incidentsLive
+                ? "Fuente no disponible"
+                : describeSourceFreshness(primarySource?.freshness).isStale
+                  ? "Datos desactualizados"
+                  : describeSourceFreshness(primarySource?.freshness).isUnavailable
+                    ? "Estado no disponible"
+                    : "Fuente DGT conectada"}
             </div>
           </div>
           <p className="mt-3 max-w-3xl text-sm leading-relaxed text-text-secondary">

@@ -1,8 +1,9 @@
 import Link from "next/link";
-import { AlertTriangle, Clock, MapPin, Filter, X, ChevronLeft, ChevronRight } from "lucide-react";
+import { AlertTriangle, Clock, MapPin, Filter, X, ChevronLeft, ChevronRight, Info } from "lucide-react";
 import { Panel, PanelHeader, EmptyState } from "@/components/ui/panel";
 import { LifecycleBadge, SeverityBadge } from "@/components/ui/status";
 import { formatCategory, formatStatus } from "@/lib/utils";
+import { describeSourceFreshness, formatFreshnessDate } from "@/lib/freshness";
 import type { Incident } from "@/types/traffic";
 import type { DataMode, SourceStatus } from "@/lib/api";
 
@@ -84,6 +85,8 @@ function ObservationLine({ incident }: { incident: Incident }) {
 export function IncidentsListView({ incidents, total, limit, offset, mode, isEmpty, error, query, sourceStatus }: Props) {
   const isUnavailable = mode === "demo-fallback";
   const primary = sourceStatus.find((s) => s.sourceKey === "dgt_incidents_v37") ?? sourceStatus[0];
+  const sourceFreshness = describeSourceFreshness(primary?.freshness);
+  const lastCorrect = formatFreshnessDate(primary?.lastSuccessAt);
   const hasFilters = !!(query.road || query.province || query.category || query.severity || query.status || (query.lifecycle && query.lifecycle !== "current"));
   const page = Math.floor(offset / limit) + 1;
   const totalPages = Math.max(1, Math.ceil(total / limit));
@@ -103,7 +106,8 @@ Datos normalizados desde DGT DATEX2 v3.7 (vía backend).
           </p>
         </div>
         <div className="text-xs text-text-secondary">
-          {primary?.lastSuccessAt ? <span>Última lectura fuente: {formatDate(primary.lastSuccessAt)}</span> : <span>Estado de fuente: {isUnavailable ? "no disponible" : "sin lectura registrada"}</span>}
+          {lastCorrect ? <span>Última lectura correcta: {lastCorrect}</span> : <span>Estado de fuente: {isUnavailable ? "no disponible" : "sin lectura correcta registrada"}</span>}
+          {!isUnavailable && <span className={sourceFreshness.tone === "warning" ? " text-warning" : sourceFreshness.tone === "success" ? " text-success" : ""}> · {sourceFreshness.label}</span>}
         </div>
       </div>
 
@@ -111,6 +115,21 @@ Datos normalizados desde DGT DATEX2 v3.7 (vía backend).
         <div className="flex items-start gap-3 rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
           <span>No se pudieron cargar las incidencias desde la API en este momento.</span>
+        </div>
+      )}
+      {!isUnavailable && sourceFreshness.isStale && (
+        <div className="flex items-start gap-3 rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary" role="status">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+          <span>
+            Los datos de incidencias pueden estar desactualizados.
+            {lastCorrect ? ` Última lectura correcta: ${lastCorrect}.` : " No hay hora de última lectura correcta."}
+          </span>
+        </div>
+      )}
+      {!isUnavailable && sourceFreshness.isUnavailable && !error && (
+        <div className="flex items-start gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm text-text-secondary" role="status">
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-text-secondary" aria-hidden="true" />
+          <span>No se confirma una lectura correcta reciente de incidencias.</span>
         </div>
       )}
       {error && !isUnavailable && (

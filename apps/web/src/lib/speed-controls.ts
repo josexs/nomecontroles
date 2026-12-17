@@ -51,7 +51,7 @@ export function getRadarsSource(sources: SourceStatus[]): SourceStatus | undefin
 export function describeRadarsFreshness(source: SourceStatus | undefined): { label: string; live: boolean; stale: boolean } {
   if (!source) return { label: "Estado de fuente no disponible", live: false, stale: false };
   if (source.freshness === "live") return { label: "Actualizada", live: true, stale: false };
-  if (source.freshness === "stale") return { label: "Obsoleta", live: false, stale: true };
+  if (source.freshness === "stale") return { label: "Desactualizada", live: false, stale: true };
   return { label: "Estado de fuente no disponible", live: false, stale: false };
 }
 

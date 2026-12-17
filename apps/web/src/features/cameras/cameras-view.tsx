@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Camera, Filter, Grid2X2, LayoutGrid, MapPin, Clock, ShieldCheck, AlertTriangle, RefreshCw, Pause, Play } from "lucide-react";
+import { Camera, Filter, Grid2X2, LayoutGrid, MapPin, Clock, ShieldCheck, AlertTriangle, RefreshCw, Pause, Play, Info } from "lucide-react";
 import { Panel, PanelHeader, EmptyState } from "@/components/ui/panel";
 import { CameraStatusBadge, FreshnessLabel } from "@/components/ui/status";
 import { CameraImage, type CameraImageStatus } from "@/components/ui/camera-image";
 import { cn, formatCameraStatus, formatCameraDirection } from "@/lib/utils";
+import { describeSourceFreshness, formatFreshnessDate } from "@/lib/freshness";
 import type { Camera as CameraType } from "@/types/traffic";
 import type { DataMode, SourceStatus } from "@/lib/api";
 
@@ -40,13 +41,6 @@ function matchesQuery(camera: CameraType, q: string) {
   return hay.includes(q.toLowerCase());
 }
 
-function formatDate(value: string | null | undefined): string {
-  if (!value) return "—";
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return value;
-  return d.toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" });
-}
-
 function formatClock(value: string | null | undefined): string {
   if (!value) return "—";
   const d = new Date(value);
@@ -72,6 +66,8 @@ function statusLabel(status: CameraImageStatus | undefined): string {
 export function CamerasView({ query, road, status, selectedId, view, cameras, total, mode, error, sourceStatus }: CamerasViewProps) {
   const isDemo = mode === "demo-fallback";
   const primarySource = sourceStatus.find((s) => s.sourceKey === "dgt_cameras_v37") ?? sourceStatus[0];
+  const sourceFreshness = describeSourceFreshness(primarySource?.freshness);
+  const lastCorrect = formatFreshnessDate(primarySource?.lastSuccessAt);
   const roads = Array.from(new Set(cameras.map((c) => c.road))).sort();
   const statuses = ["available", "unavailable", "unknown"] as const;
 
@@ -278,11 +274,8 @@ Catálogo de cámaras DGT (metadatos normalizados vía backend). Imágenes carga
         <div className="flex items-center gap-2 text-xs text-text-secondary">
           <Clock className="h-3.5 w-3.5" aria-hidden="true" />
           <span>
-            {primarySource?.lastSuccessAt ? (
-              <>Última lectura fuente: {formatDate(primarySource.lastSuccessAt)}</>
-            ) : (
-              <>Estado de fuente: sin lectura registrada</>
-            )}
+            {lastCorrect ? <>Última lectura correcta: {lastCorrect}</> : <>Estado de fuente: sin lectura correcta registrada</>}
+            {!isDemo && <span className={sourceFreshness.tone === "warning" ? " text-warning" : sourceFreshness.tone === "success" ? " text-success" : ""}> · {sourceFreshness.label}</span>}
           </span>
         </div>
       </div>
@@ -295,11 +288,24 @@ Catálogo de cámaras DGT (metadatos normalizados vía backend). Imágenes carga
           </span>
         </div>
       ) : (
-        <div className="flex items-start gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm text-text-secondary">
-          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden="true" />
+        <div className={cn(
+          "flex items-start gap-3 rounded-lg border px-4 py-3 text-sm text-text-secondary",
+          sourceFreshness.isStale ? "border-warning/20 bg-warning/[0.06]" : "border-border bg-surface",
+        )}>
+          {sourceFreshness.isStale ? (
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+          ) : sourceFreshness.isUnavailable ? (
+            <Info className="mt-0.5 h-4 w-4 shrink-0 text-text-secondary" aria-hidden="true" />
+          ) : (
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden="true" />
+          )}
           <span>
-            <span className="font-medium text-text-primary">Fuente conectada:</span>{" "}
+            <span className="font-medium text-text-primary">
+              {sourceFreshness.isStale ? "Datos pueden estar desactualizados:" : sourceFreshness.isUnavailable ? "Estado de fuente no disponible:" : "Fuente conectada:"}
+            </span>{" "}
             DGT DATEX2 v3.7 vía backend. {total} cámaras en catálogo. Imágenes en directo desde DGT (hotlink).
+            {sourceFreshness.isStale && (lastCorrect ? <> Última lectura correcta: {lastCorrect}.</> : <> No hay hora de última lectura correcta.</>)}
+            {sourceFreshness.isUnavailable && <> No se confirma una lectura correcta reciente.</>}
           </span>
         </div>
       )}

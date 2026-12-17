@@ -10,6 +10,7 @@ import { SeverityBadge, CameraStatusBadge, FreshnessLabel, LifecycleBadge } from
 import { CameraImage } from "@/components/ui/camera-image";
 import { cn, formatCategory, formatStatus, formatCameraDirection, formatKilometerPoint } from "@/lib/utils";
 import type { Incident } from "@/types/traffic";
+import { describeSourceFreshness, overallFreshness } from "@/lib/freshness";
 import { useLiveMapData, type LiveMapSnapshot } from "@/lib/use-live-map-data";
 import {
   buildCameraCollection,
@@ -172,6 +173,16 @@ export function MapView(initial: MapViewProps) {
   const usingDefaultStyle = !process.env.NEXT_PUBLIC_MAP_STYLE_URL;
   const isDemo = mode === "demo-fallback";
   const primary = sourceStatus.find((s) => s.sourceKey === "dgt_incidents_v37") ?? sourceStatus[0];
+  const camerasSource = sourceStatus.find((s) => s.sourceKey === "dgt_cameras_v37");
+  const radarsSource = sourceStatus.find((s) => s.sourceKey === "dgt_radars_v1");
+  const incidentsFreshness = describeSourceFreshness(primary?.freshness);
+  const camerasFreshness = describeSourceFreshness(camerasSource?.freshness);
+  const radarsFreshness = describeSourceFreshness(radarsSource?.freshness);
+  const mapOverall = overallFreshness([primary, camerasSource, radarsSource]);
+  const staleMapSources: string[] = [];
+  if (incidentsFreshness.isStale) staleMapSources.push("incidencias");
+  if (camerasFreshness.isStale) staleMapSources.push("cámaras");
+  if (radarsFreshness.isStale) staleMapSources.push("controles");
   /** Live records exist but a paged load failed: counts/lists are incomplete. */
   const speedControlsPartial =
     speedControlsMode !== "demo-fallback" && !!speedControlsError && speedControls.length > 0;
@@ -700,7 +711,11 @@ export function MapView(initial: MapViewProps) {
         </div>
         <div className="flex items-center gap-2 text-xs text-text-secondary">
           <LocateFixed className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>{isDemo ? "Fuente no disponible" : "Fuente DGT"}{primary?.lastSuccessAt ? ` · Actualizada ${formatDate(primary.lastSuccessAt)}` : ""}</span>
+          <span>
+            {isDemo
+              ? "Fuente no disponible"
+              : <>Fuente DGT · <span className={incidentsFreshness.tone === "warning" ? "text-warning" : incidentsFreshness.tone === "success" ? "text-success" : "text-text-secondary"}>{incidentsFreshness.label}</span>{primary?.lastSuccessAt ? ` · Última lectura correcta: ${formatDate(primary.lastSuccessAt)}` : ""}</>}
+          </span>
           <button
             type="button"
             onClick={refreshNow}
@@ -714,10 +729,25 @@ export function MapView(initial: MapViewProps) {
       </div>
 
       <p className="text-xs text-text-secondary" role="status">
-        Datos {lastUpdated ? `actualizados ${formatAgo(lastUpdated)}` : "pendientes de primera carga"}
+        Datos {lastUpdated ? `recargados ${formatAgo(lastUpdated)}` : "pendientes de primera carga"}
         {refreshing ? " · actualizando…" : ""}.
         {statusError && !isDemo ? ` Aviso: ${statusError}` : ""}
       </p>
+      {!isDemo && (mapOverall === "stale" || mapOverall === "mixed") && (
+        <div className="flex items-start gap-3 rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary" role="status">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+          <span>
+            Puede haber datos desactualizados{staleMapSources.length > 0 ? ` (${staleMapSources.join(", ")})` : ""}.
+            {primary?.lastSuccessAt ? ` Última lectura correcta de incidencias: ${formatDate(primary.lastSuccessAt)}.` : ""}
+          </span>
+        </div>
+      )}
+      {!isDemo && mapOverall === "unavailable" && (
+        <div className="flex items-start gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm text-text-secondary" role="status">
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-text-secondary" aria-hidden="true" />
+          <span>No se confirma una lectura correcta reciente de las fuentes.</span>
+        </div>
+      )}
 
       <div className="flex items-start gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm text-text-secondary">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-information" aria-hidden="true" />
@@ -781,7 +811,7 @@ export function MapView(initial: MapViewProps) {
                         <p className="text-sm font-medium text-text-primary">{selectedIncident.road} · {formatCategory(selectedIncident.category)}</p>
                       </div>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs text-text-secondary">{formatStatus(selectedIncident.status)} · {selectedIncident.freshness === "live" ? "Live" : "Stale"}</span>
+                        <span className="text-xs text-text-secondary">{formatStatus(selectedIncident.status)} · {selectedIncident.freshness === "live" ? "Actualizado" : selectedIncident.freshness === "stale" ? "Desactualizado" : "No disponible"}</span>
                         <div className="flex items-center gap-2">
                           {selectedIncident.lifecycle ? <LifecycleBadge lifecycle={selectedIncident.lifecycle} /> : null}
                           <SeverityBadge severity={selectedIncident.severity} />
@@ -846,7 +876,7 @@ export function MapView(initial: MapViewProps) {
                       </div>
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs text-text-secondary">{formatSpeedControlKind(selectedRadar.kind)}</span>
-                        <span className="text-xs text-text-secondary">{selectedRadar.freshness === "live" ? "Live" : "Stale"}</span>
+                        <span className="text-xs text-text-secondary">{selectedRadar.freshness === "live" ? "Actualizado" : selectedRadar.freshness === "stale" ? "Desactualizado" : "No disponible"}</span>
                       </div>
                       <dl className="space-y-1.5 text-xs">
                         <div className="flex justify-between gap-2"><dt className="text-text-secondary">Carretera</dt><dd className="text-right text-text-primary">{selectedRadar.road}</dd></div>

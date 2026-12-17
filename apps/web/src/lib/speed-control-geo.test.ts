@@ -149,7 +149,7 @@ describe("radars freshness attribution", () => {
 
   it("reports exclusively from dgt_radars_v1", () => {
     expect(describeRadarsFreshness(status("dgt_radars_v1", "live"))).toEqual({ label: "Actualizada", live: true, stale: false });
-    expect(describeRadarsFreshness(status("dgt_radars_v1", "stale"))).toEqual({ label: "Obsoleta", live: false, stale: true });
+    expect(describeRadarsFreshness(status("dgt_radars_v1", "stale"))).toEqual({ label: "Desactualizada", live: false, stale: true });
     expect(describeRadarsFreshness(status("dgt_radars_v1", "unavailable")).label).toBe("Estado de fuente no disponible");
     expect(describeRadarsFreshness(undefined).label).toBe("Estado de fuente no disponible");
   });
