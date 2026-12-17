@@ -83,13 +83,17 @@ class IngestionService:
         adapter: DGTDatex2IncidentAdapter,
         stale_after_seconds: int = 300,
         run_repo: Optional[IngestionRunRepository] = None,
+        coordination_lock: threading.Lock | None = None,
     ) -> None:
         self.incident_repo = incident_repo
         self.source_status_repo = source_status_repo
         self.adapter = adapter
         self.stale_after_seconds = stale_after_seconds
         self.run_repo = run_repo
-        self._lock = threading.Lock()
+        # Shared lock coordinates ingestion and purge for the same source.
+        # Using one lock makes the "is other running?" check and acquisition
+        # atomic (no TOCTOU window).
+        self._lock = coordination_lock or threading.Lock()
         self.last_run: IngestionRun | None = None
 
     def run_dgt_incidents_once(self, *, trigger: RunTrigger = "scheduled", run_id: str | None = None) -> SourceStatus:
