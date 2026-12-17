@@ -58,14 +58,13 @@ class IncidentPurgeService:
             return False, "source_status_missing"
         if src.lastRunStatus == "error":
             return False, "last_run_error"
-        if src.lastSuccessAt is None:
-            return False, "no_successful_ingestion"
         # If there was an error after the last success, be conservative.
         if src.lastErrorAt is not None and src.lastSuccessAt is not None and src.lastErrorAt > src.lastSuccessAt:
             return False, "error_after_last_success"
         # A stale/unavailable freshness means we have not observed the source
         # recently enough to trust absence-based lifecycle decisions. Do not
-        # purge on the basis of an old "ok" run alone.
+        # purge on the basis of an old "ok" run alone (and never purge without
+        # a successful observation).
         freshness = compute_freshness(
             last_success_at=src.lastSuccessAt,
             stale_after_seconds=src.staleAfterSeconds,
