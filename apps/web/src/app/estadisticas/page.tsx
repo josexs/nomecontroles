@@ -19,9 +19,18 @@ export const metadata: Metadata = {
     description:
       "Estadísticas de incidencias, cámaras, radares fijos y tramos de velocidad media en las carreteras de España a partir de datos oficiales publicados por la DGT.",
     url: "/estadisticas",
+    images: [
+      {
+        url: "/og-image.png",
+        width: 1200,
+        height: 630,
+        alt: "Nomecontroles — Información de tráfico en España",
+      },
+    ],
   },
   twitter: {
-    card: "summary",
+    card: "summary_large_image",
+    images: ["/og-image.png"],
     title: "Estadísticas del tráfico | Nomecontroles",
     description:
       "Estadísticas de incidencias, cámaras, radares fijos y tramos de velocidad media en las carreteras de España a partir de datos oficiales publicados por la DGT.",

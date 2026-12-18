@@ -19,9 +19,18 @@ export const metadata: Metadata = {
     description:
       "Visualiza incidencias, cámaras y radares y tramos de vigilancia de velocidad publicados sobre un mapa interactivo.",
     url: "/mapa",
+    images: [
+      {
+        url: "/og-image.png",
+        width: 1200,
+        height: 630,
+        alt: "Nomecontroles — Información de tráfico en España",
+      },
+    ],
   },
   twitter: {
-    card: "summary",
+    card: "summary_large_image",
+    images: ["/og-image.png"],
     title: "Mapa de tráfico | Nomecontroles",
     description:
       "Visualiza incidencias, cámaras y radares y tramos de vigilancia de velocidad publicados sobre un mapa interactivo.",

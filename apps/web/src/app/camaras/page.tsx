@@ -18,9 +18,18 @@ export const metadata: Metadata = {
     description:
       "Explora cámaras de tráfico en España por carretera y provincia a partir de datos publicados por la DGT.",
     url: "/camaras",
+    images: [
+      {
+        url: "/og-image.png",
+        width: 1200,
+        height: 630,
+        alt: "Nomecontroles — Información de tráfico en España",
+      },
+    ],
   },
   twitter: {
-    card: "summary",
+    card: "summary_large_image",
+    images: ["/og-image.png"],
     title: "Cámaras de tráfico | Nomecontroles",
     description:
       "Explora cámaras de tráfico en España por carretera y provincia a partir de datos publicados por la DGT.",

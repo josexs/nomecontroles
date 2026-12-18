@@ -16,6 +16,13 @@ const spaceGrotesk = Space_Grotesk({
   display: "swap",
 });
 
+const ogImage = {
+  url: "/og-image.png",
+  width: 1200,
+  height: 630,
+  alt: "Nomecontroles — Información de tráfico en España",
+} as const;
+
 export const metadata: Metadata = {
   metadataBase: new URL(siteConfig.url),
   title: {
@@ -42,11 +49,13 @@ export const metadata: Metadata = {
     siteName: siteConfig.name,
     title: "Nomecontroles",
     description: siteConfig.description,
+    images: [ogImage],
   },
   twitter: {
-    card: "summary",
+    card: "summary_large_image",
     title: "Nomecontroles",
     description: siteConfig.description,
+    images: [ogImage.url],
   },
   robots: {
     index: true,
@@ -54,8 +63,14 @@ export const metadata: Metadata = {
   },
   manifest: "/manifest.webmanifest",
   icons: {
-    icon: "/icon.svg",
-    shortcut: "/icon.svg",
+    icon: [
+      { url: "/favicon.ico", sizes: "48x48" },
+      { url: "/favicon-32x32.png", sizes: "32x32", type: "image/png" },
+      { url: "/favicon-16x16.png", sizes: "16x16", type: "image/png" },
+      { url: "/icon.svg", type: "image/svg+xml" },
+    ],
+    shortcut: "/favicon.ico",
+    apple: [{ url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
   },
   category: "transportation",
 };

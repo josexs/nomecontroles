@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Preview iconos Nomecontroles</title>
+<style>
+  body { margin:0; font-family: Inter, system-ui, sans-serif; background:#0B0E12; color:#F5F7FA; padding:32px; }
+  h1 { margin:0 0 8px; font-size:28px; }
+  p { color:#A7B0BA; }
+  .grid { display:flex; flex-wrap:wrap; gap:24px; align-items:flex-end; margin:24px 0 40px; }
+  .card { background:#141A21; border:1px solid #2a3440; border-radius:12px; padding:16px; text-align:center; }
+  .card img { display:block; margin:0 auto 10px; image-rendering:auto; }
+  .label { font-size:12px; color:#A7B0BA; }
+  .og { background:#141A21; border:1px solid #2a3440; border-radius:12px; padding:16px; display:inline-block; }
+  .og img { max-width:100%; height:auto; display:block; border-radius:6px; }
+  .checker { background-image: linear-gradient(45deg,#1c232c 25%,transparent 25%),linear-gradient(-45deg,#1c232c 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#1c232c 75%),linear-gradient(-45deg,transparent 75%,#1c232c 75%); background-size:20px 20px; background-position:0 0,0 10px,10px -10px,-10px 0; padding:16px; border-radius:8px; display:inline-block; }
+</style>
+</head>
+<body>
+  <h1>Nomecontroles — Preview de identidad</h1>
+  <p>Icono original (cono de tráfico español) + derivados. Revisión visual de tamaños.</p>
+  <div class="grid">
+    <div class="card"><div class="checker"><img src="/branding/cone-original.png" width="180" height="180" alt="Original" /></div><div class="label">Original (1254x1254)</div></div>
+    <div class="card"><img src="/icon-512.png" width="160" height="160" alt="512" /><div class="label">PWA 512x512</div></div>
+    <div class="card"><img src="/icon-192.png" width="96" height="96" alt="192" /><div class="label">PWA 192x192</div></div>
+    <div class="card"><img src="/apple-touch-icon.png" width="90" height="90" alt="180" /><div class="label">Apple Touch 180x180</div></div>
+    <div class="card"><img src="/favicon-32x32.png" width="32" height="32" alt="32" /><div class="label">Favicon 32x32</div></div>
+    <div class="card"><img src="/favicon-16x16.png" width="16" height="16" alt="16" /><div class="label">Favicon 16x16</div></div>
+  </div>
+  <h2>Open Graph (1200x630)</h2>
+  <div class="og"><img src="/og-image.png" width="900" alt="OG" /></div>
+</body>
+</html>

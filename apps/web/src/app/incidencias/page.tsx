@@ -13,9 +13,18 @@ export const metadata: Metadata = {
     title: "Incidencias de tráfico | Nomecontroles",
     description: "Listado de incidencias de tráfico en España con filtros por carretera, provincia, categoría, severidad y estado.",
     url: "/incidencias",
+    images: [
+      {
+        url: "/og-image.png",
+        width: 1200,
+        height: 630,
+        alt: "Nomecontroles — Información de tráfico en España",
+      },
+    ],
   },
   twitter: {
-    card: "summary",
+    card: "summary_large_image",
+    images: ["/og-image.png"],
     title: "Incidencias de tráfico | Nomecontroles",
     description: "Listado de incidencias de tráfico en España con filtros por carretera, provincia, categoría, severidad y estado.",
   },
