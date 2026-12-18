@@ -1,4 +1,4 @@
-import { getIncidents, getSourceStatus, type IncidentsQuery, type IncidentsResult, type StatusResult, type SourceStatus, type DataMode } from "@/lib/api";
+import { getIncidents, getSourceStatus, type IncidentsQuery, type IncidentsResult, type StatusResult, type SourceStatus, type DataMode, SSR_TIMEOUT_MS, isTransientTimeout } from "@/lib/api";
 import type { Incident } from "@/types/traffic";
 
 export interface IncidentsViewData {
@@ -46,8 +46,13 @@ export async function loadIncidents(query: IncidentsQuery = {}): Promise<Inciden
   };
 }
 
-export async function loadSourceStatus(): Promise<StatusViewData> {
-  const result: StatusResult = await getSourceStatus();
+export async function loadSourceStatus(options: { timeoutMs?: number; retryTransientTimeouts?: boolean } = {}): Promise<StatusViewData> {
+  const timeoutMs = options.timeoutMs ?? SSR_TIMEOUT_MS;
+  const retryTransientTimeouts = options.retryTransientTimeouts ?? true;
+  let result: StatusResult = await getSourceStatus(undefined, timeoutMs);
+  if (retryTransientTimeouts && isTransientTimeout(result)) {
+    result = await getSourceStatus(undefined, timeoutMs);
+  }
   return {
     sources: result.sources,
     mode: result.mode,
@@ -73,15 +78,31 @@ export function pickPrimarySource(sources: SourceStatus[]): SourceStatus | undef
  */
 export async function loadAllIncidentsForMap(maxItems = 1500, signal?: AbortSignal): Promise<IncidentsViewData & { isTruncated: boolean }> {
   const pageSize = 100;
-  const concurrency = 10;
+  const concurrency = 4;
+  const timeoutMs = SSR_TIMEOUT_MS;
   signal?.throwIfAborted();
   // Operational map shows current incidents only (backend-filtered).
   const base = { lifecycle: "current" as const };
-  const first = await getIncidents({ ...base, limit: pageSize, offset: 0, signal });
+  let first = await getIncidents({ ...base, limit: pageSize, offset: 0, signal, timeoutMs });
+
+  // Single retry for transient cold-start timeout on the first page only.
+  if (isTransientTimeout(first)) {
+    signal?.throwIfAborted();
+    first = await getIncidents({ ...base, limit: pageSize, offset: 0, signal, timeoutMs });
+  }
 
   if (first.mode === "demo-fallback") {
-    const demo = await loadIncidents({ ...base, limit: maxItems, offset: 0 });
-    return { ...demo, isTruncated: demo.total > demo.incidents.length };
+    return {
+      incidents: [],
+      total: 0,
+      limit: pageSize,
+      offset: 0,
+      mode: "demo-fallback",
+      apiError: first.error,
+      isDemoFallback: true,
+      isEmpty: true,
+      isTruncated: false,
+    };
   }
 
   const items = [...first.items];
@@ -96,7 +117,7 @@ export async function loadAllIncidentsForMap(maxItems = 1500, signal?: AbortSign
     signal?.throwIfAborted();
     const batch = offsets.slice(i, i + concurrency);
     const pages = await Promise.all(
-      batch.map((offset) => getIncidents({ ...base, limit: Math.min(pageSize, maxItems - offset), offset, signal })),
+      batch.map((offset) => getIncidents({ ...base, limit: Math.min(pageSize, maxItems - offset), offset, signal, timeoutMs })),
     );
     for (const next of pages) {
       if (next.mode !== "live") {

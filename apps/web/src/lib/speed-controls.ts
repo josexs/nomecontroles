@@ -1,4 +1,4 @@
-import { getSpeedControls, type SpeedControlsQuery, type SpeedControlsResult, type StatusResult, type SourceStatus, type DataMode } from "@/lib/api";
+import { getSpeedControls, type SpeedControlsQuery, type SpeedControlsResult, type StatusResult, type SourceStatus, type DataMode, SSR_TIMEOUT_MS, isTransientTimeout } from "@/lib/api";
 import { getSourceStatus } from "@/lib/api";
 import { formatKilometerPoint } from "@/lib/utils";
 import type { SpeedControl } from "@/types/traffic";
@@ -146,9 +146,16 @@ export async function loadSpeedControlStatus(): Promise<SpeedControlStatusViewDa
  */
 export async function loadAllSpeedControls(maxItems = 2000, signal?: AbortSignal): Promise<SpeedControlsViewData & { isTruncated: boolean }> {
   const pageSize = 100;
-  const concurrency = 10;
+  const concurrency = 4;
+  const timeoutMs = SSR_TIMEOUT_MS;
   signal?.throwIfAborted();
-  const first = await getSpeedControls({ limit: pageSize, offset: 0, signal });
+  let first = await getSpeedControls({ limit: pageSize, offset: 0, signal, timeoutMs });
+
+  // Single retry for transient cold-start timeout on the first page only.
+  if (isTransientTimeout(first)) {
+    signal?.throwIfAborted();
+    first = await getSpeedControls({ limit: pageSize, offset: 0, signal, timeoutMs });
+  }
 
   if (first.mode === "demo-fallback") {
     return {
@@ -177,7 +184,7 @@ export async function loadAllSpeedControls(maxItems = 2000, signal?: AbortSignal
     signal?.throwIfAborted();
     const batch = offsets.slice(i, i + concurrency);
     const pages = await Promise.all(
-      batch.map((offset) => getSpeedControls({ limit: Math.min(pageSize, maxItems - offset), offset, signal })),
+      batch.map((offset) => getSpeedControls({ limit: Math.min(pageSize, maxItems - offset), offset, signal, timeoutMs })),
     );
     for (const next of pages) {
       if (next.mode !== "live") {
