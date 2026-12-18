@@ -976,7 +976,7 @@ export function MapView(initial: MapViewProps) {
             <div className="space-y-2 p-4 sm:p-5">
               {[
                 { key: "incidents" as const, label: "Incidencias", count: incidentCollection.features.length, icon: AlertTriangle, color: "text-brand", note: isDemo ? "no disponible" : "DGT" },
-                { key: "cameras" as const, label: "Cámaras", count: cameraCollection.features.length, icon: Camera, color: "text-information", note: camerasMode === "demo-fallback" ? "demo" : "backend" },
+                { key: "cameras" as const, label: "Cámaras", count: cameraCollection.features.length, icon: Camera, color: "text-information", note: camerasMode === "demo-fallback" ? "sin backend" : "backend" },
                 { key: "radars" as const, label: "Radares y tramos de velocidad", count: speedControlPointCollection.features.length + speedControlLineCollection.features.length, icon: Radar, color: "text-[#A78BFA]", note: speedControlsMode === "demo-fallback" ? "sin backend" : speedControlsPartial ? "backend (parcial)" : "backend" },
               ].map((layer) => {
                 const Icon = layer.icon;
