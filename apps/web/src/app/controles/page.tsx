@@ -18,9 +18,18 @@ export const metadata: Metadata = {
     description:
       "Explora radares fijos y tramos de velocidad media publicados por la DGT por carretera, provincia y tipo.",
     url: "/controles",
+    images: [
+      {
+        url: "/og-image.png",
+        width: 1200,
+        height: 630,
+        alt: "Nomecontroles — Información de tráfico en España",
+      },
+    ],
   },
   twitter: {
-    card: "summary",
+    card: "summary_large_image",
+    images: ["/og-image.png"],
     title: "Radares y tramos de vigilancia | Nomecontroles",
     description:
       "Explora radares fijos y tramos de velocidad media publicados por la DGT por carretera, provincia y tipo.",

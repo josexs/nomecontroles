@@ -21,9 +21,18 @@ export const metadata: Metadata = {
     description:
       "Consulta un resumen visual de incidencias, cámaras, rutas y radares y tramos de vigilancia publicados oficialmente en España.",
     url: "/",
+    images: [
+      {
+        url: "/og-image.png",
+        width: 1200,
+        height: 630,
+        alt: "Nomecontroles — Información de tráfico en España",
+      },
+    ],
   },
   twitter: {
-    card: "summary",
+    card: "summary_large_image",
+    images: ["/og-image.png"],
     title: "Panel de tráfico en España | Nomecontroles",
     description:
       "Consulta un resumen visual de incidencias, cámaras, rutas y radares y tramos de vigilancia publicados oficialmente en España.",

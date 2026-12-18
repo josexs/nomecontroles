@@ -29,11 +29,20 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
       title: `${title} | Nomecontroles`,
       description,
       url,
+      images: [
+        {
+          url: "/og-image.png",
+          width: 1200,
+          height: 630,
+          alt: "Nomecontroles — Información de tráfico en España",
+        },
+      ],
     },
     twitter: {
-      card: "summary",
+      card: "summary_large_image",
       title: `${title} | Nomecontroles`,
       description,
+      images: ["/og-image.png"],
     },
   };
 }

@@ -16,9 +16,18 @@ export const metadata: Metadata = {
     description:
       "Planifica un trayecto por carretera y consulta incidencias, cámaras y controles oficiales próximos al trazado.",
     url: "/rutas",
+    images: [
+      {
+        url: "/og-image.png",
+        width: 1200,
+        height: 630,
+        alt: "Nomecontroles — Información de tráfico en España",
+      },
+    ],
   },
   twitter: {
-    card: "summary",
+    card: "summary_large_image",
+    images: ["/og-image.png"],
     title: "Rutas y trayectos | Nomecontroles",
     description:
       "Planifica un trayecto por carretera y consulta incidencias, cámaras y controles oficiales próximos al trazado.",
