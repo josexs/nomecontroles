@@ -42,6 +42,8 @@ export interface IncidentsQuery {
   offset?: number;
   /** Cancels the underlying HTTP request (never reported as API outage). */
   signal?: AbortSignal;
+  /** Per-request timeout in ms. Defaults to the short client timeout. */
+  timeoutMs?: number;
 }
 
 export interface IncidentsResult {
@@ -51,15 +53,25 @@ export interface IncidentsResult {
   offset: number;
   mode: DataMode;
   error?: string;
+  /** True when the request failed due to our own timeout (transient/cold-start candidate). */
+  timedOut?: boolean;
 }
 
 export interface StatusResult {
   sources: SourceStatus[];
   mode: DataMode;
   error?: string;
+  /** True when the request failed due to our own timeout (transient/cold-start candidate). */
+  timedOut?: boolean;
 }
 
 const DEFAULT_API_BASE = "http://localhost:8000";
+/** Longer timeout for SSR loaders (Render Free cold start can exceed 4s). */
+export const SSR_TIMEOUT_MS = 15000;
+
+export function isTransientTimeout(result: { timedOut?: boolean; mode?: string }): boolean {
+  return result.mode === "demo-fallback" && result.timedOut === true;
+}
 
 function getApiBaseUrl(): string {
   // Server-side env var. Not exposed to browser.
@@ -123,7 +135,7 @@ export async function getIncidents(query: IncidentsQuery = {}): Promise<Incident
   const qs = params.toString();
 
   try {
-    const json = await fetchJson<ApiEnvelope<Incident[]>>(`/api/v1/incidents?${qs}`, 4000, query.signal);
+    const json = await fetchJson<ApiEnvelope<Incident[]>>(`/api/v1/incidents?${qs}`, query.timeoutMs ?? 4000, query.signal);
     const items = Array.isArray(json.data) ? json.data : [];
     return {
       items,
@@ -136,6 +148,7 @@ export async function getIncidents(query: IncidentsQuery = {}): Promise<Incident
     // User cancellation (external signal aborted) is intent, not an outage:
     // rethrow, never demo-fallback. Internal timeout aborts fall through.
     if (isAbortError(err) && query.signal?.aborted) throw err;
+    const timedOut = isAbortError(err);
     return {
       items: [],
       total: 0,
@@ -143,6 +156,7 @@ export async function getIncidents(query: IncidentsQuery = {}): Promise<Incident
       offset: query.offset ?? 0,
       mode: "demo-fallback",
       error: err instanceof Error ? err.message : "No se pudo conectar con la API",
+      timedOut,
     };
   }
 }
@@ -169,17 +183,19 @@ export async function getIncidentById(
   }
 }
 
-export async function getSourceStatus(signal?: AbortSignal): Promise<StatusResult> {
+export async function getSourceStatus(signal?: AbortSignal, timeoutMs = 4000): Promise<StatusResult> {
   try {
-    const json = await fetchJson<ApiEnvelope<{ sources: SourceStatus[] }>>("/api/v1/status", 4000, signal);
+    const json = await fetchJson<ApiEnvelope<{ sources: SourceStatus[] }>>("/api/v1/status", timeoutMs, signal);
     const sources = Array.isArray(json.data?.sources) ? json.data.sources : [];
     return { sources, mode: "live" };
   } catch (err) {
     if (isAbortError(err) && signal?.aborted) throw err;
+    const timedOut = isAbortError(err);
     return {
       sources: [],
       mode: "demo-fallback",
       error: err instanceof Error ? err.message : "No se pudo conectar con la API",
+      timedOut,
     };
   }
 }
@@ -192,6 +208,8 @@ export interface CamerasQuery {
   offset?: number;
   /** Cancels the underlying HTTP request (never reported as API outage). */
   signal?: AbortSignal;
+  /** Per-request timeout in ms. Defaults to the short client timeout. */
+  timeoutMs?: number;
 }
 
 export interface CamerasResult {
@@ -201,6 +219,8 @@ export interface CamerasResult {
   offset: number;
   mode: DataMode;
   error?: string;
+  /** True when the request failed due to our own timeout (transient/cold-start candidate). */
+  timedOut?: boolean;
 }
 
 export async function getCameras(query: CamerasQuery = {}): Promise<CamerasResult> {
@@ -213,7 +233,7 @@ export async function getCameras(query: CamerasQuery = {}): Promise<CamerasResul
   const qs = params.toString();
 
   try {
-    const json = await fetchJson<ApiEnvelope<Camera[]>>(`/api/v1/cameras?${qs}`, 4000, query.signal);
+    const json = await fetchJson<ApiEnvelope<Camera[]>>(`/api/v1/cameras?${qs}`, query.timeoutMs ?? 4000, query.signal);
     const items = Array.isArray(json.data) ? json.data : [];
     return {
       items,
@@ -224,6 +244,7 @@ export async function getCameras(query: CamerasQuery = {}): Promise<CamerasResul
     };
   } catch (err) {
     if (isAbortError(err) && query.signal?.aborted) throw err;
+    const timedOut = isAbortError(err);
     return {
       items: [],
       total: 0,
@@ -231,6 +252,7 @@ export async function getCameras(query: CamerasQuery = {}): Promise<CamerasResul
       offset: query.offset ?? 0,
       mode: "demo-fallback",
       error: err instanceof Error ? err.message : "No se pudo conectar con la API",
+      timedOut,
     };
   }
 }
@@ -270,6 +292,8 @@ export interface SpeedControlsQuery {
   offset?: number;
   /** Cancels the underlying HTTP request (never reported as API outage). */
   signal?: AbortSignal;
+  /** Per-request timeout in ms. Defaults to the short client timeout. */
+  timeoutMs?: number;
 }
 
 export interface SpeedControlsResult {
@@ -279,6 +303,8 @@ export interface SpeedControlsResult {
   offset: number;
   mode: DataMode;
   error?: string;
+  /** True when the request failed due to our own timeout (transient/cold-start candidate). */
+  timedOut?: boolean;
 }
 
 export async function getSpeedControls(query: SpeedControlsQuery = {}): Promise<SpeedControlsResult> {
@@ -292,7 +318,7 @@ export async function getSpeedControls(query: SpeedControlsQuery = {}): Promise<
   const qs = params.toString();
 
   try {
-    const json = await fetchJson<ApiEnvelope<SpeedControl[]>>(`/api/v1/speed-controls?${qs}`, 4000, query.signal);
+    const json = await fetchJson<ApiEnvelope<SpeedControl[]>>(`/api/v1/speed-controls?${qs}`, query.timeoutMs ?? 4000, query.signal);
     const items = Array.isArray(json.data) ? json.data : [];
     return {
       items,
@@ -303,6 +329,7 @@ export async function getSpeedControls(query: SpeedControlsQuery = {}): Promise<
     };
   } catch (err) {
     if (isAbortError(err) && query.signal?.aborted) throw err;
+    const timedOut = isAbortError(err);
     return {
       items: [],
       total: 0,
@@ -310,6 +337,7 @@ export async function getSpeedControls(query: SpeedControlsQuery = {}): Promise<
       offset: query.offset ?? 0,
       mode: "demo-fallback",
       error: err instanceof Error ? err.message : "No se pudo conectar con la API",
+      timedOut,
     };
   }
 }

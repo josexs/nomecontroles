@@ -1,9 +1,13 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 
-vi.mock("./api", () => ({
-  getIncidents: vi.fn(),
-  getSourceStatus: vi.fn(),
-}));
+vi.mock("./api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./api")>();
+  return {
+    ...actual,
+    getIncidents: vi.fn(),
+    getSourceStatus: vi.fn(),
+  };
+});
 
 import { loadIncidents } from "./incidents";
 import { getIncidents } from "./api";

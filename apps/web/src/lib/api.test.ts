@@ -109,6 +109,108 @@ describe("getIncidents", () => {
   });
 });
 
+describe("timeout handling (SSR resilience)", () => {
+  it("marks internal timeout as timedOut (not external cancellation)", async () => {
+    vi.useFakeTimers();
+    try {
+      global.fetch = vi.fn((_input: unknown, init?: RequestInit) => {
+        return new Promise((_resolve, reject) => {
+          const signal = init?.signal as AbortSignal | undefined;
+          signal?.addEventListener("abort", () => {
+            const err = new Error("The operation was aborted");
+            err.name = "AbortError";
+            reject(err);
+          });
+        });
+      }) as unknown as typeof fetch;
+
+      const pending = getIncidents({ limit: 10, offset: 0, timeoutMs: 15000 });
+      await vi.advanceTimersByTimeAsync(15000);
+      const res = await pending;
+      expect(res.mode).toBe("demo-fallback");
+      expect(res.timedOut).toBe(true);
+      expect(res.error).toContain("aborted");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not time out before configured timeoutMs (propagation)", async () => {
+    vi.useFakeTimers();
+    try {
+      let resolved = false;
+      global.fetch = vi.fn((_input: unknown, init?: RequestInit) => {
+        return new Promise((resolve, reject) => {
+          const signal = init?.signal as AbortSignal | undefined;
+          signal?.addEventListener("abort", () => {
+            const err = new Error("The operation was aborted");
+            err.name = "AbortError";
+            reject(err);
+          });
+          setTimeout(() => {
+            resolved = true;
+            resolve({
+              ok: true,
+              json: async () => ({ data: [], meta: { total: 0, limit: 10, offset: 0 } }),
+            });
+          }, 5000);
+        });
+      }) as unknown as typeof fetch;
+
+      const pending = getIncidents({ limit: 10, offset: 0, timeoutMs: 15000 });
+      await vi.advanceTimersByTimeAsync(5000);
+      const res = await pending;
+      expect(resolved).toBe(true);
+      expect(res.mode).toBe("live");
+      expect(res.timedOut).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("uses default 4s timeout when timeoutMs is not provided", async () => {
+    vi.useFakeTimers();
+    try {
+      global.fetch = vi.fn((_input: unknown, init?: RequestInit) => {
+        return new Promise((_resolve, reject) => {
+          const signal = init?.signal as AbortSignal | undefined;
+          signal?.addEventListener("abort", () => {
+            const err = new Error("The operation was aborted");
+            err.name = "AbortError";
+            reject(err);
+          });
+        });
+      }) as unknown as typeof fetch;
+
+      const pending = getIncidents({ limit: 10, offset: 0 });
+      await vi.advanceTimersByTimeAsync(4000);
+      const res = await pending;
+      expect(res.mode).toBe("demo-fallback");
+      expect(res.timedOut).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("external abort is not marked as timedOut and is rethrown", async () => {
+    const ctrl = new AbortController();
+    global.fetch = vi.fn((_input: unknown, init?: RequestInit) => {
+      return new Promise((_resolve, reject) => {
+        const signal = init?.signal as AbortSignal | undefined;
+        signal?.addEventListener("abort", () => {
+          const err = new Error("The operation was aborted");
+          err.name = "AbortError";
+          reject(err);
+        });
+      });
+    }) as unknown as typeof fetch;
+
+    const pending = getIncidents({ limit: 10, offset: 0, timeoutMs: 15000, signal: ctrl.signal });
+    ctrl.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  });
+});
+
 describe("getIncidentById", () => {
   it("returns item on success", async () => {
     global.fetch = vi.fn().mockResolvedValue({

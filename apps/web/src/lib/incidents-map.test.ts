@@ -1,9 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("./api", () => ({
-  getIncidents: vi.fn(),
-  getSourceStatus: vi.fn(),
-}));
+vi.mock("./api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./api")>();
+  return {
+    ...actual,
+    getIncidents: vi.fn(),
+    getSourceStatus: vi.fn(),
+  };
+});
 
 import { getIncidents } from "./api";
 import { loadAllIncidentsForMap } from "./incidents";
@@ -43,7 +47,7 @@ describe("loadAllIncidentsForMap", () => {
     expect(result.incidents).toHaveLength(150);
     expect(result.total).toBe(150);
     expect(result.isTruncated).toBe(false);
-    expect(mockedGetIncidents).toHaveBeenNthCalledWith(2, { lifecycle: "current", limit: 100, offset: 100, signal: undefined });
+    expect(mockedGetIncidents).toHaveBeenNthCalledWith(2, { lifecycle: "current", limit: 100, offset: 100, signal: undefined, timeoutMs: 15000 });
   });
 
   it("marks the map data as truncated when the safety cap is reached", async () => {

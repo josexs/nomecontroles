@@ -1,4 +1,4 @@
-import { getCameras, getSourceStatus, type CamerasQuery, type CamerasResult, type StatusResult, type SourceStatus, type DataMode } from "@/lib/api";
+import { getCameras, getSourceStatus, type CamerasQuery, type CamerasResult, type StatusResult, type SourceStatus, type DataMode, SSR_TIMEOUT_MS, isTransientTimeout } from "@/lib/api";
 import { formatKilometerPoint } from "@/lib/utils";
 import type { Camera } from "@/types/traffic";
 
@@ -84,13 +84,29 @@ export function pickPrimaryCameraSource(sources: SourceStatus[]): SourceStatus |
  */
 export async function loadAllCameras(maxItems = 2000, signal?: AbortSignal): Promise<CamerasViewData & { isTruncated: boolean }> {
   const pageSize = 100;
-  const concurrency = 10;
+  const concurrency = 4;
+  const timeoutMs = SSR_TIMEOUT_MS;
   signal?.throwIfAborted();
-  const first = await getCameras({ limit: pageSize, offset: 0, signal });
+  let first = await getCameras({ limit: pageSize, offset: 0, signal, timeoutMs });
+
+  // Single retry for transient cold-start timeout on the first page only.
+  if (isTransientTimeout(first)) {
+    signal?.throwIfAborted();
+    first = await getCameras({ limit: pageSize, offset: 0, signal, timeoutMs });
+  }
 
   if (first.mode === "demo-fallback") {
-    const demo = await loadCameras({ limit: maxItems, offset: 0 });
-    return { ...demo, isTruncated: demo.total > demo.cameras.length };
+    return {
+      cameras: [],
+      total: 0,
+      limit: pageSize,
+      offset: 0,
+      mode: "demo-fallback",
+      apiError: first.error,
+      isDemoFallback: true,
+      isEmpty: true,
+      isTruncated: false,
+    };
   }
 
   const items = [...first.items];
@@ -105,7 +121,7 @@ export async function loadAllCameras(maxItems = 2000, signal?: AbortSignal): Pro
     signal?.throwIfAborted();
     const batch = offsets.slice(i, i + concurrency);
     const pages = await Promise.all(
-      batch.map((offset) => getCameras({ limit: Math.min(pageSize, maxItems - offset), offset, signal })),
+      batch.map((offset) => getCameras({ limit: Math.min(pageSize, maxItems - offset), offset, signal, timeoutMs })),
     );
     for (const next of pages) {
       if (next.mode !== "live") {
