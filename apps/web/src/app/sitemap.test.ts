@@ -12,9 +12,9 @@ describe("sitemap", () => {
       "/mapa",
       "/camaras",
       "/controles",
+      "/estadisticas",
       "/buscar",
       "/rutas",
-      "/nome-ai",
     ]);
 
     for (const entry of entries) {

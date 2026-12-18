@@ -6,6 +6,19 @@ export const metadata: Metadata = {
   title: "Incidencias de tráfico",
   description: "Listado de incidencias de tráfico en España con filtros por carretera, provincia, categoría, severidad y estado.",
   alternates: { canonical: "/incidencias" },
+  openGraph: {
+    type: "website",
+    locale: "es_ES",
+    siteName: "Nomecontroles",
+    title: "Incidencias de tráfico | Nomecontroles",
+    description: "Listado de incidencias de tráfico en España con filtros por carretera, provincia, categoría, severidad y estado.",
+    url: "/incidencias",
+  },
+  twitter: {
+    card: "summary",
+    title: "Incidencias de tráfico | Nomecontroles",
+    description: "Listado de incidencias de tráfico en España con filtros por carretera, provincia, categoría, severidad y estado.",
+  },
 };
 
 export const dynamic = "force-dynamic";

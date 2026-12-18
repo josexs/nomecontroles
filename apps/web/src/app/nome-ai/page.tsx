@@ -9,10 +9,23 @@ export const metadata: Metadata = {
     canonical: "/nome-ai",
   },
   openGraph: {
+    type: "website",
+    locale: "es_ES",
+    siteName: "Nomecontroles",
     title: "Nome AI | Nomecontroles",
     description:
-      "Pregunta por incidencias, cámaras y rutas. Interfaz preparada para respuestas con fuente y actualización.",
+      "Asistente conversacional de Nomecontroles para consultar información de tráfico. En desarrollo.",
     url: "/nome-ai",
+  },
+  twitter: {
+    card: "summary",
+    title: "Nome AI | Nomecontroles",
+    description:
+      "Asistente conversacional de Nomecontroles para consultar información de tráfico. En desarrollo.",
+  },
+  robots: {
+    index: false,
+    follow: true,
   },
 };
 

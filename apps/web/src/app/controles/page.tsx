@@ -4,17 +4,26 @@ import { loadAllSpeedControls } from "@/lib/speed-controls";
 import { loadSourceStatus } from "@/lib/incidents";
 
 export const metadata: Metadata = {
-  title: "Radares y tramos de vigilancia de velocidad",
+  title: "Radares y tramos de vigilancia",
   description:
     "Localizaciones de radares fijos y tramos de velocidad media publicados por la DGT. Busca por carretera, provincia o tipo.",
   alternates: {
     canonical: "/controles",
   },
   openGraph: {
-    title: "Radares y tramos de velocidad | Nomecontroles",
+    type: "website",
+    locale: "es_ES",
+    siteName: "Nomecontroles",
+    title: "Radares y tramos de vigilancia | Nomecontroles",
     description:
       "Explora radares fijos y tramos de velocidad media publicados por la DGT por carretera, provincia y tipo.",
     url: "/controles",
+  },
+  twitter: {
+    card: "summary",
+    title: "Radares y tramos de vigilancia | Nomecontroles",
+    description:
+      "Explora radares fijos y tramos de velocidad media publicados por la DGT por carretera, provincia y tipo.",
   },
 };
 
