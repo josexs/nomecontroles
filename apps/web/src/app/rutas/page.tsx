@@ -9,10 +9,19 @@ export const metadata: Metadata = {
     canonical: "/rutas",
   },
   openGraph: {
+    type: "website",
+    locale: "es_ES",
+    siteName: "Nomecontroles",
     title: "Rutas y trayectos | Nomecontroles",
     description:
-      "Planifica un trayecto con trazado real y contexto de tráfico oficial: incidencias, cámaras y controles próximos.",
+      "Planifica un trayecto por carretera y consulta incidencias, cámaras y controles oficiales próximos al trazado.",
     url: "/rutas",
+  },
+  twitter: {
+    card: "summary",
+    title: "Rutas y trayectos | Nomecontroles",
+    description:
+      "Planifica un trayecto por carretera y consulta incidencias, cámaras y controles oficiales próximos al trazado.",
   },
 };
 

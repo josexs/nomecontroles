@@ -9,8 +9,23 @@ import type { StatsMapPoint } from "@/features/stats/stats-map";
 export const metadata: Metadata = {
   title: "Estadísticas del tráfico",
   description:
-    "Estadísticas actuales de incidencias, cámaras, radares fijos y tramos de velocidad media en las carreteras de España. Datos oficiales DGT.",
+    "Estadísticas de incidencias, cámaras, radares fijos y tramos de velocidad media en las carreteras de España a partir de datos oficiales publicados por la DGT.",
   alternates: { canonical: "/estadisticas" },
+  openGraph: {
+    type: "website",
+    locale: "es_ES",
+    siteName: "Nomecontroles",
+    title: "Estadísticas del tráfico | Nomecontroles",
+    description:
+      "Estadísticas de incidencias, cámaras, radares fijos y tramos de velocidad media en las carreteras de España a partir de datos oficiales publicados por la DGT.",
+    url: "/estadisticas",
+  },
+  twitter: {
+    card: "summary",
+    title: "Estadísticas del tráfico | Nomecontroles",
+    description:
+      "Estadísticas de incidencias, cámaras, radares fijos y tramos de velocidad media en las carreteras de España a partir de datos oficiales publicados por la DGT.",
+  },
 };
 
 export const dynamic = "force-dynamic";

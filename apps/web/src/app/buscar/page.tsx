@@ -2,17 +2,26 @@ import type { Metadata } from "next";
 import { BuscarView } from "@/features/search/buscar-view";
 
 export const metadata: Metadata = {
-  title: "Búsqueda global",
+  title: "Búsqueda",
   description:
-    "Busca incidencias de tráfico, cámaras DGT y controles de velocidad publicados por texto: carretera, provincia, localidad o título.",
+    "Busca incidencias de tráfico, cámaras DGT y controles de velocidad publicados por carretera, provincia, localidad o título.",
   alternates: {
     canonical: "/buscar",
   },
   openGraph: {
-    title: "Búsqueda global | Nomecontroles",
+    type: "website",
+    locale: "es_ES",
+    siteName: "Nomecontroles",
+    title: "Búsqueda | Nomecontroles",
     description:
-      "Localiza incidencias, cámaras y radares/tramos de velocidad publicados con resultados agrupados y acceso a detalle y mapa.",
+      "Localiza incidencias, cámaras y radares y tramos de velocidad publicados con resultados agrupados y acceso a detalle y mapa.",
     url: "/buscar",
+  },
+  twitter: {
+    card: "summary",
+    title: "Búsqueda | Nomecontroles",
+    description:
+      "Localiza incidencias, cámaras y radares y tramos de velocidad publicados con resultados agrupados y acceso a detalle y mapa.",
   },
 };
 

@@ -15,10 +15,26 @@ type PageProps = { params: Promise<{ id: string }> };
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { id } = await params;
   const displayId = safeDecodePathParam(id);
+  const title = `Incidencia ${displayId}`;
+  const description = "Detalle de una incidencia de tráfico en España en Nomecontroles.";
+  const url = `/incidencias/${id}`;
   return {
-    title: `Incidencia ${displayId}`,
-    description: "Detalle de incidencia de tráfico en Nomecontroles.",
-    alternates: { canonical: `/incidencias/${id}` },
+    title,
+    description,
+    alternates: { canonical: url },
+    openGraph: {
+      type: "website",
+      locale: "es_ES",
+      siteName: "Nomecontroles",
+      title: `${title} | Nomecontroles`,
+      description,
+      url,
+    },
+    twitter: {
+      card: "summary",
+      title: `${title} | Nomecontroles`,
+      description,
+    },
   };
 }
 

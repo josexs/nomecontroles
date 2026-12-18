@@ -6,15 +6,24 @@ import { loadSourceStatus } from "@/lib/incidents";
 export const metadata: Metadata = {
   title: "Cámaras de tráfico",
   description:
-    "Catálogo de cámaras de tráfico en España con metadatos normalizados desde DGT. Busca por carretera, provincia o estado.",
+    "Catálogo de cámaras de tráfico en España con metadatos publicados por la DGT. Busca por carretera, provincia o estado.",
   alternates: {
     canonical: "/camaras",
   },
   openGraph: {
+    type: "website",
+    locale: "es_ES",
+    siteName: "Nomecontroles",
     title: "Cámaras de tráfico | Nomecontroles",
     description:
-      "Explora cámaras de tráfico por carretera y provincia. Metadatos e imágenes directas DGT cuando el backend está disponible.",
+      "Explora cámaras de tráfico en España por carretera y provincia a partir de datos publicados por la DGT.",
     url: "/camaras",
+  },
+  twitter: {
+    card: "summary",
+    title: "Cámaras de tráfico | Nomecontroles",
+    description:
+      "Explora cámaras de tráfico en España por carretera y provincia a partir de datos publicados por la DGT.",
   },
 };
 

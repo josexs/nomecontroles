@@ -19,7 +19,7 @@ const spaceGrotesk = Space_Grotesk({
 export const metadata: Metadata = {
   metadataBase: new URL(siteConfig.url),
   title: {
-    default: "Nomecontroles | Centro de control del tráfico en España",
+    default: "Nomecontroles",
     template: "%s | Nomecontroles",
   },
   description: siteConfig.description,
@@ -28,7 +28,8 @@ export const metadata: Metadata = {
     "tráfico España",
     "incidencias de tráfico",
     "cámaras de tráfico",
-    "radares DGT","tramos de velocidad media DGT",
+    "radares DGT",
+    "tramos de velocidad media DGT",
     "estado de carreteras",
     "Nomecontroles",
   ],
@@ -39,12 +40,12 @@ export const metadata: Metadata = {
     locale: siteConfig.locale,
     url: "/",
     siteName: siteConfig.name,
-    title: "Nomecontroles | Centro de control del tráfico en España",
+    title: "Nomecontroles",
     description: siteConfig.description,
   },
   twitter: {
-    card: "summary_large_image",
-    title: "Nomecontroles | Centro de control del tráfico en España",
+    card: "summary",
+    title: "Nomecontroles",
     description: siteConfig.description,
   },
   robots: {
@@ -55,7 +56,6 @@ export const metadata: Metadata = {
   icons: {
     icon: "/icon.svg",
     shortcut: "/icon.svg",
-    apple: "/icon.svg",
   },
   category: "transportation",
 };

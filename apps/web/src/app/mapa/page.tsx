@@ -7,15 +7,24 @@ import { loadAllIncidentsForMap, loadSourceStatus } from "@/lib/incidents";
 export const metadata: Metadata = {
   title: "Mapa de tráfico",
   description:
-    "Mapa interactivo del tráfico en España con capas de incidencias, cámaras y radares/tramos de velocidad. Integración técnica preparada con MapLibre GL JS.",
+    "Mapa interactivo del tráfico en España con capas de incidencias, cámaras y radares y tramos de vigilancia de velocidad.",
   alternates: {
     canonical: "/mapa",
   },
   openGraph: {
+    type: "website",
+    locale: "es_ES",
+    siteName: "Nomecontroles",
     title: "Mapa de tráfico | Nomecontroles",
     description:
-      "Visualiza incidencias, cámaras y radares/tramos de velocidad publicados sobre un mapa interactivo.",
+      "Visualiza incidencias, cámaras y radares y tramos de vigilancia de velocidad publicados sobre un mapa interactivo.",
     url: "/mapa",
+  },
+  twitter: {
+    card: "summary",
+    title: "Mapa de tráfico | Nomecontroles",
+    description:
+      "Visualiza incidencias, cámaras y radares y tramos de vigilancia de velocidad publicados sobre un mapa interactivo.",
   },
 };
 

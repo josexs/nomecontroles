@@ -5,17 +5,28 @@ import { loadCameras } from "@/lib/cameras";
 import { loadAllSpeedControls } from "@/lib/speed-controls";
 
 export const metadata: Metadata = {
-  title: "Panel de tráfico en España",
+  title: {
+    absolute: "Panel de tráfico en España | Nomecontroles",
+  },
   description:
-    "Consulta un resumen visual de incidencias, cámaras, rutas y radares/tramos de vigilancia publicados oficialmente en España.",
+    "Consulta un resumen visual de incidencias, cámaras, rutas y radares y tramos de vigilancia publicados oficialmente en España.",
   alternates: {
     canonical: "/",
   },
   openGraph: {
-    title: "Nomecontroles | Panel de tráfico en España",
+    type: "website",
+    locale: "es_ES",
+    siteName: "Nomecontroles",
+    title: "Panel de tráfico en España | Nomecontroles",
     description:
-      "Centro de control del tráfico en España. Incidencias, cámaras, rutas y Nome AI en una interfaz clara y rápida.",
+      "Consulta un resumen visual de incidencias, cámaras, rutas y radares y tramos de vigilancia publicados oficialmente en España.",
     url: "/",
+  },
+  twitter: {
+    card: "summary",
+    title: "Panel de tráfico en España | Nomecontroles",
+    description:
+      "Consulta un resumen visual de incidencias, cámaras, rutas y radares y tramos de vigilancia publicados oficialmente en España.",
   },
 };
 
