@@ -14,17 +14,18 @@ export function PageHeader({
   actions?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col gap-4 border-b border-border px-4 py-5 sm:px-6 sm:py-6 lg:flex-row lg:items-end lg:justify-between">
+    <div className="flex flex-col gap-5 border-b border-white/[0.06] px-4 py-6 sm:px-6 sm:py-8 lg:flex-row lg:items-end lg:justify-between">
       <div className="max-w-3xl">
         {eyebrow && (
-          <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-brand">
+          <p className="mb-3 inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
+            <span className="h-px w-5 bg-brand/70" aria-hidden="true" />
             {eyebrow}
           </p>
         )}
-        <h1 className="font-display text-2xl font-semibold tracking-tight text-text-primary sm:text-3xl">
+        <h1 className="font-display text-3xl font-semibold tracking-tight text-text-primary sm:text-4xl">
           {title}
         </h1>
-        <p className="mt-2 max-w-2xl text-sm leading-relaxed text-text-secondary sm:text-[15px]">
+        <p className="mt-3 max-w-2xl text-sm leading-relaxed text-text-secondary sm:text-[15px]">
           {description}
         </p>
       </div>
@@ -43,7 +44,7 @@ export function Panel({
   return (
     <section
       className={cn(
-        "rounded-xl border border-border bg-surface",
+        "rounded-2xl border border-white/[0.07] bg-surface/70 backdrop-blur-sm shadow-[0_1px_2px_rgba(0,0,0,0.2)]",
         className,
       )}
     >
@@ -64,7 +65,7 @@ export function PanelHeader({
   id?: string;
 }) {
   return (
-    <div className="flex items-start justify-between gap-4 border-b border-border px-4 py-4 sm:px-5">
+    <div className="flex items-start justify-between gap-4 border-b border-white/[0.06] px-4 py-4 sm:px-5">
       <div className="min-w-0">
         <h2 id={id} className="font-display text-base font-semibold tracking-tight text-text-primary">
           {title}
@@ -94,12 +95,12 @@ export function EmptyState({
   description: string;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
-      <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-full border border-border bg-surface-raised text-text-secondary">
-        <span className="text-lg leading-none" aria-hidden="true">∅</span>
+    <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
+      <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-white/[0.08] bg-white/[0.03] text-text-secondary">
+        <span className="text-lg leading-none" aria-hidden="true">◎</span>
       </div>
       <p className="text-sm font-medium text-text-primary">{title}</p>
-      <p className="mt-1 max-w-sm text-sm leading-relaxed text-text-secondary">{description}</p>
+      <p className="mt-1.5 max-w-sm text-sm leading-relaxed text-text-secondary">{description}</p>
     </div>
   );
 }

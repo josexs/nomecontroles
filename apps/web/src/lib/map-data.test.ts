@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildSpeedControlCollection, filterCameras, filterIncidents, filterSpeedControls, speedControlColor } from "./map-data";
+import { buildSpeedControlCollection, buildSpeedControlLineCollection, buildSpeedControlPointCollection, filterCameras, filterIncidents, filterSpeedControls, speedControlColor } from "./map-data";
 import type { Camera, Incident, SpeedControl } from "@/types/traffic";
 
 describe("filterIncidents", () => {
@@ -241,5 +241,54 @@ describe("buildSpeedControlCollection", () => {
     expect(col.features.find((f) => f.properties.id === "s")?.properties.opacity).toBe(0.45);
     expect(speedControlColor("fixed")).toBe("#A78BFA");
     expect(speedControlColor("section")).toBe("#2DD4B6");
+  });
+});
+
+describe("buildSpeedControlPointCollection / buildSpeedControlLineCollection", () => {
+  const fixed = {
+    id: "fixed-1", kind: "fixed", name: "Radar fijo A-2", road: "A-2", province: "Zaragoza",
+    geometry: { type: "Point", coordinates: [-1.94, 41.3] },
+    source: { name: "DGT", kind: "official" }, freshness: "live",
+  } as SpeedControl;
+  const section = {
+    id: "sec-1", kind: "section", name: "Tramo Z-40", road: "Z-40", province: "Zaragoza",
+    geometry: { type: "LineString", coordinates: [[-0.91, 41.6], [-0.93, 41.61], [-0.94, 41.62]] },
+    source: { name: "DGT", kind: "official" }, freshness: "live",
+  } as SpeedControl;
+
+  it("renders fixed controls as points and sections as lines (no duplication)", () => {
+    const pts = buildSpeedControlPointCollection([fixed, section]);
+    const lines = buildSpeedControlLineCollection([fixed, section]);
+    expect(pts.features.map((f) => f.properties.id)).toEqual(["fixed-1"]);
+    expect(lines.features.map((f) => f.properties.id)).toEqual(["sec-1"]);
+    expect(lines.features[0].geometry.type).toBe("LineString");
+    expect(lines.features[0].geometry.coordinates).toHaveLength(3);
+    expect(lines.features[0].properties.color).toBe("#2DD4B6");
+  });
+
+  it("skips sections without valid LineString geometry (no invented line)", () => {
+    const badSection = { ...section, id: "sec-bad", geometry: { type: "LineString", coordinates: [[-0.91, 41.6]] } } as unknown as SpeedControl;
+    const noGeom = { ...section, id: "sec-null", geometry: null } as unknown as SpeedControl;
+    const lines = buildSpeedControlLineCollection([badSection, noGeom]);
+    expect(lines.features).toHaveLength(0);
+  });
+
+  it("uses point fallback for a section with invalid line but valid point (no fake line)", () => {
+    const fallback = {
+      ...section,
+      id: "sec-fallback",
+      geometry: { type: "Point", coordinates: [-0.92, 41.605] },
+    } as unknown as SpeedControl;
+    const pts = buildSpeedControlPointCollection([fallback]);
+    const lines = buildSpeedControlLineCollection([fallback]);
+    expect(lines.features).toHaveLength(0);
+    expect(pts.features.map((f) => f.properties.id)).toEqual(["sec-fallback"]);
+  });
+
+  it("ignores invalid coordinates and dedupes by id", () => {
+    const dup = { ...fixed, id: "fixed-1" } as SpeedControl;
+    const badPoint = { ...fixed, id: "bad", geometry: { type: "Point", coordinates: [999, 41.3] } } as unknown as SpeedControl;
+    const pts = buildSpeedControlPointCollection([fixed, dup, badPoint]);
+    expect(pts.features.map((f) => f.properties.id)).toEqual(["fixed-1"]);
   });
 });

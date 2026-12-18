@@ -40,6 +40,7 @@ type PageProps = {
     severity?: string;
     status?: string;
     lifecycle?: string;
+    q?: string;
     limit?: string;
     offset?: string;
   }>;
@@ -57,6 +58,7 @@ export default async function IncidentsPage({ searchParams }: PageProps) {
     severity: params.severity || undefined,
     status: params.status || undefined,
     lifecycle,
+    q: params.q || undefined,
     limit,
     offset,
   };

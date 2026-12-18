@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { safeDecodePathParam } from "./utils";
+import {
+  safeDecodePathParam,
+  formatDirection,
+  formatCameraDirection,
+  formatLaneInfo,
+  humanizeIncidentDescription,
+} from "./utils";
 
 describe("safeDecodePathParam", () => {
   it("decodes a URL-encoded incident id for display", () => {
@@ -29,5 +35,76 @@ describe("safeDecodePathParam", () => {
 
   it("does not alter plain values without percent escapes", () => {
     expect(safeDecodePathParam("abc-123")).toBe("abc-123");
+  });
+});
+
+
+describe("formatDirection", () => {
+  it("humanizes known DGT directions", () => {
+    expect(formatDirection("positive")).toBe("Sentido positivo (creciente)");
+    expect(formatDirection("negative")).toBe("Sentido negativo (decreciente)");
+    expect(formatDirection("both")).toBe("Ambos sentidos");
+  });
+
+  it("returns null for missing/empty values", () => {
+    expect(formatDirection(undefined)).toBeNull();
+    expect(formatDirection(null)).toBeNull();
+    expect(formatDirection("")).toBeNull();
+    expect(formatDirection("   ")).toBeNull();
+  });
+
+  it("uses a readable fallback for unknown codes (no raw leak)", () => {
+    expect(formatDirection("weirdDirectionCode")).toBe("Sentido no especificado");
+  });
+});
+
+describe("formatCameraDirection", () => {
+  it("keeps backward-compatible fallback", () => {
+    expect(formatCameraDirection(null)).toBe("Sentido no indicado");
+    expect(formatCameraDirection("negative")).toBe("Sentido negativo (decreciente)");
+  });
+});
+
+describe("formatDgtCause / humanizeIncidentDescription", () => {
+  it("humanizes known cause and subtype from DGT description pattern", () => {
+    const out = humanizeIncidentDescription(
+      "Causa: vehicleObstruction. Detalle: vehicleObstructionType=vehicleStuck",
+    );
+    expect(out).toContain("Obstáculo por vehículo");
+    expect(out.toLowerCase()).toContain("vehículo inmovilizado");
+    expect(out).not.toContain("vehicleObstruction");
+    expect(out).not.toContain("vehicleStuck");
+    expect(out).not.toContain("vehicleObstructionType");
+  });
+
+  it("humanizes cause-only description", () => {
+    expect(humanizeIncidentDescription("Causa: roadworks")).toBe("Obras.");
+  });
+
+  it("returns readable fallback for unknown cause code without leaking raw token style to UI", () => {
+    const out = humanizeIncidentDescription("Causa: someNewCauseType. Detalle: fooType=barValue");
+    expect(out).not.toContain("someNewCauseType");
+    expect(out).not.toContain("fooType=barValue");
+    expect(out.length).toBeGreaterThan(0);
+  });
+
+  it("handles empty/optional descriptions", () => {
+    expect(humanizeIncidentDescription(null)).toBe("");
+    expect(humanizeIncidentDescription(undefined)).toBe("");
+    expect(humanizeIncidentDescription("")).toBe("");
+  });
+
+  it("does not leak known raw codes in free text", () => {
+    const out = humanizeIncidentDescription("Incidencia por vehicleObstruction en calzada");
+    expect(out).not.toContain("vehicleObstruction");
+    expect(out).toContain("Obstáculo por vehículo");
+  });
+});
+
+describe("formatLaneInfo", () => {
+  it("humanizes known lane values and hides internal markers", () => {
+    expect(formatLaneInfo("rightLane")).toBe("Carril derecho");
+    expect(formatLaneInfo("_extended")).toBeNull();
+    expect(formatLaneInfo(null)).toBeNull();
   });
 });
