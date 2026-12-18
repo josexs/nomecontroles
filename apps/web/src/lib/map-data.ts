@@ -1,7 +1,7 @@
 import type { Camera, FreshnessState, Incident, SpeedControl } from "@/types/traffic";
 import { dedupeCameraMarkers } from "./camera-geo";
 import { dedupeIncidentMarkers } from "./incident-geo";
-import { dedupeSpeedControlMarkers } from "./speed-control-geo";
+import { dedupeSpeedControlMarkers, getSpeedControlMarkerPoint } from "./speed-control-geo";
 
 export interface IncidentMapFilter {
   category?: string;
@@ -195,9 +195,94 @@ export function buildCameraCollection(cameras: Camera[]): MapFeatureCollection {
   };
 }
 
+function hasValidLineString(control: SpeedControl): boolean {
+  const g = control.geometry;
+  if (!g || g.type !== "LineString" || !Array.isArray(g.coordinates)) return false;
+  const coords = (g.coordinates as unknown[]).filter(
+    (p): p is [number, number] => Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]) && p[0] >= -180 && p[0] <= 180 && p[1] >= -90 && p[1] <= 90,
+  );
+  return coords.length >= 2;
+}
+
+function hasValidPoint(control: SpeedControl): boolean {
+  const g = control.geometry;
+  if (!g || g.type !== "Point" || !Array.isArray(g.coordinates)) return false;
+  const c = g.coordinates as unknown[];
+  return c.length >= 2 && Number.isFinite(c[0]) && Number.isFinite(c[1]) && (c[0] as number) >= -180 && (c[0] as number) <= 180 && (c[1] as number) >= -90 && (c[1] as number) <= 90;
+}
+
 /**
- * Fixed cabins render at their device point; controlled stretches at the
- * representative midpoint of the published segment. Color encodes the kind.
+ * Point markers for speed controls:
+ * - fixed cabins: device point
+ * - sections: only when there is NO valid LineString but there IS a valid Point fallback
+ * Sections with valid LineString are rendered as lines (see buildSpeedControlLineCollection).
+ */
+export function buildSpeedControlPointCollection(controls: SpeedControl[]): MapFeatureCollection {
+  const seen = new Set<string>();
+  const features: MapFeatureCollection["features"] = [];
+  for (const control of controls) {
+    if (seen.has(control.id)) continue;
+    seen.add(control.id);
+    // Sections with a real line geometry are rendered as lines, not duplicated as points.
+    if (control.kind === "section" && hasValidLineString(control)) continue;
+    const p = getSpeedControlMarkerPoint(control);
+    if (!p) continue;
+    features.push({
+      type: "Feature",
+      geometry: { type: "Point", coordinates: [p.lng, p.lat] },
+      properties: {
+        id: p.id,
+        kind: "radar",
+        label: control.name,
+        color: speedControlColor(control.kind),
+        opacity: control.freshness === "stale" ? 0.45 : 1,
+      },
+    });
+  }
+  return { type: "FeatureCollection", features };
+}
+
+export interface SpeedControlLineCollection {
+  type: "FeatureCollection";
+  features: Array<{
+    type: "Feature";
+    geometry: { type: "LineString"; coordinates: [number, number][] };
+    properties: { id: string; kind: "radar"; label: string; color: string; opacity: number };
+  }>;
+}
+
+/** Real section geometries only (LineString). No invented lines. */
+export function buildSpeedControlLineCollection(controls: SpeedControl[]): SpeedControlLineCollection {
+  const seen = new Set<string>();
+  const features: SpeedControlLineCollection["features"] = [];
+  for (const control of controls) {
+    if (seen.has(control.id)) continue;
+    seen.add(control.id);
+    if (control.kind !== "section") continue;
+    const g = control.geometry;
+    if (!g || g.type !== "LineString" || !Array.isArray(g.coordinates)) continue;
+    const coords = (g.coordinates as unknown[]).filter(
+      (pt): pt is [number, number] => Array.isArray(pt) && pt.length >= 2 && Number.isFinite(pt[0]) && Number.isFinite(pt[1]) && (pt[0] as number) >= -180 && (pt[0] as number) <= 180 && (pt[1] as number) >= -90 && (pt[1] as number) <= 90,
+    ) as [number, number][];
+    if (coords.length < 2) continue;
+    features.push({
+      type: "Feature",
+      geometry: { type: "LineString", coordinates: coords },
+      properties: {
+        id: control.id,
+        kind: "radar",
+        label: control.name,
+        color: speedControlColor(control.kind),
+        opacity: control.freshness === "stale" ? 0.45 : 1,
+      },
+    });
+  }
+  return { type: "FeatureCollection", features };
+}
+
+/**
+ * Backward-compatible: all speed controls as point markers (midpoint for sections).
+ * Prefer buildSpeedControlPointCollection + buildSpeedControlLineCollection for the map.
  */
 export function buildSpeedControlCollection(controls: SpeedControl[]): MapFeatureCollection {
   return {

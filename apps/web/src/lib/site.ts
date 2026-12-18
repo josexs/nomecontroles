@@ -14,5 +14,4 @@ export const navItems = [
   { href: "/mapa", label: "Mapa", shortLabel: "Mapa" },
   { href: "/camaras", label: "Cámaras", shortLabel: "Cámaras" },
   { href: "/rutas", label: "Rutas", shortLabel: "Rutas" },
-  { href: "/nome-ai", label: "Nome AI", shortLabel: "Nome AI" },
 ] as const;

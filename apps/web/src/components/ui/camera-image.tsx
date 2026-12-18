@@ -54,13 +54,13 @@ export function CameraPlaceholder({
         </g>
       </svg>
       <div className="absolute inset-0 flex items-center justify-center">
-        <div className="rounded-md border border-border/70 bg-[#0F141A]/80 px-3 py-2 text-center backdrop-blur-sm">
+        <div className="rounded-xl border border-white/[0.10] bg-[#0F141A]/85 px-3 py-2.5 text-center backdrop-blur-sm">
           <Camera className="mx-auto h-5 w-5 text-text-secondary" aria-hidden="true" />
           <p className="mt-1 text-[11px] font-medium text-text-secondary">{live ? "Imagen no disponible" : "Imagen de ejemplo"}</p>
-          <p className="text-[10px] text-text-secondary/80">{live ? "La fuente no la publica" : "Sin señal real"}</p>
+          <p className="text-[10px] text-text-secondary/70">{live ? "La fuente no la publica ahora mismo" : "Sin señal real"}</p>
         </div>
       </div>
-      <div className="absolute left-3 top-3 rounded bg-[#0F141A]/85 px-2 py-1 text-[10px] font-medium uppercase tracking-[0.08em] text-text-secondary">
+      <div className="absolute left-3 top-3 rounded-md border border-white/[0.08] bg-[#0F141A]/80 px-2 py-1 text-[10px] font-medium uppercase tracking-[0.08em] text-text-secondary backdrop-blur-sm">
         {live ? "Sin imagen" : "DEMO"}
       </div>
     </div>
@@ -132,15 +132,15 @@ export function CameraImage({ src, alt, variant, live, className, eager, refresh
         className="absolute inset-0 h-full w-full object-cover"
       />
       {!loaded && (
-        <div className="absolute inset-0 flex items-center justify-center bg-[#10161D]/60">
-          <div className="inline-flex items-center gap-2 rounded-md border border-border/70 bg-[#0F141A]/85 px-3 py-2 text-[11px] text-text-secondary">
+        <div className="absolute inset-0 flex items-center justify-center bg-[#10161D]/55">
+          <div className="inline-flex items-center gap-2 rounded-xl border border-white/[0.10] bg-[#0F141A]/85 px-3 py-2 text-[11px] text-text-secondary backdrop-blur-sm">
             <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
             Cargando imagen…
           </div>
         </div>
       )}
-      <div className="absolute left-3 top-3 rounded bg-[#0F141A]/85 px-2 py-1 text-[10px] font-medium uppercase tracking-[0.08em] text-text-secondary">
-        DGT · directo
+      <div className="absolute left-3 top-3 rounded-md border border-white/[0.08] bg-[#0F141A]/80 px-2 py-1 text-[10px] font-medium uppercase tracking-[0.08em] text-text-secondary backdrop-blur-sm">
+        Imagen DGT
       </div>
     </div>
   );

@@ -15,7 +15,8 @@ import { useLiveMapData, type LiveMapSnapshot } from "@/lib/use-live-map-data";
 import {
   buildCameraCollection,
   buildIncidentCollection,
-  buildSpeedControlCollection,
+  buildSpeedControlPointCollection,
+  buildSpeedControlLineCollection,
   cameraFilterOptions,
   filterCameras,
   filterIncidents,
@@ -100,6 +101,7 @@ const DEFAULT_STYLE = "https://tiles.openfreemap.org/styles/dark";
 const INCIDENTS_SOURCE = "incidents-src";
 const CAMERAS_SOURCE = "cameras-src";
 const SPEED_CONTROLS_SOURCE = "speed-controls-src";
+const SPEED_CONTROLS_LINES_SOURCE = "speed-controls-lines-src";
 const SELECTED_SOURCE = "selected-src";
 const USER_SOURCE = "user-src";
 
@@ -289,7 +291,8 @@ export function MapView(initial: MapViewProps) {
 
   const incidentCollection = useMemo(() => buildIncidentCollection(proxIncidents), [proxIncidents]);
   const cameraCollection = useMemo(() => buildCameraCollection(proxCameras), [proxCameras]);
-  const speedControlCollection = useMemo(() => buildSpeedControlCollection(proxSpeedControls), [proxSpeedControls]);
+  const speedControlPointCollection = useMemo(() => buildSpeedControlPointCollection(proxSpeedControls), [proxSpeedControls]);
+  const speedControlLineCollection = useMemo(() => buildSpeedControlLineCollection(proxSpeedControls), [proxSpeedControls]);
 
   const incidentById = useMemo(() => new Map(proxIncidents.map((i) => [i.id, i])), [proxIncidents]);
   const cameraById = useMemo(() => new Map(proxCameras.map((c) => [c.id, c])), [proxCameras]);
@@ -374,6 +377,7 @@ export function MapView(initial: MapViewProps) {
         map.addSource(INCIDENTS_SOURCE, { type: "geojson", data: empty, cluster: true, clusterRadius: 48, clusterMaxZoom: 13 });
         map.addSource(CAMERAS_SOURCE, { type: "geojson", data: empty, cluster: true, clusterRadius: 60, clusterMaxZoom: 14 });
         map.addSource(SPEED_CONTROLS_SOURCE, { type: "geojson", data: empty, cluster: true, clusterRadius: 52, clusterMaxZoom: 13 });
+        map.addSource(SPEED_CONTROLS_LINES_SOURCE, { type: "geojson", data: empty });
         map.addSource(SELECTED_SOURCE, { type: "geojson", data: empty });
         map.addSource(USER_SOURCE, { type: "geojson", data: empty });
 
@@ -386,7 +390,7 @@ export function MapView(initial: MapViewProps) {
         });
         map.addLayer({
           id: "inc-cluster-count", type: "symbol", source: INCIDENTS_SOURCE, filter: ["has", "point_count"],
-          layout: { "text-field": ["get", "point_count_abbreviated"], "text-size": 11 },
+          layout: { "text-field": ["get", "point_count_abbreviated"], "text-size": 11, "text-font": ["Noto Sans Regular"] },
           paint: { "text-color": "#F1F5F9" },
         });
         map.addLayer({
@@ -405,7 +409,7 @@ export function MapView(initial: MapViewProps) {
         });
         map.addLayer({
           id: "cam-cluster-count", type: "symbol", source: CAMERAS_SOURCE, filter: ["has", "point_count"],
-          layout: { "text-field": ["get", "point_count_abbreviated"], "text-size": 11 },
+          layout: { "text-field": ["get", "point_count_abbreviated"], "text-size": 11, "text-font": ["Noto Sans Regular"] },
           paint: { "text-color": "#F1F5F9" },
         });
         map.addLayer({
@@ -424,7 +428,7 @@ export function MapView(initial: MapViewProps) {
         });
         map.addLayer({
           id: "rad-cluster-count", type: "symbol", source: SPEED_CONTROLS_SOURCE, filter: ["has", "point_count"],
-          layout: { "text-field": ["get", "point_count_abbreviated"], "text-size": 11 },
+          layout: { "text-field": ["get", "point_count_abbreviated"], "text-size": 11, "text-font": ["Noto Sans Regular"] },
           paint: { "text-color": "#F1F5F9" },
         });
         map.addLayer({
@@ -433,6 +437,19 @@ export function MapView(initial: MapViewProps) {
             "circle-color": ["get", "color"], "circle-opacity": ["get", "opacity"],
             "circle-radius": 6, "circle-stroke-color": "#0B0E12", "circle-stroke-width": 2,
           },
+        });
+        // Section speed controls: real LineString geometry (no invented routes).
+        map.addLayer({
+          id: "rad-lines-casing", type: "line", source: SPEED_CONTROLS_LINES_SOURCE,
+          paint: { "line-color": "#0B0E12", "line-width": 6, "line-opacity": 0.75 },
+        });
+        map.addLayer({
+          id: "rad-lines", type: "line", source: SPEED_CONTROLS_LINES_SOURCE,
+          paint: { "line-color": ["get", "color"], "line-width": 3.5, "line-opacity": ["get", "opacity"] },
+        });
+        map.addLayer({
+          id: "rad-lines-hit", type: "line", source: SPEED_CONTROLS_LINES_SOURCE,
+          paint: { "line-color": "#000000", "line-width": 14, "line-opacity": 0.01 },
         });
         map.addLayer({
           id: "selected-ring", type: "circle", source: SELECTED_SOURCE,
@@ -498,7 +515,22 @@ export function MapView(initial: MapViewProps) {
           const geom = feature?.geometry as GeoJSON.Point | undefined;
           if (geom) map.easeTo({ center: geom.coordinates as [number, number], zoom: Math.max(map.getZoom(), 7), duration: 450 });
         });
-        for (const layer of ["inc-clusters", "cam-clusters", "rad-clusters", "inc-points", "cam-points", "rad-points"]) {
+        const onRadLineClick = (e: maplibregl.MapLayerMouseEvent) => {
+          const feature = e.features?.[0];
+          const id = feature?.properties?.["id"] as string | undefined;
+          if (!id) return;
+          setSelected({ kind: "radar", id });
+          const geom = feature?.geometry as GeoJSON.LineString | undefined;
+          const coords = geom?.coordinates?.filter((c): c is [number, number] => Array.isArray(c) && c.length >= 2 && Number.isFinite(c[0]) && Number.isFinite(c[1]));
+          if (coords && coords.length > 0) {
+            const bounds = new maplibregl.LngLatBounds();
+            for (const c of coords) bounds.extend(c as [number, number]);
+            if (!bounds.isEmpty()) map.fitBounds(bounds, { padding: 80, maxZoom: 11, duration: 450 });
+          }
+        };
+        map.on("click", "rad-lines-hit", onRadLineClick);
+        map.on("click", "rad-lines", onRadLineClick);
+        for (const layer of ["inc-clusters", "cam-clusters", "rad-clusters", "inc-points", "cam-points", "rad-points", "rad-lines", "rad-lines-hit"]) {
           map.on("mouseenter", layer, () => { map.getCanvas().style.cursor = "pointer"; });
           map.on("mouseleave", layer, () => { map.getCanvas().style.cursor = ""; });
         }
@@ -532,12 +564,15 @@ export function MapView(initial: MapViewProps) {
         cameraCollection as unknown as GeoJSON.FeatureCollection,
       );
       (map.getSource(SPEED_CONTROLS_SOURCE) as maplibregl.GeoJSONSource)?.setData(
-        speedControlCollection as unknown as GeoJSON.FeatureCollection,
+        speedControlPointCollection as unknown as GeoJSON.FeatureCollection,
+      );
+      (map.getSource(SPEED_CONTROLS_LINES_SOURCE) as maplibregl.GeoJSONSource)?.setData(
+        speedControlLineCollection as unknown as GeoJSON.FeatureCollection,
       );
     } catch {
       // Style reload raced the update; the next tick re-applies the data.
     }
-  }, [incidentCollection, cameraCollection, speedControlCollection, mapReady]);
+  }, [incidentCollection, cameraCollection, speedControlPointCollection, speedControlLineCollection, mapReady]);
 
   // Layer visibility follows the toggles (no source rebuild).
   useEffect(() => {
@@ -551,7 +586,7 @@ export function MapView(initial: MapViewProps) {
     };
     apply(["inc-clusters", "inc-cluster-count", "inc-points"], layers.incidents);
     apply(["cam-clusters", "cam-cluster-count", "cam-points"], layers.cameras);
-    apply(["rad-clusters", "rad-cluster-count", "rad-points"], layers.radars);
+    apply(["rad-clusters", "rad-cluster-count", "rad-points", "rad-lines", "rad-lines-casing", "rad-lines-hit"], layers.radars);
   }, [layers, mapReady]);
 
   // Selection ring follows the selected record's coordinates.
@@ -568,8 +603,15 @@ export function MapView(initial: MapViewProps) {
       const f = cameraCollection.features.find((x) => x.properties.id === selected?.id);
       if (f) coords = f.geometry.coordinates;
     } else if (selected?.kind === "radar") {
-      const f = speedControlCollection.features.find((x) => x.properties.id === selected?.id);
-      if (f) coords = f.geometry.coordinates;
+      const fp = speedControlPointCollection.features.find((x) => x.properties.id === selected?.id);
+      if (fp) {
+        coords = fp.geometry.coordinates;
+      } else {
+        const fl = speedControlLineCollection.features.find((x) => x.properties.id === selected?.id);
+        if (fl && fl.geometry.coordinates.length > 0) {
+          coords = fl.geometry.coordinates[Math.floor(fl.geometry.coordinates.length / 2)] as [number, number];
+        }
+      }
     }
     try {
       source.setData({
@@ -579,7 +621,7 @@ export function MapView(initial: MapViewProps) {
     } catch {
       // Ignore transient style states; the next update re-applies.
     }
-  }, [selected, incidentCollection, cameraCollection, speedControlCollection, incidentById, mapReady]);
+  }, [selected, incidentCollection, cameraCollection, speedControlPointCollection, speedControlLineCollection, incidentById, mapReady]);
 
   // User position marker + accuracy disc (GPS only, memory-only, no tracking).
   useEffect(() => {
@@ -625,17 +667,19 @@ export function MapView(initial: MapViewProps) {
     if (!mapReady || focusDoneRef.current || !focusId) return;
     const map = mapRef.current;
     if (!map) return;
-    const inCollection = (
+    const inPointCollection = (
       col: { features: Array<{ properties: { id: string }; geometry: { coordinates: [number, number] } }> },
       kind: "incident" | "camera" | "radar",
     ) => {
       const f = col.features.find((x) => x.properties.id === focusId);
-      return f ? { kind, coords: f.geometry.coordinates } : null;
+      return f ? { kind, coords: f.geometry.coordinates, line: null as [number, number][] | null } : null;
     };
+    const lineHit = speedControlLineCollection.features.find((x) => x.properties.id === focusId);
     const hit =
-      inCollection(incidentCollection, "incident") ??
-      inCollection(cameraCollection, "camera") ??
-      inCollection(speedControlCollection, "radar");
+      inPointCollection(incidentCollection, "incident") ??
+      inPointCollection(cameraCollection, "camera") ??
+      inPointCollection(speedControlPointCollection, "radar") ??
+      (lineHit ? { kind: "radar" as const, coords: lineHit.geometry.coordinates[Math.floor(lineHit.geometry.coordinates.length / 2)] as [number, number], line: lineHit.geometry.coordinates as [number, number][] } : null);
     if (!hit) return;
     focusDoneRef.current = true;
     setLayers((prev) => ({
@@ -645,8 +689,15 @@ export function MapView(initial: MapViewProps) {
       radars: hit.kind === "radar" ? true : prev.radars,
     }));
     setSelected({ kind: hit.kind, id: focusId });
-    map.easeTo({ center: hit.coords, zoom: Math.max(map.getZoom(), 10), duration: 600 });
-  }, [mapReady, focusId, incidentCollection, cameraCollection, speedControlCollection]);
+    if (hit.line && hit.line.length > 1) {
+      const bounds = new maplibregl.LngLatBounds();
+      for (const c of hit.line) bounds.extend(c);
+      if (!bounds.isEmpty()) map.fitBounds(bounds, { padding: 80, maxZoom: 11, duration: 600 });
+      else map.easeTo({ center: hit.coords, zoom: Math.max(map.getZoom(), 10), duration: 600 });
+    } else {
+      map.easeTo({ center: hit.coords, zoom: Math.max(map.getZoom(), 10), duration: 600 });
+    }
+  }, [mapReady, focusId, incidentCollection, cameraCollection, speedControlPointCollection, speedControlLineCollection]);
 
   // Fit bounds once when incident points are available.
   useEffect(() => {
@@ -701,30 +752,36 @@ export function MapView(initial: MapViewProps) {
 
   return (
     <div className="mx-auto max-w-[1800px] space-y-5 px-4 py-5 sm:px-6 sm:py-6">
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-brand">Mapa de red</p>
-          <h1 className="mt-2 font-display text-2xl font-semibold tracking-tight text-text-primary sm:text-3xl">Mapa interactivo</h1>
-          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-text-secondary sm:text-[15px]">
-            Incidencias, cámaras y controles de velocidad publicados desde backend (DGT normalizada) cuando está disponible.
-          </p>
-        </div>
-        <div className="flex items-center gap-2 text-xs text-text-secondary">
-          <LocateFixed className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>
-            {isDemo
-              ? "Fuente no disponible"
-              : <>Fuente DGT · <span className={incidentsFreshness.tone === "warning" ? "text-warning" : incidentsFreshness.tone === "success" ? "text-success" : "text-text-secondary"}>{incidentsFreshness.label}</span>{primary?.lastSuccessAt ? ` · Última lectura correcta: ${formatDate(primary.lastSuccessAt)}` : ""}</>}
-          </span>
-          <button
-            type="button"
-            onClick={refreshNow}
-            disabled={refreshing}
-            className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border px-2.5 text-xs font-medium text-text-secondary transition-colors hover:bg-surface-raised hover:text-text-primary disabled:opacity-50"
-          >
-            <RefreshCw className={cn("h-3 w-3", refreshing && "animate-spin")} aria-hidden="true" />
-            {refreshing ? "Actualizando…" : "Actualizar"}
-          </button>
+      <div className="relative overflow-hidden rounded-3xl border border-white/[0.07] bg-[radial-gradient(ellipse_60%_80%_at_10%_0%,rgba(255,107,53,0.12),transparent_55%),linear-gradient(180deg,rgba(17,24,33,0.9),rgba(10,14,19,0.95))] px-5 py-6 sm:px-7">
+        <div className="pointer-events-none absolute right-0 top-0 h-56 w-56 rounded-full bg-information/[0.06] blur-[80px]" aria-hidden />
+        <div className="relative flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+          <div>
+            <p className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
+              <span className="h-px w-5 bg-brand/70" aria-hidden />
+              Mapa de red
+            </p>
+            <h1 className="mt-3 font-display text-3xl font-semibold tracking-tight text-text-primary sm:text-4xl">Mapa interactivo</h1>
+            <p className="mt-3 max-w-2xl text-sm leading-relaxed text-text-secondary sm:text-[15px]">
+              Incidencias, cámaras y controles de velocidad sobre cartografía real. Filtra por capa y explora el estado de la red española.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 text-xs text-text-secondary">
+            <span className="inline-flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-1.5">
+              <LocateFixed className="h-3.5 w-3.5 text-brand" aria-hidden="true" />
+              {isDemo
+                ? "Fuente no disponible"
+                : <><span className={incidentsFreshness.tone === "warning" ? "text-warning" : incidentsFreshness.tone === "success" ? "text-success" : "text-text-secondary"}>{incidentsFreshness.label}</span>{primary?.lastSuccessAt ? <span className="text-white/20"> · </span> : ""}{primary?.lastSuccessAt ? `Lectura: ${formatDate(primary.lastSuccessAt)}` : ""}</>}
+            </span>
+            <button
+              type="button"
+              onClick={refreshNow}
+              disabled={refreshing}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/[0.10] bg-white/[0.03] px-3 text-xs font-medium text-text-secondary transition-colors hover:bg-white/[0.06] hover:text-text-primary disabled:opacity-50"
+            >
+              <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} aria-hidden="true" />
+              {refreshing ? "Actualizando…" : "Actualizar"}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -757,7 +814,7 @@ export function MapView(initial: MapViewProps) {
             <> {incidentsWithoutGeometry} sin geometría solo en <Link href="/incidencias" className="font-medium text-brand hover:text-brand-soft">listado</Link>.</>
           )}
             {" "}Cámaras: {camerasMode === "demo-fallback" ? "no disponibles" : `${cameraCollection.features.length} en vista de ${camerasTotal} en catálogo`}.
-            {" "}Controles: {speedControlsMode === "demo-fallback" ? "no disponibles" : speedControlsPartial ? `parcial (${speedControlCollection.features.length} en vista de ${speedControlsTotal} publicados; carga incompleta)` : `${speedControlCollection.features.length} en vista de ${speedControlsTotal} publicados`}.
+            {" "}Controles: {speedControlsMode === "demo-fallback" ? "no disponibles" : speedControlsPartial ? `parcial (${speedControlPointCollection.features.length + speedControlLineCollection.features.length} en vista de ${speedControlsTotal} publicados; carga incompleta)` : `${speedControlPointCollection.features.length + speedControlLineCollection.features.length} en vista de ${speedControlsTotal} publicados (${speedControlPointCollection.features.length} puntos, ${speedControlLineCollection.features.length} tramos)`}.
             {isTruncated && <span className="text-warning"> El mapa muestra una carga parcial por el límite de seguridad; quedan {Math.max(0, total - filteredIncidents.length)} incidencias fuera del mapa.</span>}
             {camerasTruncated && <span className="text-warning"> Carga parcial de cámaras por el límite de seguridad.</span>}
           </span>
@@ -765,19 +822,19 @@ export function MapView(initial: MapViewProps) {
       {error && !isDemo && (
         <div className="flex items-start gap-3 rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
-          <span>Aviso de fuente: {error}</span>
+          <span>No se ha podido actualizar la fuente en este momento. Los datos mostrados pueden estar incompletos.</span>
         </div>
       )}
       {camerasError && camerasMode !== "demo-fallback" && (
         <div className="flex items-start gap-3 rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
-          <span>Aviso de fuente (cámaras): {camerasError}</span>
+          <span>No se ha podido actualizar la fuente de cámaras en este momento.</span>
         </div>
       )}
       {speedControlsError && speedControlsMode !== "demo-fallback" && (
         <div className="flex items-start gap-3 rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
-          <span>Aviso de fuente (controles): {speedControlsError}</span>
+          <span>No se ha podido actualizar la fuente de controles en este momento.</span>
         </div>
       )}
 
@@ -919,8 +976,8 @@ export function MapView(initial: MapViewProps) {
             <div className="space-y-2 p-4 sm:p-5">
               {[
                 { key: "incidents" as const, label: "Incidencias", count: incidentCollection.features.length, icon: AlertTriangle, color: "text-brand", note: isDemo ? "no disponible" : "DGT" },
-                { key: "cameras" as const, label: "Cámaras", count: cameraCollection.features.length, icon: Camera, color: "text-information", note: camerasMode === "demo-fallback" ? "demo" : "backend" },
-                { key: "radars" as const, label: "Radares y tramos de velocidad", count: speedControlCollection.features.length, icon: Radar, color: "text-[#A78BFA]", note: speedControlsMode === "demo-fallback" ? "sin backend" : speedControlsPartial ? "backend (parcial)" : "backend" },
+                { key: "cameras" as const, label: "Cámaras", count: cameraCollection.features.length, icon: Camera, color: "text-information", note: camerasMode === "demo-fallback" ? "sin backend" : "backend" },
+                { key: "radars" as const, label: "Radares y tramos de velocidad", count: speedControlPointCollection.features.length + speedControlLineCollection.features.length, icon: Radar, color: "text-[#A78BFA]", note: speedControlsMode === "demo-fallback" ? "sin backend" : speedControlsPartial ? "backend (parcial)" : "backend" },
               ].map((layer) => {
                 const Icon = layer.icon;
                 const active = layers[layer.key];
@@ -1191,22 +1248,23 @@ export function MapView(initial: MapViewProps) {
             <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-5">
               <div className="flex items-center gap-2 text-sm text-text-secondary">
                 <MapPin className="h-4 w-4" aria-hidden="true" />
-                <span>España · {incidentCollection.features.length + cameraCollection.features.length} puntos visibles{filtersActive || proximityOn ? " (filtrado)" : ""} · {filteredIncidents.length}/{total} incidencias cargadas</span>
+                <span>España · {incidentCollection.features.length + cameraCollection.features.length + speedControlPointCollection.features.length + speedControlLineCollection.features.length} elementos visibles{filtersActive || proximityOn ? " (filtrado)" : ""} ({speedControlLineCollection.features.length} tramos lineales) · {filteredIncidents.length}/{total} incidencias cargadas</span>
               </div>
               <div className="flex flex-wrap gap-2 text-[11px]">
                 <span className="inline-flex items-center gap-1.5 text-text-secondary"><span className="h-2 w-2 rounded-full bg-critical" />Crítica</span>
                 <span className="inline-flex items-center gap-1.5 text-text-secondary"><span className="h-2 w-2 rounded-full bg-brand" />Moderada</span>
                 <span className="inline-flex items-center gap-1.5 text-text-secondary"><span className="h-2 w-2 rounded-full bg-information" />Cámara</span>
-                <span className="inline-flex items-center gap-1.5 text-text-secondary"><span className="h-2 w-2 rounded-full bg-text-secondary opacity-50" />Stale</span>
+                <span className="inline-flex items-center gap-1.5 text-text-secondary"><span className="h-2 w-2 rounded-full bg-[#A78BFA]" />Radar fijo</span>
+                <span className="inline-flex items-center gap-1.5 text-text-secondary"><span className="h-2 w-2 rounded-full bg-[#2DD4B6]" />Tramo</span>
               </div>
             </div>
             <div className="relative">
-              <div ref={containerRef} className="h-[420px] w-full bg-[#0D1218] sm:h-[560px] lg:h-[720px]" aria-label="Mapa interactivo de tráfico" role="application" />
+              <div ref={containerRef} className="h-[480px] w-full bg-[#0A1017] sm:h-[620px] lg:h-[760px] xl:h-[820px]" aria-label="Mapa interactivo de tráfico" role="application" />
               {mapError && (
-                <div className="absolute left-3 top-3 max-w-md rounded-lg border border-warning/25 bg-[#0F141A]/95 px-3 py-2.5 text-xs leading-relaxed text-text-secondary shadow-sm">
+                <div className="absolute left-3 right-3 top-3 max-w-md rounded-lg border border-warning/25 bg-[#0F141A]/95 px-3 py-2.5 text-xs leading-relaxed text-text-secondary shadow-sm">
                   <div className="flex items-start gap-2">
                     <Info className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
-                    <span>{mapError}</span>
+                    <span className="min-w-0 break-words">{mapError}</span>
                   </div>
                 </div>
               )}

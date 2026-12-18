@@ -58,6 +58,7 @@ export default async function CamerasPage({ searchParams }: PageProps) {
     <CamerasView
       query={params.q ?? ""}
       road={params.road ?? ""}
+      province={params.province ?? ""}
       status={params.status ?? ""}
       selectedId={params.camara ?? ""}
       view={params.vista ?? "grid"}

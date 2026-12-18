@@ -5,7 +5,7 @@ export default function manifest(): MetadataRoute.Manifest {
     name: "Nomecontroles",
     short_name: "Nomecontroles",
     description:
-      "Centro de control del tráfico en España. Incidencias, cámaras, rutas y Nome AI.",
+      "Centro de control del tráfico en España. Incidencias, cámaras, rutas y radares.",
     start_url: "/",
     display: "standalone",
     background_color: "#0B0E12",
