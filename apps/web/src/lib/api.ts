@@ -191,7 +191,7 @@ export async function getIncidentById(
   id: string,
   signal?: AbortSignal,
   timeoutMs = SSR_TIMEOUT_MS,
-): Promise<{ item: Incident | null; mode: DataMode; error?: string }> {
+): Promise<{ item: Incident | null; mode: DataMode; error?: string; timedOut?: boolean }> {
   try {
     const json = await fetchJson<ApiEnvelope<Incident>>(`/api/v1/incidents/${encodeURIComponent(id)}`, timeoutMs, signal);
     return { item: json.data ?? null, mode: "live" };
@@ -202,10 +202,12 @@ export async function getIncidentById(
     if (err instanceof ApiHttpError && err.status === 404) {
       return { item: null, mode: "live" };
     }
+    const timedOut = isAbortError(err);
     return {
       item: null,
       mode: "demo-fallback",
       error: err instanceof Error ? err.message : "No se pudo conectar con la API",
+      timedOut,
     };
   }
 }
