@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import { CamerasView } from "@/features/cameras/cameras-view";
 import { loadAllCameras } from "@/lib/cameras";
-import { loadSourceStatus } from "@/lib/incidents";
+import { SSR_PAGINATION_BUDGET_MS } from "@/lib/api";
+import { loadSourceStatusWarmup } from "@/lib/incidents";
 
 export const metadata: Metadata = {
   title: "Cámaras de tráfico",
@@ -52,7 +53,9 @@ type PageProps = {
 export default async function CamerasPage({ searchParams }: PageProps) {
   const params = await searchParams;
 
-  const [data, statusData] = await Promise.all([loadAllCameras(), loadSourceStatus()]);
+  // Warmup secuencial: despierta Render antes del fan-out (evita tormenta en cold start).
+  const statusData = await loadSourceStatusWarmup();
+  const data = await loadAllCameras(2000, undefined, { retryTransientTimeouts: statusData.mode === "live", budgetMs: SSR_PAGINATION_BUDGET_MS });
 
   return (
     <CamerasView

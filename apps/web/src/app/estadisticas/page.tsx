@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import { StatsView } from "@/features/stats/stats-view";
-import { loadAllIncidentsForMap, loadSourceStatus } from "@/lib/incidents";
+import { loadAllIncidentsForMap, loadSourceStatusWarmup } from "@/lib/incidents";
 import { loadAllCameras } from "@/lib/cameras";
 import { loadAllSpeedControls } from "@/lib/speed-controls";
+import { SSR_PAGINATION_BUDGET_MS } from "@/lib/api";
 import { computeTrafficStats, type StatsDatasetMeta } from "@/lib/stats";
 import type { StatsMapPoint } from "@/features/stats/stats-map";
 
@@ -91,11 +92,13 @@ function pointFromGeometry(geometry: { type?: string; coordinates?: unknown } | 
 }
 
 export default async function EstadisticasPage() {
-  const [incidentsData, camerasData, controlsData, statusData] = await Promise.all([
-    loadAllIncidentsForMap(),
-    loadAllCameras(),
-    loadAllSpeedControls(),
-    loadSourceStatus(),
+  // Warmup secuencial: despierta Render antes del fan-out (evita tormenta en cold start).
+  const statusData = await loadSourceStatusWarmup();
+  const retry = statusData.mode === "live";
+  const [incidentsData, camerasData, controlsData] = await Promise.all([
+    loadAllIncidentsForMap(1500, undefined, { retryTransientTimeouts: retry, budgetMs: SSR_PAGINATION_BUDGET_MS }),
+    loadAllCameras(2000, undefined, { retryTransientTimeouts: retry, budgetMs: SSR_PAGINATION_BUDGET_MS }),
+    loadAllSpeedControls(2000, undefined, { retryTransientTimeouts: retry, budgetMs: SSR_PAGINATION_BUDGET_MS }),
   ]);
 
   const stats = computeTrafficStats({
