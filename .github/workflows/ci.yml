@@ -1,82 +1,102 @@
 name: CI
 
 on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [master]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  web:
-    name: Web (Next.js)
+  validate:
+    name: Validate
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
 
-      - name: Detect web workspace
-        id: detect
-        run: echo "present=$([ -f apps/web/package.json ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/setup-node@v4
-        if: steps.detect.outputs.present == 'true'
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
-          node-version: "20"
-          cache: "npm"
-          cache-dependency-path: apps/web/package-lock.json
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            apps/web/package-lock.json
+            apps/admin/package-lock.json
 
-      - name: Install dependencies
-        if: steps.detect.outputs.present == 'true'
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: apps/api/pyproject.toml
+
+      # --- Web (Next.js) ---
+      - name: Install web dependencies
         working-directory: apps/web
         run: npm ci
 
-      - name: Test
-        if: steps.detect.outputs.present == 'true'
+      - name: Test web
         working-directory: apps/web
         run: npm run test
 
-      - name: Typecheck
-        if: steps.detect.outputs.present == 'true'
+      - name: Typecheck web
         working-directory: apps/web
         run: npm run typecheck
 
-      - name: Lint
-        if: steps.detect.outputs.present == 'true'
+      - name: Lint web
         working-directory: apps/web
         run: npm run lint
 
-      - name: Build
-        if: steps.detect.outputs.present == 'true'
+      - name: Build web
         working-directory: apps/web
+        env:
+          API_BASE_URL: http://localhost:8000
+          NEXT_PUBLIC_API_BASE_URL: http://localhost:8000
         run: npm run build
 
-      - name: Skip (no web workspace)
-        if: steps.detect.outputs.present != 'true'
-        run: echo "No apps/web/package.json found; skipping web checks."
+      # --- Admin (Next.js) ---
+      - name: Install admin dependencies
+        working-directory: apps/admin
+        run: npm ci
 
-  api:
-    name: API (FastAPI)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+      - name: Test admin
+        working-directory: apps/admin
+        run: npm run test
 
-      - name: Detect API workspace
-        id: detect
-        run: echo "present=$([ -f apps/api/pyproject.toml ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - name: Typecheck admin
+        working-directory: apps/admin
+        run: npm run typecheck
 
-      - uses: actions/setup-python@v5
-        if: steps.detect.outputs.present == 'true'
-        with:
-          python-version: "3.12"
+      - name: Lint admin
+        working-directory: apps/admin
+        run: npm run lint
 
-      - name: Install dependencies
-        if: steps.detect.outputs.present == 'true'
+      - name: Build admin
+        working-directory: apps/admin
+        env:
+          NEXT_PUBLIC_API_BASE_URL: http://localhost:8000
+        run: npm run build
+
+      # --- API (FastAPI) ---
+      - name: Install API dependencies
         working-directory: apps/api
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev]"
 
-      - name: Tests
-        if: steps.detect.outputs.present == 'true'
+      - name: Test API
         working-directory: apps/api
+        env:
+          MONGODB_URI: ""
+          APP_ENV: test
         run: python -m pytest -q
-
-      - name: Skip (no API workspace)
-        if: steps.detect.outputs.present != 'true'
-        run: echo "No apps/api/pyproject.toml found; skipping API checks."
