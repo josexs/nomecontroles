@@ -1,0 +1,76 @@
+# Nomecontroles API - VPS/Traefik compose (PREPARATION ONLY, DO NOT DEPLOY).
+# No secrets here. Provide real env via a secure env file outside the repo.
+#
+# Required env vars at deploy time (no defaults for sensitive/routing-specific ones):
+#   ENV_FILE, TRAEFIK_DOCKER_NETWORK, API_DOMAIN, TRAEFIK_CERTRESOLVER
+# Optional:
+#   IMAGE_TAG, TRAEFIK_ROUTER_NAME, TRAEFIK_ENTRYPOINTS
+#
+# Internal container port is fixed to 8000 (coherent with healthcheck/expose/Traefik).
+# Changing the port requires coordinated changes in Dockerfile + compose + healthcheck + Traefik label.
+
+name: nomecontroles-api
+
+services:
+  nomecontroles-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: nomecontroles-api:${IMAGE_TAG:-local}
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    env_file:
+      - ${ENV_FILE:?set ENV_FILE to a secure env file path outside the repo}
+    environment:
+      # Hard defaults for container runtime; real secrets/config come from env_file.
+      APP_ENV: ${APP_ENV:-production}
+      API_HOST: 0.0.0.0
+      API_PORT: "8000"
+      # Safety: keep schedulers/manual ingest disabled by default.
+      DGT_INCIDENTS_POLL_INTERVAL_SECONDS: "0"
+      DGT_CAMERAS_POLL_INTERVAL_SECONDS: "0"
+      DGT_RADARS_POLL_INTERVAL_SECONDS: "0"
+      INCIDENT_PURGE_ENABLED: "false"
+      ADMIN_INGEST_ENABLED: "false"
+    expose:
+      - "8000"
+    # No host port publishing. Traffic must enter through Traefik only.
+    networks:
+      - traefik
+    healthcheck:
+      # Uses python already present in image; no curl/wget dependency.
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)\" || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    # Resource limits (docker compose non-swarm compatible).
+    cpus: "0.50"
+    mem_limit: 384m
+    memswap_limit: 384m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=${TRAEFIK_DOCKER_NETWORK:?set TRAEFIK_DOCKER_NETWORK}"
+      - "traefik.http.routers.${TRAEFIK_ROUTER_NAME:-nomecontroles-api}.rule=Host(`${API_DOMAIN:?set API_DOMAIN}`)"
+      - "traefik.http.routers.${TRAEFIK_ROUTER_NAME:-nomecontroles-api}.entrypoints=${TRAEFIK_ENTRYPOINTS:-websecure}"
+      - "traefik.http.routers.${TRAEFIK_ROUTER_NAME:-nomecontroles-api}.tls=true"
+      - "traefik.http.routers.${TRAEFIK_ROUTER_NAME:-nomecontroles-api}.tls.certresolver=${TRAEFIK_CERTRESOLVER:?set TRAEFIK_CERTRESOLVER}"
+      # OPTIONAL (configure only after Traefik middlewares exist/are validated):
+      # Inject trusted proxy headers (x-origin-secret / real client IP) via Traefik middleware(s).
+      # Do NOT trust X-Forwarded-For. Do NOT invent middleware names.
+      # When ready, add:
+      # - "traefik.http.routers.${TRAEFIK_ROUTER_NAME:-nomecontroles-api}.middlewares=<middleware>@<provider>[,<middleware>@<provider>]"
+      - "traefik.http.services.${TRAEFIK_ROUTER_NAME:-nomecontroles-api}.loadbalancer.server.port=8000"
+
+networks:
+  traefik:
+    external: true
+    name: ${TRAEFIK_DOCKER_NETWORK:?set TRAEFIK_DOCKER_NETWORK}
