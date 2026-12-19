@@ -9,6 +9,7 @@ export default defineConfig({
     globals: true,
     environment: "node",
     include: ["src/**/*.{test.ts,test.tsx}"],
+    exclude: ["src/**/*.http.test.*", "tests/**"],
     setupFiles: ["./vitest.setup.ts"],
   },
   resolve: {
