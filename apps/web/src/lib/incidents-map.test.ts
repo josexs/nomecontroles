@@ -47,7 +47,7 @@ describe("loadAllIncidentsForMap", () => {
     expect(result.incidents).toHaveLength(150);
     expect(result.total).toBe(150);
     expect(result.isTruncated).toBe(false);
-    expect(mockedGetIncidents).toHaveBeenNthCalledWith(2, { lifecycle: "current", limit: 100, offset: 100, signal: undefined, timeoutMs: 15000 });
+    expect(mockedGetIncidents).toHaveBeenNthCalledWith(2, { lifecycle: "current", limit: 100, offset: 100, signal: undefined, timeoutMs: 12000 });
   });
 
   it("marks the map data as truncated when the safety cap is reached", async () => {

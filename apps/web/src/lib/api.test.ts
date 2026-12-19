@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { getCameras, getIncidents, getSourceStatus, getIncidentById } from "./api";
+import { getCameras, getIncidents, getSourceStatus, getIncidentById, withTransientTimeoutRetry } from "./api";
 
 const originalFetch = global.fetch;
 const originalEnv = process.env.API_BASE_URL;
@@ -244,6 +244,7 @@ describe("getIncidentById", () => {
     const res = await getIncidentById("abc");
     expect(res.mode).toBe("demo-fallback");
     expect(res.item).toBeNull();
+    expect(res.timedOut).toBe(true);
   });
 
   it("returns live with null item on 404 without demo fallback", async () => {
@@ -260,6 +261,46 @@ describe("getIncidentById", () => {
     expect(res.mode).toBe("demo-fallback");
     expect(res.item).toBeNull();
     expect(res.error).toContain("500");
+    expect(res.timedOut).toBe(false);
+  });
+
+  it("propagates external abort (not fallback)", async () => {
+    const ctrl = new AbortController();
+    ctrl.abort();
+    global.fetch = vi.fn().mockRejectedValue(new DOMException("The operation was aborted.", "AbortError")) as unknown as typeof fetch;
+    await expect(getIncidentById("abc", ctrl.signal)).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("detail SSR retry: retries once on internal timeout then succeeds", async () => {
+    const fetchMock = vi.fn()
+      .mockRejectedValueOnce(new DOMException("The operation was aborted.", "AbortError"))
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ data: { id: "abc", road: "A-1", title: "t", description: "", location: "", province: "Madrid", severity: "minor", status: "active", category: "works", reportedAt: null, updatedAt: null, source: { name: "DGT", kind: "official" }, freshness: "live" }, meta: {} }),
+      });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const res = await withTransientTimeoutRetry(() => getIncidentById("abc"), 1);
+    expect(res.mode).toBe("live");
+    expect(res.item?.id).toBe("abc");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("detail SSR retry: does not retry functional HTTP error", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 500 });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const res = await withTransientTimeoutRetry(() => getIncidentById("abc"), 1);
+    expect(res.mode).toBe("demo-fallback");
+    expect(res.timedOut).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("detail SSR retry: two consecutive timeouts make exactly two calls total", async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new DOMException("The operation was aborted.", "AbortError"));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const res = await withTransientTimeoutRetry(() => getIncidentById("abc"), 1);
+    expect(res.mode).toBe("demo-fallback");
+    expect(res.timedOut).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
 

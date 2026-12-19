@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import { MapPageClient } from "./map-page-client";
 import { loadAllCameras } from "@/lib/cameras";
 import { loadAllSpeedControls } from "@/lib/speed-controls";
-import { loadAllIncidentsForMap, loadSourceStatus } from "@/lib/incidents";
+import { SSR_PAGINATION_BUDGET_MS } from "@/lib/api";
+import { loadAllIncidentsForMap, loadSourceStatusWarmup } from "@/lib/incidents";
 
 export const metadata: Metadata = {
   title: "Mapa de tráfico",
@@ -48,11 +49,13 @@ type PageProps = {
 
 export default async function MapaPage({ searchParams }: PageProps) {
   const params = await searchParams;
-  const [incidentsData, camerasData, speedControlsData, statusData] = await Promise.all([
-    loadAllIncidentsForMap(),
-    loadAllCameras(),
-    loadAllSpeedControls(),
-    loadSourceStatus(),
+  // Warmup secuencial: despierta Render antes del fan-out (evita tormenta en cold start).
+  const statusData = await loadSourceStatusWarmup();
+  const retry = statusData.mode === "live";
+  const [incidentsData, camerasData, speedControlsData] = await Promise.all([
+    loadAllIncidentsForMap(1500, undefined, { retryTransientTimeouts: retry, budgetMs: SSR_PAGINATION_BUDGET_MS }),
+    loadAllCameras(2000, undefined, { retryTransientTimeouts: retry, budgetMs: SSR_PAGINATION_BUDGET_MS }),
+    loadAllSpeedControls(2000, undefined, { retryTransientTimeouts: retry, budgetMs: SSR_PAGINATION_BUDGET_MS }),
   ]);
   return (
     <MapPageClient

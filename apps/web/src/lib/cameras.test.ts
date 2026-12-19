@@ -65,7 +65,7 @@ describe("loadCameras", () => {
     expect(res.isDemoFallback).toBe(false);
     expect(res.cameras).toHaveLength(1);
     expect(res.cameras[0].road).toBe("A-62");
-    expect(mockedGetCameras).toHaveBeenCalledWith({ road: "A-62" });
+    expect(mockedGetCameras).toHaveBeenCalledWith({ road: "A-62", timeoutMs: 12000 });
   });
 
   it("returns empty live state when the API has no cameras", async () => {

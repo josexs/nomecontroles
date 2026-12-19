@@ -66,11 +66,37 @@ export interface StatusResult {
 }
 
 const DEFAULT_API_BASE = "http://localhost:8000";
-/** Longer timeout for SSR loaders (Render Free cold start can exceed 4s). */
-export const SSR_TIMEOUT_MS = 15000;
+/**
+ * SSR timeout policy (Render Free cold start can take ~29s when idle).
+ * - WARMUP: single sequential probe used as the first SSR contact so the origin wakes up
+ *   before parallel fan-out. No automatic retry (budget is spent by the probe itself).
+ * - NORMAL: per-request timeout for SSR loaders after warmup (or when API is already warm).
+ * - Total cold-start budget target: ~30s (WARMUP) + ~1-2s warm fan-out = ~31s.
+ *   With fluid compute the function limit is higher, but we keep margin and avoid storms.
+ */
+export const SSR_WARMUP_TIMEOUT_MS = 30_000;
+export const SSR_TIMEOUT_MS = 12_000;
+/**
+ * Global pagination budget for SSR loadAll* calls (ms). Prevents runaway sequential batches.
+ * Warm catalog (20 pages x <1s in 4-wide batches) fits comfortably; caps worst-case pagination.
+ * Applied only when passed explicitly (SSR callers).
+ */
+export const SSR_PAGINATION_BUDGET_MS = 20_000;
 
 export function isTransientTimeout(result: { timedOut?: boolean; mode?: string }): boolean {
   return result.mode === "demo-fallback" && result.timedOut === true;
+}
+
+/** Retry only transient internal timeouts (never 4xx/5xx functional errors, never external aborts). */
+export async function withTransientTimeoutRetry<T extends { timedOut?: boolean; mode?: string }>(
+  fn: () => Promise<T>,
+  retries = 1,
+): Promise<T> {
+  let result = await fn();
+  for (let i = 0; i < retries && isTransientTimeout(result); i += 1) {
+    result = await fn();
+  }
+  return result;
 }
 
 function getApiBaseUrl(): string {
@@ -164,9 +190,10 @@ export async function getIncidents(query: IncidentsQuery = {}): Promise<Incident
 export async function getIncidentById(
   id: string,
   signal?: AbortSignal,
-): Promise<{ item: Incident | null; mode: DataMode; error?: string }> {
+  timeoutMs = SSR_TIMEOUT_MS,
+): Promise<{ item: Incident | null; mode: DataMode; error?: string; timedOut?: boolean }> {
   try {
-    const json = await fetchJson<ApiEnvelope<Incident>>(`/api/v1/incidents/${encodeURIComponent(id)}`, 4000, signal);
+    const json = await fetchJson<ApiEnvelope<Incident>>(`/api/v1/incidents/${encodeURIComponent(id)}`, timeoutMs, signal);
     return { item: json.data ?? null, mode: "live" };
   } catch (err) {
     if (isAbortError(err) && signal?.aborted) throw err;
@@ -175,10 +202,12 @@ export async function getIncidentById(
     if (err instanceof ApiHttpError && err.status === 404) {
       return { item: null, mode: "live" };
     }
+    const timedOut = isAbortError(err);
     return {
       item: null,
       mode: "demo-fallback",
       error: err instanceof Error ? err.message : "No se pudo conectar con la API",
+      timedOut,
     };
   }
 }
@@ -260,9 +289,10 @@ export async function getCameras(query: CamerasQuery = {}): Promise<CamerasResul
 export async function getCameraById(
   id: string,
   signal?: AbortSignal,
+  timeoutMs = SSR_TIMEOUT_MS,
 ): Promise<{ item: Camera | null; mode: DataMode; error?: string }> {
   try {
-    const json = await fetchJson<ApiEnvelope<Camera>>(`/api/v1/cameras/${encodeURIComponent(id)}`, 4000, signal);
+    const json = await fetchJson<ApiEnvelope<Camera>>(`/api/v1/cameras/${encodeURIComponent(id)}`, timeoutMs, signal);
     return { item: json.data ?? null, mode: "live" };
   } catch (err) {
     if (isAbortError(err) && signal?.aborted) throw err;
@@ -345,9 +375,10 @@ export async function getSpeedControls(query: SpeedControlsQuery = {}): Promise<
 export async function getSpeedControlById(
   id: string,
   signal?: AbortSignal,
+  timeoutMs = SSR_TIMEOUT_MS,
 ): Promise<{ item: SpeedControl | null; mode: DataMode; error?: string }> {
   try {
-    const json = await fetchJson<ApiEnvelope<SpeedControl>>(`/api/v1/speed-controls/${encodeURIComponent(id)}`, 4000, signal);
+    const json = await fetchJson<ApiEnvelope<SpeedControl>>(`/api/v1/speed-controls/${encodeURIComponent(id)}`, timeoutMs, signal);
     return { item: json.data ?? null, mode: "live" };
   } catch (err) {
     if (isAbortError(err) && signal?.aborted) throw err;

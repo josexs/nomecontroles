@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { ArrowLeft, MapPin, ShieldCheck, AlertTriangle, Info } from "lucide-react";
 import { Panel } from "@/components/ui/panel";
 import { LifecycleBadge, SeverityBadge } from "@/components/ui/status";
-import { getIncidentById } from "@/lib/api";
+import { getIncidentById, withTransientTimeoutRetry } from "@/lib/api";
 import { describeSourceFreshness } from "@/lib/freshness";
 import { formatCategory, formatStatus, formatSeverity, formatDirection, humanizeIncidentDescription, cn, safeDecodePathParam } from "@/lib/utils";
 
@@ -67,7 +67,7 @@ export default async function IncidentDetailPage({ params }: PageProps) {
   const { id } = await params;
   const decoded = safeDecodePathParam(id);
 
-  const result = await getIncidentById(decoded);
+  const result = await withTransientTimeoutRetry(() => getIncidentById(decoded), 1);
   // 404 from a reachable API means "does not exist".
   if (result.mode === "live" && !result.item) notFound();
   if (result.mode !== "live" || !result.item) {
