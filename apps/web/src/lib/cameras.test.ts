@@ -27,7 +27,7 @@ vi.mock("@/data/demo", () => ({
 }));
 
 import { getCameras } from "./api";
-import { loadAllCameras, loadCameras } from "./cameras";
+import { loadAllCameras, loadCameras, matchesCameraQuery } from "./cameras";
 
 const mockedGetCameras = vi.mocked(getCameras);
 
@@ -191,5 +191,43 @@ describe("loadAllCameras", () => {
           }),
       );
     await expect(loadAllCameras(2000, ctrl.signal)).rejects.toMatchObject({ name: "AbortError" });
+  });
+});
+
+
+describe("matchesCameraQuery", () => {
+  const cam = {
+    ...liveCamera("163994"),
+    id: "dgtcam:163994",
+    sourceId: "163994",
+    name: "M-601 · MADRID",
+    road: "M-601",
+    roadDestination: "MADRID",
+    province: "MADRID",
+    direction: "positive",
+    kilometerPoint: 12.5,
+  } as any;
+
+  it("matches by sourceId", () => {
+    expect(matchesCameraQuery(cam, "163994")).toBe(true);
+  });
+
+  it("matches by internal id", () => {
+    expect(matchesCameraQuery(cam, "dgtcam:163994")).toBe(true);
+  });
+
+  it("matches by kilometer point", () => {
+    expect(matchesCameraQuery(cam, "12.5")).toBe(true);
+  });
+
+  it("matches by destination and direction", () => {
+    expect(matchesCameraQuery(cam, "madrid")).toBe(true);
+    expect(matchesCameraQuery(cam, "positive")).toBe(true);
+  });
+
+  it("returns false for no match and true for empty query", () => {
+    expect(matchesCameraQuery(cam, "999999")).toBe(false);
+    expect(matchesCameraQuery(cam, "")).toBe(true);
+    expect(matchesCameraQuery(cam, "   ")).toBe(true);
   });
 });

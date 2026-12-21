@@ -66,19 +66,56 @@ class _FakeCursor:
 def _nested(doc: dict[str, Any], dotted: str):
     cur: Any = doc
     for part in dotted.split("."):
-        cur = cur.get(part) if isinstance(cur, dict) else None
+        if isinstance(cur, dict):
+            cur = cur.get(part)
+        else:
+            return None
     return cur
+
+
+def _resolve_expr(doc: dict[str, Any], expr: Any) -> Any:
+    if isinstance(expr, str) and expr.startswith("$"):
+        return _nested(doc, expr[1:])
+    if isinstance(expr, dict):
+        if "$toString" in expr:
+            value = _resolve_expr(doc, expr["$toString"])
+            if value is None:
+                return None
+            return str(value)
+        if "$regexMatch" in expr:
+            spec = expr["$regexMatch"]
+            inp = _resolve_expr(doc, spec.get("input"))
+            if inp is None:
+                return False
+            pattern = spec.get("regex", "")
+            flags = re.IGNORECASE if spec.get("options") == "i" else 0
+            return re.search(pattern, str(inp), flags) is not None
+    return expr
 
 
 def _matches(doc: dict[str, Any], query: dict[str, Any]) -> bool:
     for key, cond in query.items():
+        if key == "$or":
+            if not any(_matches(doc, clause) for clause in cond):
+                return False
+            continue
+        if key == "$expr":
+            if not bool(_resolve_expr(doc, cond)):
+                return False
+            continue
         value = _nested(doc, key)
         if isinstance(cond, dict) and "$regex" in cond:
             flags = re.IGNORECASE if cond.get("$options") == "i" else 0
             if not isinstance(value, str) or not re.search(cond["$regex"], value, flags):
                 return False
-        elif value != cond:
+        elif isinstance(cond, dict) and "$options" in cond and "$regex" not in cond:
             return False
+        elif isinstance(cond, dict):
+            # unsupported operator in fake
+            raise NotImplementedError(f"Unsupported operator in fake: {cond!r}")
+        else:
+            if value != cond:
+                return False
     return True
 
 
@@ -195,3 +232,115 @@ def test_get_camera_by_id(repo):
     assert found is not None
     assert found.road == "A-62"
     assert repo.get_camera("dgtcam:missing") is None
+
+
+def _cam_full(source_id: str, road: str, province: str, *, destination: str | None = None, km: float | None = None, direction: str = "negative") -> Camera:
+    now = datetime(2026, 12, 12, 10, 0, tzinfo=timezone.utc)
+    return Camera(
+        id=f"dgtcam:{source_id}",
+        sourceId=source_id,
+        name=f"{road} · {destination or 'test'}",
+        road=road,
+        roadDestination=destination,
+        kilometerPoint=km,
+        province=province,
+        direction=direction,
+        status="unknown",
+        geometry=GeoJSONGeometry(type="Point", coordinates=[-3.9, 42.2]),
+        source=SourceRef(name="DGT (NAP DATEX2 v3.7 cameras)", kind="official"),
+        observedAt=now,
+        lastUpdateAt=now,
+        freshness="live",
+        raw={},
+    )
+
+
+def _seed_search(repo):
+    repo.upsert_cameras(SOURCE, [
+        _cam_full("163994", "M-601", "MADRID", destination="MADRID", km=12.5),
+        _cam_full("163996", "CL-601", "SEGOVIA", destination="MADRID", km=24.0),
+        _cam_full("161042", "SG-615", "SEGOVIA", destination="MADRID", km=6.7),
+        _cam_full("999001", "A-6", "MADRID", destination="A CORUÑA", km=None),
+    ])
+
+
+def test_q_matches_source_id(repo):
+    _seed_search(repo)
+    items, total = repo.list_cameras(q="163994")
+    assert total == 1
+    assert items[0].sourceId == "163994"
+
+
+def test_q_matches_internal_id(repo):
+    _seed_search(repo)
+    items, total = repo.list_cameras(q="dgtcam:163994")
+    assert total == 1
+    assert items[0].id == "dgtcam:163994"
+
+
+def test_q_matches_road_name_case_insensitive(repo):
+    _seed_search(repo)
+    items, total = repo.list_cameras(q="m-601")
+    assert total == 1
+    assert items[0].road == "M-601"
+
+
+def test_q_matches_kilometer_point_decimal(repo):
+    _seed_search(repo)
+    items, total = repo.list_cameras(q="12.5")
+    assert total == 1
+    assert items[0].sourceId == "163994"
+
+
+def test_q_matches_kilometer_point_substring(repo):
+    _seed_search(repo)
+    # substring matching: "12" matches "12.5"
+    items, total = repo.list_cameras(q="12")
+    assert total == 1
+    assert items[0].sourceId == "163994"
+
+
+def test_q_matches_province_or_destination(repo):
+    _seed_search(repo)
+    items, total = repo.list_cameras(q="segovia")
+    assert total == 2
+    assert {i.sourceId for i in items} == {"163996", "161042"}
+
+
+def test_q_matches_destination_name(repo):
+    _seed_search(repo)
+    items, total = repo.list_cameras(q="Navacerrada")
+    # No camera has Navacerrada in these fields; should not regress to false positives.
+    assert total == 0
+
+
+def test_q_no_match_returns_empty(repo):
+    _seed_search(repo)
+    items, total = repo.list_cameras(q="999999")
+    assert total == 0
+    assert items == []
+
+
+def test_q_blank_or_spaces_returns_all(repo):
+    _seed_search(repo)
+    _, total_all = repo.list_cameras()
+    _, total_empty = repo.list_cameras(q="")
+    _, total_spaces = repo.list_cameras(q="   ")
+    assert total_empty == total_all
+    assert total_spaces == total_all
+
+
+def test_q_ignores_null_fields(repo):
+    _seed_search(repo)
+    # camera 999001 has km=None; searching for "None" must not match it
+    items, total = repo.list_cameras(q="None")
+    assert total == 0
+
+
+def test_q_combined_with_road_filter(repo):
+    _seed_search(repo)
+    items, total = repo.list_cameras(road="M-601", q="163994")
+    assert total == 1
+    assert items[0].sourceId == "163994"
+    items, total = repo.list_cameras(road="A-6", q="163994")
+    assert total == 0

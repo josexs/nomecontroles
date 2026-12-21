@@ -316,7 +316,7 @@ class MongoCameraRepository:
             query["road"] = {"$regex": f"^{_escape_regex(road)}$", "$options": "i"}
         if province:
             query["province"] = {"$regex": f"^{_escape_regex(province)}$", "$options": "i"}
-        _apply_text_query(query, q, ["name", "road", "roadDestination", "province"])
+        _apply_camera_text_query(query, q)
         total = self.col.count_documents(query)
         cursor = (
             self.col.find(query)
@@ -503,6 +503,34 @@ def _apply_text_query(query: dict[str, Any], q: Optional[str], fields: list[str]
         return
     needle = _escape_regex(q.strip())
     query["$or"] = [{field: {"$regex": needle, "$options": "i"}} for field in fields]
+
+
+def _apply_camera_text_query(query: dict[str, Any], q: Optional[str]) -> None:
+    """Text search for cameras over identifiers and human-readable fields.
+
+    Matches sourceId/id/name/road/roadDestination/province as case-insensitive
+    substrings. kilometerPoint is numeric in storage, so it is matched via
+    $toString+$regexMatch (Mongo 4.2+ / Atlas-compatible) to keep parity with
+    the memory repository's stringified matching.
+    """
+    if not q or not q.strip():
+        return
+    needle = _escape_regex(q.strip())
+    text_fields = ["sourceId", "id", "name", "road", "roadDestination", "province"]
+    clauses: list[dict[str, Any]] = [{field: {"$regex": needle, "$options": "i"}} for field in text_fields]
+    # kilometerPoint is stored as a number; $regex cannot match numbers directly.
+    clauses.append(
+        {
+            "$expr": {
+                "$regexMatch": {
+                    "input": {"$toString": "$kilometerPoint"},
+                    "regex": needle,
+                    "options": "i",
+                }
+            }
+        }
+    )
+    query["$or"] = clauses
 
 
 def create_mongo_client(uri: str) -> MongoClient:
