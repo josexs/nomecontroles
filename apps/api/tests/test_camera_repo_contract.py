@@ -300,6 +300,17 @@ def test_q_matches_kilometer_point_substring(repo):
     assert items[0].sourceId == "163994"
 
 
+def test_q_matches_integer_valued_kilometer_point(repo):
+    _seed_search(repo)
+    # 24.0 is stored as float; searching "24" and "24.0" should both match
+    items, total = repo.list_cameras(q="24")
+    assert total == 1
+    assert items[0].sourceId == "163996"
+    items, total = repo.list_cameras(q="24.0")
+    assert total == 1
+    assert items[0].sourceId == "163996"
+
+
 def test_q_matches_province_or_destination(repo):
     _seed_search(repo)
     items, total = repo.list_cameras(q="segovia")

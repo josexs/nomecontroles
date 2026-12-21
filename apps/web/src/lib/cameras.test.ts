@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Camera } from "@/types/traffic";
 
 vi.mock("./api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./api")>();
@@ -206,7 +207,7 @@ describe("matchesCameraQuery", () => {
     province: "MADRID",
     direction: "positive",
     kilometerPoint: 12.5,
-  } as any;
+  } satisfies Camera & { sourceId?: string; roadDestination?: string | null };
 
   it("matches by sourceId", () => {
     expect(matchesCameraQuery(cam, "163994")).toBe(true);
@@ -218,6 +219,12 @@ describe("matchesCameraQuery", () => {
 
   it("matches by kilometer point", () => {
     expect(matchesCameraQuery(cam, "12.5")).toBe(true);
+  });
+
+  it("matches integer-valued kilometer point by both forms", () => {
+    const camInt = { ...cam, kilometerPoint: 24 } satisfies Camera & { sourceId?: string; roadDestination?: string | null };
+    expect(matchesCameraQuery(camInt, "24")).toBe(true);
+    expect(matchesCameraQuery(camInt, "24.0")).toBe(true);
   });
 
   it("matches by destination and direction", () => {

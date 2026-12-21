@@ -519,17 +519,41 @@ def _apply_camera_text_query(query: dict[str, Any], q: Optional[str]) -> None:
     text_fields = ["sourceId", "id", "name", "road", "roadDestination", "province"]
     clauses: list[dict[str, Any]] = [{field: {"$regex": needle, "$options": "i"}} for field in text_fields]
     # kilometerPoint is stored as a number; $regex cannot match numbers directly.
+    km_input: dict[str, Any] = {"$toString": "$kilometerPoint"}
     clauses.append(
         {
             "$expr": {
                 "$regexMatch": {
-                    "input": {"$toString": "$kilometerPoint"},
+                    "input": km_input,
                     "regex": needle,
                     "options": "i",
                 }
             }
         }
     )
+    # Handle representation differences: JS/Mongo may stringify integer-valued
+    # doubles as "24" while Python/inputs may use "24.0" (and vice versa).
+    import re as _re
+
+    raw = q.strip()
+    alt_needle: str | None = None
+    if _re.fullmatch(r"[0-9]+[.,]0+", raw):
+        alt_needle = _escape_regex(raw.split(",")[0].split(".")[0])
+    elif _re.fullmatch(r"[0-9]+", raw):
+        # integer query: also match decimal form "24.0..." if stored that way
+        alt_needle = _escape_regex(raw) + r"[.,]0+"
+    if alt_needle and alt_needle != needle:
+        clauses.append(
+            {
+                "$expr": {
+                    "$regexMatch": {
+                        "input": km_input,
+                        "regex": alt_needle,
+                        "options": "i",
+                    }
+                }
+            }
+        )
     query["$or"] = clauses
 
 

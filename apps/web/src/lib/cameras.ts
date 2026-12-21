@@ -7,6 +7,7 @@ export function matchesCameraQuery(camera: Camera, q: string): boolean {
   if (!q || !q.trim()) return true;
   const needle = q.trim().toLowerCase();
   const cam = camera as Camera & { roadDestination?: string | null; sourceId?: string };
+  const km = cam.kilometerPoint;
   const values = [
     cam.sourceId,
     cam.id,
@@ -15,7 +16,8 @@ export function matchesCameraQuery(camera: Camera, q: string): boolean {
     cam.roadDestination,
     cam.province,
     cam.direction,
-    cam.kilometerPoint == null ? null : String(cam.kilometerPoint),
+    km == null ? null : String(km),
+    km != null && Number.isInteger(km) ? km.toFixed(1) : null,
   ];
   return values.some((value) => value != null && String(value).toLowerCase().includes(needle));
 }
