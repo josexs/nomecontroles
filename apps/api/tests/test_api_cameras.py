@@ -99,6 +99,53 @@ def test_get_camera_detail_and_404():
         assert res.json()["error"]["code"] == "not_found"
 
 
+def test_list_cameras_q_matches_source_id_and_internal_id():
+    app = make_app()
+    now = datetime(2026, 12, 12, 10, 0, tzinfo=timezone.utc)
+    with TestClient(app) as client:
+        app.state.services.camera_repo.upsert_cameras(
+            SOURCE_KEY,
+            [
+                Camera(
+                    id="dgtcam:163994",
+                    sourceId="163994",
+                    name="M-601 · MADRID",
+                    road="M-601",
+                    roadDestination="MADRID",
+                    kilometerPoint=12.5,
+                    province="MADRID",
+                    direction="positive",
+                    status="unknown",
+                    geometry=GeoJSONGeometry(type="Point", coordinates=[-4.021549, 40.734272]),
+                    source=SourceRef(name="DGT (NAP DATEX2 v3.7 cameras)", kind="official"),
+                    observedAt=now,
+                    lastUpdateAt=now,
+                    imageUrl="https://etraffic.dgt.es/camarasEtraffic/163994.jpg",
+                    freshness="live",
+                    raw={},
+                )
+            ],
+        )
+
+        by_source = client.get("/api/v1/cameras", params={"q": "163994"})
+        assert by_source.status_code == 200
+        assert by_source.json()["meta"]["total"] == 1
+        assert by_source.json()["data"][0]["sourceId"] == "163994"
+
+        by_internal = client.get("/api/v1/cameras", params={"q": "dgtcam:163994"})
+        assert by_internal.status_code == 200
+        assert by_internal.json()["meta"]["total"] == 1
+        assert by_internal.json()["data"][0]["id"] == "dgtcam:163994"
+
+        by_km = client.get("/api/v1/cameras", params={"q": "12.5"})
+        assert by_km.status_code == 200
+        assert by_km.json()["meta"]["total"] == 1
+
+        no_match = client.get("/api/v1/cameras", params={"q": "999999"})
+        assert no_match.status_code == 200
+        assert no_match.json()["meta"]["total"] == 0
+
+
 def test_camera_image_url_is_exposed_as_hotlink_metadata():
     app = make_app()
     now = datetime(2026, 12, 12, 10, 0, tzinfo=timezone.utc)

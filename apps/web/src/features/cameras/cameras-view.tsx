@@ -10,6 +10,7 @@ import { cn, formatCameraStatus, formatCameraDirection } from "@/lib/utils";
 import { describeSourceFreshness, formatFreshnessDate } from "@/lib/freshness";
 import type { Camera as CameraType } from "@/types/traffic";
 import type { DataMode, SourceStatus } from "@/lib/api";
+import { matchesCameraQuery } from "@/lib/cameras";
 
 type CamerasViewProps = {
   query: string;
@@ -37,9 +38,7 @@ const MOSAIC_SIZES = [1, 4, 9, 20] as const;
 type MosaicSize = (typeof MOSAIC_SIZES)[number];
 
 function matchesQuery(camera: CameraType, q: string) {
-  if (!q) return true;
-  const hay = `${camera.name} ${camera.road} ${camera.province ?? ""} ${camera.direction ?? ""}`.toLowerCase();
-  return hay.includes(q.toLowerCase());
+  return matchesCameraQuery(camera, q);
 }
 
 function formatClock(value: string | null | undefined): string {

@@ -258,7 +258,11 @@ class InMemoryCameraRepository:
         if province:
             p = province.lower()
             items = [i for i in items if (i.province or "").lower() == p]
-        items = _match_text(items, q, ["name", "road", "roadDestination", "province"])
+        items = _match_text(
+            items,
+            q,
+            ["sourceId", "id", "name", "road", "roadDestination", "province", "kilometerPoint"],
+        )
         items.sort(key=lambda i: (i.road, i.sourceId))
         total = len(items)
         return [deepcopy(i) for i in items[offset : offset + limit]], total

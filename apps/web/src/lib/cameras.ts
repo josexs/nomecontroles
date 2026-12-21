@@ -2,6 +2,26 @@ import { getCameras, getSourceStatus, type CamerasQuery, type CamerasResult, typ
 import { formatKilometerPoint } from "@/lib/utils";
 import type { Camera } from "@/types/traffic";
 
+/** Case-insensitive substring match over camera identity and location fields. */
+export function matchesCameraQuery(camera: Camera, q: string): boolean {
+  if (!q || !q.trim()) return true;
+  const needle = q.trim().toLowerCase();
+  const cam = camera as Camera & { roadDestination?: string | null; sourceId?: string };
+  const km = cam.kilometerPoint;
+  const values = [
+    cam.sourceId,
+    cam.id,
+    cam.name,
+    cam.road,
+    cam.roadDestination,
+    cam.province,
+    cam.direction,
+    km == null ? null : String(km),
+    km != null && Number.isInteger(km) ? km.toFixed(1) : null,
+  ];
+  return values.some((value) => value != null && String(value).toLowerCase().includes(needle));
+}
+
 export interface CamerasViewData {
   cameras: Camera[];
   total: number;
