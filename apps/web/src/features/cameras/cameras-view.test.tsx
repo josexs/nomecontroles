@@ -352,6 +352,57 @@ describe("CamerasView geographic zones", () => {
   });
 });
 
+describe("CamerasView image freshness UX", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    setupIO();
+    setVisibility("visible");
+    localStorage.clear();
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("shows catalog observation and unknown capture time (never as image capture)", async () => {
+    const camera = { ...cam(1), updatedAt: "2026-12-21T10:00:00Z", observedAt: "2026-12-21T10:00:00Z" };
+    render(<CamerasView {...baseProps} view="grid" cameras={[camera]} selectedId="dgtcam:1" total={1} />);
+
+    expect(screen.getByText("Catálogo de cámara")).toBeInTheDocument();
+    expect(screen.getByText(/Información de catálogo observada:/)).toHaveTextContent("2026-12-21T10:00:00Z");
+    expect(screen.getByText(/La actualización del catálogo no indica la hora de captura de la imagen/)).toBeInTheDocument();
+    expect(screen.getAllByText(/Hora de captura no confirmada por DGT/).length).toBeGreaterThan(0);
+    // Must not claim live/real-time capture. (A negation like "No es vídeo en directo" is allowed.)
+    expect(screen.queryByText(/^En directo$/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Actualizada ahora/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Tiempo real/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/No es vídeo en directo/)).toBeInTheDocument();
+  });
+
+  it("shows image load state separately (loaded) and does not label as recent/live", async () => {
+    const camera = { ...cam(1), imageUrl: "https://etraffic.dgt.es/camarasEtraffic/1.jpg" };
+    render(<CamerasView {...baseProps} view="grid" cameras={[camera]} selectedId="dgtcam:1" total={1} />);
+    const img = screen.getByRole("img", { name: "Vista de la cámara Camara 1" });
+    await act(async () => { fireEvent.load(img); });
+    expect(screen.getAllByText("Cargada").length).toBeGreaterThan(0);
+    expect(screen.getByText("La imagen se ha podido cargar en el navegador.")).toBeInTheDocument();
+    expect(screen.queryByText(/Actualizada ahora/i)).not.toBeInTheDocument();
+  });
+
+  it("shows error state when image fails without claiming availability", async () => {
+    const camera = { ...cam(1), imageUrl: "https://etraffic.dgt.es/camarasEtraffic/1.jpg" };
+    render(<CamerasView {...baseProps} view="grid" cameras={[camera]} selectedId="dgtcam:1" total={1} />);
+    const img = screen.getByRole("img", { name: "Vista de la cámara Camara 1" });
+    await act(async () => { fireEvent.error(img); });
+    expect(screen.getAllByText("Error de carga").length).toBeGreaterThan(0);
+    expect(screen.getByText("La imagen no se ha podido cargar ahora mismo.")).toBeInTheDocument();
+  });
+
+  it("handles missing catalog date without inventing capture time", async () => {
+    const camera = { ...cam(1), updatedAt: "" as unknown as string };
+    render(<CamerasView {...baseProps} view="grid" cameras={[camera]} selectedId="dgtcam:1" total={1} />);
+    expect(screen.getByText("Información de catálogo observada: sin fecha disponible")).toBeInTheDocument();
+    expect(screen.getAllByText(/Hora de captura no confirmada por DGT/).length).toBeGreaterThan(0);
+  });
+});
+
 describe("CamerasView favorites", () => {
   beforeEach(() => {
     vi.useFakeTimers();
