@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Camera, Filter, Grid2X2, LayoutGrid, MapPin, Clock, ShieldCheck, AlertTriangle, RefreshCw, Pause, Play, Info } from "lucide-react";
+import { Camera, Filter, Grid2X2, LayoutGrid, MapPin, Clock, ShieldCheck, AlertTriangle, RefreshCw, Pause, Play, Info, Star } from "lucide-react";
 import { Panel, PanelHeader, EmptyState } from "@/components/ui/panel";
 import { CameraStatusBadge, FreshnessLabel } from "@/components/ui/status";
 import { CameraImage, type CameraImageStatus } from "@/components/ui/camera-image";
@@ -12,6 +12,7 @@ import type { Camera as CameraType } from "@/types/traffic";
 import type { DataMode, SourceStatus } from "@/lib/api";
 import { matchesCameraQuery } from "@/lib/cameras";
 import { CAMERA_ZONES, cameraBelongsToZone, isCameraZoneId } from "@/lib/camera-zones";
+import { useCameraFavorites } from "@/lib/use-camera-favorites";
 
 type CamerasViewProps = {
   query: string;
@@ -19,6 +20,7 @@ type CamerasViewProps = {
   province?: string;
   status: string;
   zone?: string;
+  favoritesOnly?: boolean;
   selectedId: string;
   view: string;
   cameras: CameraType[];
@@ -65,7 +67,7 @@ function statusLabel(status: CameraImageStatus | undefined): string {
   }
 }
 
-export function CamerasView({ query, road, province = "", status, zone = "", selectedId, view, cameras, total, mode, error, sourceStatus }: CamerasViewProps) {
+export function CamerasView({ query, road, province = "", status, zone = "", favoritesOnly = false, selectedId, view, cameras, total, mode, error, sourceStatus }: CamerasViewProps) {
   const isDemo = mode === "demo-fallback";
   const primarySource = sourceStatus.find((s) => s.sourceKey === "dgt_cameras_v37") ?? sourceStatus[0];
   const sourceFreshness = describeSourceFreshness(primarySource?.freshness);
@@ -74,6 +76,7 @@ export function CamerasView({ query, road, province = "", status, zone = "", sel
   const provinces = Array.from(new Set(cameras.map((c) => c.province).filter(Boolean))).sort((a,b)=>a.localeCompare(b,'es'));
   const statuses = ["available", "unavailable", "unknown"] as const;
   const activeZone = isCameraZoneId(zone) ? zone : "";
+  const { isFavorite, toggleFavorite } = useCameraFavorites();
 
   const filtered = useMemo(() => cameras.filter((camera) => {
     if (!matchesQuery(camera, query)) return false;
@@ -81,8 +84,9 @@ export function CamerasView({ query, road, province = "", status, zone = "", sel
     if (province && camera.province !== province) return false;
     if (status && camera.status !== status) return false;
     if (activeZone && !cameraBelongsToZone((camera as { sourceId?: string }).sourceId, activeZone)) return false;
+    if (favoritesOnly && !isFavorite(camera)) return false;
     return true;
-  }), [cameras, query, road, province, status, activeZone]);
+  }), [cameras, query, road, province, status, activeZone, favoritesOnly, isFavorite]);
 
   const selected = cameras.find((c) => c.id === selectedId) ?? filtered[0] ?? cameras[0];
   const isMosaic = view === "mosaic";
@@ -254,7 +258,7 @@ export function CamerasView({ query, road, province = "", status, zone = "", sel
 
   const buildHref = (overrides: Record<string, string | undefined>) => {
     const params = new URLSearchParams();
-    const next = { q: query, road, province, status, zona: activeZone, camara: selectedId, vista: view, ...overrides };
+    const next = { q: query, road, province, status, zona: activeZone, favoritas: favoritesOnly ? "1" : "", camara: selectedId, vista: view, ...overrides };
     for (const [k, v] of Object.entries(next)) {
       if (v) params.set(k, v);
     }
@@ -266,7 +270,7 @@ export function CamerasView({ query, road, province = "", status, zone = "", sel
   const selectedStatus = selected ? statusById[selected.id] : undefined;
   const availableCount = cameras.filter((c) => c.status === "available").length;
   const withImageCount = cameras.filter((c) => !!c.imageUrl).length;
-  const hasFilters = !!(query || road || province || status || activeZone);
+  const hasFilters = !!(query || road || province || status || activeZone || favoritesOnly);
 
   return (
     <div className="mx-auto max-w-[1600px] space-y-6 px-4 py-5 sm:px-6 sm:py-6">
@@ -383,6 +387,13 @@ export function CamerasView({ query, road, province = "", status, zone = "", sel
                     {CAMERA_ZONES.map((z) => (<option key={z.id} value={z.id}>{z.label}</option>))}
                   </select>
                 </div>
+                <div>
+                  <label htmlFor="favoritas" className="mb-1.5 block text-sm text-text-secondary">Favoritas</label>
+                  <select id="favoritas" name="favoritas" defaultValue={favoritesOnly ? "1" : ""} className="h-10 w-full rounded-xl border border-white/[0.08] bg-black/20 px-3 text-sm text-text-primary focus:border-information/50 focus:outline-none">
+                    <option value="">Todas</option>
+                    <option value="1">Solo favoritas</option>
+                  </select>
+                </div>
                 <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-1">
                   <div>
                     <label htmlFor="road" className="mb-1.5 block text-sm text-text-secondary">Carretera</label>
@@ -433,14 +444,12 @@ export function CamerasView({ query, road, province = "", status, zone = "", sel
                 <ul className="max-h-[560px] divide-y divide-white/[0.06] overflow-y-auto scrollbar-thin">
                   {visibleList.map((camera) => {
                     const active = camera.id === selected?.id;
+                    const fav = isFavorite(camera);
                     return (
-                      <li key={camera.id}>
+                      <li key={camera.id} className={cn("relative transition-colors hover:bg-white/[0.03]", active && "bg-information/[0.06] shadow-[inset_2px_0_0_rgba(76,201,255,0.7)]") }>
                         <Link
                           href={buildHref({ camara: camera.id })}
-                          className={cn(
-                            "flex items-start gap-3 px-4 py-3.5 transition-colors hover:bg-white/[0.03] sm:px-5",
-                            active && "bg-information/[0.06] shadow-[inset_2px_0_0_rgba(76,201,255,0.7)]",
-                          )}
+                          className="flex items-start gap-3 px-4 py-3.5 pr-12 sm:px-5 sm:pr-12"
                           aria-current={active ? "true" : undefined}
                         >
                           <span className={cn(
@@ -458,6 +467,16 @@ export function CamerasView({ query, road, province = "", status, zone = "", sel
                             </span>
                           </span>
                         </Link>
+                        <button
+                          type="button"
+                          onClick={() => toggleFavorite(camera)}
+                          className={cn("absolute right-3 top-3 inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors", fav ? "border-brand/30 bg-brand/10 text-brand" : "border-white/[0.08] bg-black/10 text-text-secondary hover:text-text-primary")}
+                          aria-label={fav ? `Quitar ${camera.name} de favoritas` : `Guardar ${camera.name} en favoritas`}
+                          aria-pressed={fav}
+                          title={fav ? "Quitar de favoritas" : "Guardar en favoritas"}
+                        >
+                          <Star className={cn("h-4 w-4", fav && "fill-current")} aria-hidden="true" />
+                        </button>
                       </li>
                     );
                   })}
@@ -495,6 +514,17 @@ export function CamerasView({ query, road, province = "", status, zone = "", sel
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => toggleFavorite(selected)}
+                    className={cn("inline-flex h-9 items-center gap-2 rounded-xl border px-3 text-xs font-medium transition-colors", isFavorite(selected) ? "border-brand/30 bg-brand/10 text-brand" : "border-white/[0.10] bg-white/[0.03] text-text-secondary hover:bg-white/[0.06] hover:text-text-primary")}
+                    aria-label={isFavorite(selected) ? `Quitar ${selected.name} de favoritas` : `Guardar ${selected.name} en favoritas`}
+                    aria-pressed={isFavorite(selected)}
+                    title={isFavorite(selected) ? "Quitar de favoritas" : "Guardar en favoritas"}
+                  >
+                    <Star className={cn("h-4 w-4", isFavorite(selected) && "fill-current")} aria-hidden="true" />
+                    <span className="hidden sm:inline">{isFavorite(selected) ? "Guardada" : "Guardar"}</span>
+                  </button>
                   <Link href={buildHref({ vista: "grid" })} className={cn("inline-flex h-9 w-9 items-center justify-center rounded-xl border transition-colors", !isMosaic ? "border-information/30 bg-information/10 text-information" : "border-white/[0.10] bg-white/[0.03] text-text-secondary hover:bg-white/[0.06] hover:text-text-primary")} aria-label="Vista individual" aria-pressed={!isMosaic}>
                     <LayoutGrid className="h-4 w-4" aria-hidden="true" />
                   </Link>
@@ -623,12 +653,24 @@ export function CamerasView({ query, road, province = "", status, zone = "", sel
                               <p className="mt-0.5 truncate text-[11px] text-text-secondary">{camera.road}{camera.province ? ` · ${camera.province}` : ""}</p>
                               <p className="mt-1 text-[10px] text-text-secondary/70">{statusLabel(statusById[camera.id])} · Consulta: {formatClock(lastConsultedById[camera.id])}</p>
                             </div>
-                            <span className={cn(
-                              "mt-1 h-2 w-2 shrink-0 rounded-full",
-                              (statusById[camera.id] === "ready" || (!statusById[camera.id] && camera.imageUrl)) ? "bg-success" :
-                              statusById[camera.id] === "error" || statusById[camera.id] === "no-image" ? "bg-critical" :
-                              statusById[camera.id] === "loading" ? "bg-warning" : "bg-text-secondary/60",
-                            )} aria-label={statusLabel(statusById[camera.id])} />
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => toggleFavorite(camera)}
+                                className={cn("inline-flex h-7 w-7 items-center justify-center rounded-md border transition-colors", isFavorite(camera) ? "border-brand/30 bg-brand/10 text-brand" : "border-white/[0.08] bg-black/10 text-text-secondary hover:text-text-primary")}
+                                aria-label={isFavorite(camera) ? `Quitar ${camera.name} de favoritas` : `Guardar ${camera.name} en favoritas`}
+                                aria-pressed={isFavorite(camera)}
+                                title={isFavorite(camera) ? "Quitar de favoritas" : "Guardar en favoritas"}
+                              >
+                                <Star className={cn("h-3.5 w-3.5", isFavorite(camera) && "fill-current")} aria-hidden="true" />
+                              </button>
+                              <span className={cn(
+                                "h-2 w-2 shrink-0 rounded-full",
+                                (statusById[camera.id] === "ready" || (!statusById[camera.id] && camera.imageUrl)) ? "bg-success" :
+                                statusById[camera.id] === "error" || statusById[camera.id] === "no-image" ? "bg-critical" :
+                                statusById[camera.id] === "loading" ? "bg-warning" : "bg-text-secondary/60",
+                              )} aria-label={statusLabel(statusById[camera.id])} />
+                            </div>
                           </div>
                         </div>
                       ))}

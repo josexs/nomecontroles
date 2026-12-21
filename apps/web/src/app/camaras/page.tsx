@@ -46,6 +46,7 @@ type PageProps = {
     province?: string;
     status?: string;
     zona?: string;
+    favoritas?: string;
     camara?: string;
     vista?: string;
   }>;
@@ -65,6 +66,7 @@ export default async function CamerasPage({ searchParams }: PageProps) {
       province={params.province ?? ""}
       status={params.status ?? ""}
       zone={params.zona ?? ""}
+      favoritesOnly={params.favoritas === "1"}
       selectedId={params.camara ?? ""}
       view={params.vista ?? "grid"}
       cameras={data.cameras}

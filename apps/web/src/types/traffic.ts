@@ -62,8 +62,11 @@ export interface Incident {
 
 export interface Camera {
   id: string;
+  /** DGT/source identifier (preferred stable key for favorites/links). */
+  sourceId?: string;
   name: string;
   road: string;
+  roadDestination?: string | null;
   province: string;
   region: string;
   km?: string;
