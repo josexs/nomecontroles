@@ -42,6 +42,8 @@ INCIDENT_RESOLVED_RETENTION_HOURS = 48
 # Backwards-compat name kept for imports; no "historic" lifecycle exists.
 INCIDENT_HISTORIC_AFTER_DAYS = 0
 CameraStatus = Literal["available", "unavailable", "unknown"]
+ImageAvailability = Literal["available", "unavailable", "unknown", "stale_check"]
+ImageCheckMethod = Literal["head", "range_get"]
 #: Published speed-control device kinds (DGT radars catalogue).
 #: ``fixed`` = published cinemometer cabin (CabinasCinemometro point);
 #: ``section`` = average-speed controlled stretch (CinemometrosVelocidadMedia linear).
@@ -125,6 +127,28 @@ class Camera(BaseModel):
     imageUrl: Optional[str] = None
     freshness: Freshness = "unavailable"
     raw: dict[str, Any] = Field(default_factory=dict)
+
+
+
+class CameraImageCheck(BaseModel):
+    """Last observed remote availability of a camera image (metadata only).
+
+    This is NOT image freshness/capture time and NOT browser load success.
+    It only records whether the DGT image URL looked available at check time.
+    """
+
+    cameraId: str
+    sourceId: str
+    imageUrl: str
+    status: ImageAvailability = "unknown"
+    checkedAt: Optional[datetime] = None
+    checkMethod: Optional[ImageCheckMethod] = None
+    httpStatus: Optional[int] = None
+    contentType: Optional[str] = None
+    contentLength: Optional[int] = None
+    lastModified: Optional[str] = None
+    latencyMs: Optional[int] = None
+    errorCode: Optional[str] = None
 
 
 class SpeedControl(BaseModel):

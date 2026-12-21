@@ -330,6 +330,10 @@ class MongoCameraRepository:
         doc = self.col.find_one({"id": camera_id})
         return _camera_from_doc(doc) if doc else None
 
+    def get_camera_by_source_id(self, source_name: str, source_id: str) -> Optional[Camera]:
+        doc = self.col.find_one({"source.name": source_name, "sourceId": source_id})
+        return _camera_from_doc(doc) if doc else None
+
     def count(self) -> int:
         return self.col.count_documents({})
 
@@ -562,3 +566,41 @@ def _apply_camera_text_query(query: dict[str, Any], q: Optional[str]) -> None:
 def create_mongo_client(uri: str) -> MongoClient:
     # Short server selection timeout so misconfig fails fast.
     return MongoClient(uri, serverSelectionTimeoutMS=5000, connectTimeoutMS=5000)
+
+
+def _camera_image_check_doc(check: CameraImageCheck) -> dict[str, Any]:
+    return check.model_dump(mode="python")
+
+
+def _camera_image_check_from_doc(doc: dict[str, Any]) -> CameraImageCheck:
+    doc = dict(doc)
+    doc.pop("_id", None)
+    doc["checkedAt"] = _dt(doc.get("checkedAt"))
+    return CameraImageCheck.model_validate(doc)
+
+
+class MongoCameraImageCheckRepository:
+    def __init__(self, db):
+        self.col: Collection = db["camera_image_checks"]
+
+    def ensure_indexes(self) -> None:
+        self.col.create_index([("cameraId", ASCENDING)], unique=True)
+        self.col.create_index([("sourceId", ASCENDING)])
+        self.col.create_index([("checkedAt", ASCENDING)])
+
+    def upsert(self, check: CameraImageCheck) -> None:
+        doc = _camera_image_check_doc(check)
+        self.col.update_one({"cameraId": check.cameraId}, {"$set": doc}, upsert=True)
+
+    def get_by_camera_id(self, camera_id: str) -> Optional[CameraImageCheck]:
+        doc = self.col.find_one({"cameraId": camera_id})
+        return _camera_image_check_from_doc(doc) if doc else None
+
+    def list_by_camera_ids(self, camera_ids: list[str]) -> dict[str, CameraImageCheck]:
+        if not camera_ids:
+            return {}
+        out: dict[str, CameraImageCheck] = {}
+        for doc in self.col.find({"cameraId": {"$in": camera_ids}}):
+            item = _camera_image_check_from_doc(doc)
+            out[item.cameraId] = item
+        return out

@@ -596,6 +596,12 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
                           <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-text-secondary">Carga de imagen</p>
                           <p className="mt-1.5 text-sm text-text-primary">{statusLabel(selectedStatus)}</p>
                           <p className="mt-1 text-xs text-text-secondary/80">{selectedStatus === "ready" ? "La imagen se ha podido cargar en el navegador." : selectedStatus === "error" ? "La imagen no se ha podido cargar ahora mismo." : selectedStatus === "no-image" ? "No hay imagen publicada para esta cámara." : "Comprobando la carga de la imagen."}</p>
+                          {selected.imageAvailability?.checkedAt ? (
+                            <p className="mt-1 text-xs text-text-secondary/80">
+                              Disponibilidad monitorizada: {selected.imageAvailability.status === "available" ? "disponible" : selected.imageAvailability.status === "unavailable" ? "no disponible" : selected.imageAvailability.status === "stale_check" ? "comprobación antigua" : "desconocida"}
+                              {selected.imageAvailability.checkedAt ? ` (${new Date(selected.imageAvailability.checkedAt).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" })})` : ""}.
+                            </p>
+                          ) : null}
                         </div>
                       </div>
                       <div>

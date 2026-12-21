@@ -62,6 +62,7 @@ from nomecontroles_api.repositories.base import (
     SpeedControlRepository,
 )
 from nomecontroles_api.repositories.memory import (
+    InMemoryCameraImageCheckRepository,
     InMemoryCameraRepository,
     InMemoryIncidentRepository,
     InMemoryIngestionRunRepository,
@@ -69,6 +70,7 @@ from nomecontroles_api.repositories.memory import (
     InMemorySpeedControlRepository,
 )
 from nomecontroles_api.services.camera_ingestion import CameraIngestionService
+from nomecontroles_api.services.camera_image_probe import CameraImageProbeService
 from nomecontroles_api.services.ingestion import AlreadyRunningError, IngestionService, _safe_error
 from nomecontroles_api.services.radar_ingestion import RadarIngestionService
 from nomecontroles_api.services.purge import IncidentPurgeService
@@ -155,6 +157,8 @@ class Services:
         run_repo: IngestionRunRepository | None = None,
         speed_control_repo: SpeedControlRepository | None = None,
         radar_ingestion: RadarIngestionService | None = None,
+        camera_image_probe: CameraImageProbeService | None = None,
+        camera_image_check_repo=None,
         purge: IncidentPurgeService | None = None,
         mongo_client=None,
     ) -> None:
@@ -166,6 +170,8 @@ class Services:
         self.ingestion = ingestion
         self.camera_ingestion = camera_ingestion
         self.radar_ingestion = radar_ingestion
+        self.camera_image_probe = camera_image_probe
+        self.camera_image_check_repo = camera_image_check_repo
         self.purge = purge
         self.mongo_client = mongo_client
 
@@ -229,7 +235,8 @@ def build_services(app_settings: Settings) -> Services:
         )
     if app_settings.mongodb_uri:
         from nomecontroles_api.repositories.mongo import (
-            MongoCameraRepository,
+            MongoCameraImageCheckRepository,
+    MongoCameraRepository,
             MongoIncidentRepository,
             MongoIngestionRunRepository,
             MongoSourceStatusRepository,
@@ -310,6 +317,20 @@ def build_services(app_settings: Settings) -> Services:
             stale_after_seconds=app_settings.dgt_cameras_stale_after_seconds,
             run_repo=run_repo,
         )
+        if mongo_client is not None:
+            camera_image_check_repo = MongoCameraImageCheckRepository(db)
+            camera_image_check_repo.ensure_indexes()
+        else:
+            camera_image_check_repo = InMemoryCameraImageCheckRepository()
+        camera_image_probe = CameraImageProbeService(
+            camera_repo=camera_repo,
+            check_repo=camera_image_check_repo,
+            timeout_seconds=app_settings.dgt_camera_image_probe_timeout_seconds,
+            max_bytes=app_settings.dgt_camera_image_probe_max_bytes,
+            pause_ms=app_settings.dgt_camera_image_probe_pause_ms,
+            stale_after_seconds=app_settings.dgt_camera_image_probe_stale_after_seconds,
+            source_ids=[s.strip() for s in app_settings.dgt_camera_image_probe_source_ids.split(",") if s.strip()],
+        )
         radar_adapter = DGTRadarAdapter(
             url=app_settings.dgt_radars_url,
             timeout_seconds=app_settings.dgt_radars_timeout_seconds,
@@ -341,6 +362,8 @@ def build_services(app_settings: Settings) -> Services:
             ingestion=ingestion,
             camera_ingestion=camera_ingestion,
             radar_ingestion=radar_ingestion,
+            camera_image_probe=camera_image_probe,
+            camera_image_check_repo=camera_image_check_repo,
             purge=purge,
             mongo_client=mongo_client,
         )
@@ -409,6 +432,16 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
                 )
             else:
                 logger.info("ingestion.loop.disabled source=%s", RADARS_SOURCE_KEY)
+            if app_settings.dgt_camera_image_probe_enabled and services.camera_image_probe is not None:
+                tasks.append(
+                    asyncio.create_task(
+                        services.camera_image_probe.run_periodic(
+                            app_settings.dgt_camera_image_probe_interval_seconds, stop_event=stop_event
+                        )
+                    )
+                )
+            else:
+                logger.info("camera_image_probe.loop.disabled")
             # Retention purge (independent of ingestion). Disabled by default.
             if app_settings.incident_purge_enabled and services.purge is not None:
                 tasks.append(
@@ -675,8 +708,17 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
                 stale_after_seconds=stale_after,
                 now=now,
             )
+        checks = services.camera_image_check_repo.list_by_camera_ids([i.id for i in items]) if services.camera_image_check_repo else {}
         return Envelope(
-            data=[camera_to_out(i) for i in items],
+            data=[
+                camera_to_out(
+                    i,
+                    image_check=checks.get(i.id),
+                    image_check_stale_after_seconds=app_settings.dgt_camera_image_probe_stale_after_seconds,
+                    now=now,
+                )
+                for i in items
+            ],
             meta=Meta(generatedAt=now, total=total, limit=limit, offset=offset),
         )
 
@@ -692,7 +734,16 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         if src and src.staleAfterSeconds:
             stale_after = src.staleAfterSeconds
         item.freshness = compute_freshness(last_success_at=item.observedAt, stale_after_seconds=stale_after, now=now)
-        return Envelope(data=camera_to_out(item), meta=Meta(generatedAt=now))
+        check = services.camera_image_check_repo.get_by_camera_id(item.id) if services.camera_image_check_repo else None
+        return Envelope(
+            data=camera_to_out(
+                item,
+                image_check=check,
+                image_check_stale_after_seconds=app_settings.dgt_camera_image_probe_stale_after_seconds,
+                now=now,
+            ),
+            meta=Meta(generatedAt=now),
+        )
 
     @app.get("/api/v1/speed-controls", response_model=Envelope[list[SpeedControlOut]], tags=["speed-controls"])
     def list_speed_controls(

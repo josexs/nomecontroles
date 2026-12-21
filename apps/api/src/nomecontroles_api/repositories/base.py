@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional, Protocol
 
-from nomecontroles_api.domain.models import Camera, Incident, IngestionRun, SourceStatus, SpeedControl
+from nomecontroles_api.domain.models import Camera, CameraImageCheck, Incident, IngestionRun, SourceStatus, SpeedControl
 
 
 class IncidentRepository(Protocol):
@@ -81,6 +81,9 @@ class CameraRepository(Protocol):
     def get_camera(self, camera_id: str) -> Optional[Camera]:
         ...
 
+    def get_camera_by_source_id(self, source_name: str, source_id: str) -> Optional[Camera]:
+        ...
+
     def count(self) -> int:
         """Total records in the collection (no filter)."""
         ...
@@ -116,6 +119,17 @@ class IngestionRunRepository(Protocol):
         ...
 
     def get_run(self, run_id: str) -> Optional[IngestionRun]:
+        ...
+
+
+class CameraImageCheckRepository(Protocol):
+    def upsert(self, check: CameraImageCheck) -> None:
+        ...
+
+    def get_by_camera_id(self, camera_id: str) -> Optional[CameraImageCheck]:
+        ...
+
+    def list_by_camera_ids(self, camera_ids: list[str]) -> dict[str, CameraImageCheck]:
         ...
 
     def list_runs(
