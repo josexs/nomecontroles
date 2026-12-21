@@ -241,3 +241,108 @@ describe("CamerasView", () => {
     expect(screen.queryByAltText("Vista de la cámara Camara 4")).not.toBeInTheDocument();
   });
 });
+
+describe("CamerasView geographic zones", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    setupIO();
+    setVisibility("visible");
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function zoneCam(sourceId: string, road: string, province: string, name = `Cam ${sourceId}`): Camera {
+    return {
+      ...cam(Number(sourceId.replace(/\D/g, "").slice(-3)) || 1),
+      id: `dgtcam:${sourceId}`,
+      sourceId,
+      name,
+      road,
+      province,
+      roadDestination: "MADRID",
+    } as unknown as Camera;
+  }
+
+  const zoneCameras = [
+    zoneCam("161041", "M-601", "MADRID", "Puerto Navacerrada"),
+    zoneCam("163996", "CL-601", "SEGOVIA", "Puerto CL-601"),
+    zoneCam("161042", "SG-615", "SEGOVIA", "Cotos"),
+    zoneCam("163994", "M-601", "MADRID", "Acceso M-601"),
+    zoneCam("168411", "M-601", "MADRID", "Acceso M-601 12.7"),
+    zoneCam("999001", "A-6", "MADRID", "Fuera de zona"),
+  ];
+
+  it("filters by selected zone and keeps zone in generated links", () => {
+    render(
+      <CamerasView
+        {...baseProps}
+        view="grid"
+        zone="cotos-puerto"
+        selectedId="dgtcam:161042"
+        cameras={zoneCameras}
+        total={zoneCameras.length}
+      />,
+    );
+
+    expect(screen.getByDisplayValue("Puerto de Cotos")).toBeInTheDocument();
+    expect(screen.getAllByText("Cotos").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("link", { name: /Fuera de zona/ })).not.toBeInTheDocument();
+
+    const cotosLinks = screen.getAllByRole("link", { name: /Cotos/ });
+    expect(cotosLinks.some((a) => (a as HTMLAnchorElement).href.includes("zona=cotos-puerto"))).toBe(true);
+  });
+
+  it("unknown zone value does not break and shows normal catalog", () => {
+    render(
+      <CamerasView
+        {...baseProps}
+        view="grid"
+        zone="zona-inexistente"
+        selectedId="dgtcam:999001"
+        cameras={zoneCameras}
+        total={zoneCameras.length}
+      />,
+    );
+
+    expect(screen.getByDisplayValue("Todas las cámaras")).toBeInTheDocument();
+    expect(screen.getAllByText("Fuera de zona").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Cotos").length).toBeGreaterThan(0);
+  });
+
+  it("combines zone with text and road/province filters (AND)", () => {
+    render(
+      <CamerasView
+        {...baseProps}
+        view="grid"
+        zone="navacerrada-accesos"
+        road="M-601"
+        province="MADRID"
+        query="12.7"
+        selectedId="dgtcam:168411"
+        cameras={zoneCameras}
+        total={zoneCameras.length}
+      />,
+    );
+
+    expect(screen.getByDisplayValue("Accesos a Navacerrada")).toBeInTheDocument();
+    expect(screen.getAllByText("Acceso M-601 12.7").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("link", { name: /Acceso M-601$/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Fuera de zona/ })).not.toBeInTheDocument();
+  });
+
+  it("clear link removes zone and other filters", () => {
+    render(
+      <CamerasView
+        {...baseProps}
+        view="grid"
+        zone="navacerrada-puerto"
+        selectedId="dgtcam:161041"
+        cameras={zoneCameras}
+        total={zoneCameras.length}
+      />,
+    );
+    const clear = screen.getByRole("link", { name: "Limpiar" });
+    expect((clear as HTMLAnchorElement).getAttribute("href")).toBe("/camaras");
+  });
+});

@@ -11,12 +11,14 @@ import { describeSourceFreshness, formatFreshnessDate } from "@/lib/freshness";
 import type { Camera as CameraType } from "@/types/traffic";
 import type { DataMode, SourceStatus } from "@/lib/api";
 import { matchesCameraQuery } from "@/lib/cameras";
+import { CAMERA_ZONES, cameraBelongsToZone, isCameraZoneId } from "@/lib/camera-zones";
 
 type CamerasViewProps = {
   query: string;
   road: string;
   province?: string;
   status: string;
+  zone?: string;
   selectedId: string;
   view: string;
   cameras: CameraType[];
@@ -63,7 +65,7 @@ function statusLabel(status: CameraImageStatus | undefined): string {
   }
 }
 
-export function CamerasView({ query, road, province = "", status, selectedId, view, cameras, total, mode, error, sourceStatus }: CamerasViewProps) {
+export function CamerasView({ query, road, province = "", status, zone = "", selectedId, view, cameras, total, mode, error, sourceStatus }: CamerasViewProps) {
   const isDemo = mode === "demo-fallback";
   const primarySource = sourceStatus.find((s) => s.sourceKey === "dgt_cameras_v37") ?? sourceStatus[0];
   const sourceFreshness = describeSourceFreshness(primarySource?.freshness);
@@ -71,14 +73,16 @@ export function CamerasView({ query, road, province = "", status, selectedId, vi
   const roads = Array.from(new Set(cameras.map((c) => c.road))).sort();
   const provinces = Array.from(new Set(cameras.map((c) => c.province).filter(Boolean))).sort((a,b)=>a.localeCompare(b,'es'));
   const statuses = ["available", "unavailable", "unknown"] as const;
+  const activeZone = isCameraZoneId(zone) ? zone : "";
 
   const filtered = useMemo(() => cameras.filter((camera) => {
     if (!matchesQuery(camera, query)) return false;
     if (road && camera.road !== road) return false;
     if (province && camera.province !== province) return false;
     if (status && camera.status !== status) return false;
+    if (activeZone && !cameraBelongsToZone((camera as { sourceId?: string }).sourceId, activeZone)) return false;
     return true;
-  }), [cameras, query, road, province, status]);
+  }), [cameras, query, road, province, status, activeZone]);
 
   const selected = cameras.find((c) => c.id === selectedId) ?? filtered[0] ?? cameras[0];
   const isMosaic = view === "mosaic";
@@ -250,7 +254,7 @@ export function CamerasView({ query, road, province = "", status, selectedId, vi
 
   const buildHref = (overrides: Record<string, string | undefined>) => {
     const params = new URLSearchParams();
-    const next = { q: query, road, province, status, camara: selectedId, vista: view, ...overrides };
+    const next = { q: query, road, province, status, zona: activeZone, camara: selectedId, vista: view, ...overrides };
     for (const [k, v] of Object.entries(next)) {
       if (v) params.set(k, v);
     }
@@ -262,7 +266,7 @@ export function CamerasView({ query, road, province = "", status, selectedId, vi
   const selectedStatus = selected ? statusById[selected.id] : undefined;
   const availableCount = cameras.filter((c) => c.status === "available").length;
   const withImageCount = cameras.filter((c) => !!c.imageUrl).length;
-  const hasFilters = !!(query || road || province || status);
+  const hasFilters = !!(query || road || province || status || activeZone);
 
   return (
     <div className="mx-auto max-w-[1600px] space-y-6 px-4 py-5 sm:px-6 sm:py-6">
@@ -371,6 +375,13 @@ export function CamerasView({ query, road, province = "", status, selectedId, vi
                 <div>
                   <label htmlFor="q" className="mb-1.5 block text-sm text-text-secondary">Búsqueda</label>
                   <input id="q" name="q" type="search" defaultValue={query} placeholder="Ej. A-6, Valencia, M-30..." className="h-10 w-full rounded-xl border border-white/[0.08] bg-black/20 px-3 text-sm text-text-primary placeholder:text-text-secondary/60 focus:border-information/50 focus:outline-none focus:ring-1 focus:ring-information/30" />
+                </div>
+                <div>
+                  <label htmlFor="zona" className="mb-1.5 block text-sm text-text-secondary">Zona</label>
+                  <select id="zona" name="zona" defaultValue={activeZone} className="h-10 w-full rounded-xl border border-white/[0.08] bg-black/20 px-3 text-sm text-text-primary focus:border-information/50 focus:outline-none">
+                    <option value="">Todas las cámaras</option>
+                    {CAMERA_ZONES.map((z) => (<option key={z.id} value={z.id}>{z.label}</option>))}
+                  </select>
                 </div>
                 <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-1">
                   <div>
