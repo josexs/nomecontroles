@@ -78,6 +78,7 @@ describe("CamerasView", () => {
     vi.useFakeTimers();
     setupIO();
     setVisibility("visible");
+    localStorage.clear();
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -244,6 +245,9 @@ describe("CamerasView", () => {
 
 describe("CamerasView geographic zones", () => {
   beforeEach(() => {
+    localStorage.clear();
+  });
+  beforeEach(() => {
     vi.useFakeTimers();
     setupIO();
     setVisibility("visible");
@@ -331,6 +335,7 @@ describe("CamerasView geographic zones", () => {
     expect(screen.queryByRole("link", { name: /Fuera de zona/ })).not.toBeInTheDocument();
   });
 
+
   it("clear link removes zone and other filters", () => {
     render(
       <CamerasView
@@ -344,5 +349,87 @@ describe("CamerasView geographic zones", () => {
     );
     const clear = screen.getByRole("link", { name: "Limpiar" });
     expect((clear as HTMLAnchorElement).getAttribute("href")).toBe("/camaras");
+  });
+});
+
+describe("CamerasView favorites", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    setupIO();
+    setVisibility("visible");
+    localStorage.clear();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function favCam(sourceId: string, name: string, road = "M-601", province = "MADRID"): Camera {
+    return {
+      ...cam(Number(sourceId.slice(-3)) || 1),
+      id: `dgtcam:${sourceId}`,
+      sourceId,
+      name,
+      road,
+      province,
+      roadDestination: "MADRID",
+    } as unknown as Camera;
+  }
+
+  const cams = [
+    favCam("161041", "Puerto Navacerrada"),
+    favCam("161042", "Puerto Cotos", "SG-615", "SEGOVIA"),
+    favCam("999001", "Fuera de zona", "A-6", "MADRID"),
+  ];
+
+  it("marks and unmarks a favorite and shows visual state", async () => {
+    render(<CamerasView {...baseProps} view="grid" cameras={cams} total={cams.length} selectedId="dgtcam:161041" />);
+    const saveBtns = screen.getAllByRole("button", { name: "Guardar Puerto Navacerrada en favoritas" });
+    expect(saveBtns.length).toBeGreaterThan(0);
+    expect(saveBtns[0]).toHaveAttribute("aria-pressed", "false");
+    await act(async () => { fireEvent.click(saveBtns[0]); });
+    const removeBtns = screen.getAllByRole("button", { name: "Quitar Puerto Navacerrada de favoritas" });
+    expect(removeBtns.length).toBeGreaterThan(0);
+    expect(removeBtns[0]).toHaveAttribute("aria-pressed", "true");
+    // persisted
+    expect(localStorage.getItem("nomecontroles:favorites:cameras:v1")).toContain("161041");
+    await act(async () => { fireEvent.click(removeBtns[0]); });
+    expect(screen.getAllByRole("button", { name: "Guardar Puerto Navacerrada en favoritas" }).length).toBeGreaterThan(0);
+  });
+
+  it("filters only favorites and combines with search/zone filters", async () => {
+    localStorage.setItem("nomecontroles:favorites:cameras:v1", JSON.stringify({ v: 1, ids: ["161041", "161042"] }));
+    render(
+      <CamerasView
+        {...baseProps}
+        view="grid"
+        favoritesOnly
+        zone="navacerrada-cotos"
+        query="Puerto"
+        cameras={cams}
+        total={cams.length}
+        selectedId="dgtcam:161041"
+      />,
+    );
+    // hook loads from localStorage on mount
+    await act(async () => {});
+    expect(screen.getAllByText("Puerto Navacerrada").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Puerto Cotos").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("link", { name: /Fuera de zona/ })).not.toBeInTheDocument();
+  });
+
+  it("handles corrupt localStorage without breaking", async () => {
+    localStorage.setItem("nomecontroles:favorites:cameras:v1", "{not-json");
+    render(<CamerasView {...baseProps} view="grid" cameras={cams} total={cams.length} selectedId="dgtcam:161041" />);
+    await act(async () => {});
+    expect(screen.getAllByText("Puerto Navacerrada").length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("button", { name: "Guardar Puerto Navacerrada en favoritas" }).length).toBeGreaterThan(0);
+  });
+
+  it("keeps favorites filter working when a favorited camera disappears from catalog", async () => {
+    localStorage.setItem("nomecontroles:favorites:cameras:v1", JSON.stringify({ v: 1, ids: ["161041", "999999"] }));
+    render(<CamerasView {...baseProps} view="grid" favoritesOnly cameras={[cams[2]]} total={1} selectedId="dgtcam:999001" />);
+    await act(async () => {});
+    expect(screen.queryByRole("link", { name: /Puerto Navacerrada/ })).not.toBeInTheDocument();
+    expect(screen.getByText("No hay cámaras con esos filtros")).toBeInTheDocument();
   });
 });

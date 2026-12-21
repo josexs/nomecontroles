@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { Layers, AlertTriangle, Camera, Radar, MapPin, Info, ChevronRight, LocateFixed, RefreshCw, Filter, X } from "lucide-react";
+import { Layers, AlertTriangle, Camera, Radar, MapPin, Info, ChevronRight, LocateFixed, RefreshCw, Filter, X, Star } from "lucide-react";
 import { Panel } from "@/components/ui/panel";
 import { SeverityBadge, CameraStatusBadge, FreshnessLabel, LifecycleBadge } from "@/components/ui/status";
 import { CameraImage } from "@/components/ui/camera-image";
@@ -29,6 +29,7 @@ import {
   type IncidentMapFilter,
   type SpeedControlMapFilter,
 } from "@/lib/map-data";
+import { useCameraFavorites } from "@/lib/use-camera-favorites";
 import {
   accuracyRing,
   formatDistance,
@@ -170,6 +171,7 @@ export function MapView(initial: MapViewProps) {
   const [cameraFilter, setCameraFilter] = useState<CameraMapFilter>({});
   const [speedControlFilter, setSpeedControlFilter] = useState<SpeedControlMapFilter>({});
   const [selected, setSelected] = useState<{ kind: "incident" | "camera" | "radar"; id: string } | null>(null);
+  const { isFavorite: isFavoriteCamera, toggleFavorite: toggleFavoriteCamera } = useCameraFavorites();
 
   const styleUrl = process.env.NEXT_PUBLIC_MAP_STYLE_URL || DEFAULT_STYLE;
   const usingDefaultStyle = !process.env.NEXT_PUBLIC_MAP_STYLE_URL;
@@ -910,7 +912,20 @@ export function MapView(initial: MapViewProps) {
                         live={camerasMode !== "demo-fallback"}
                         className="aspect-video w-full rounded-md"
                       />
-                      <CameraStatusBadge status={selectedCamera.status} />
+                      <div className="flex items-center justify-between gap-2">
+                        <CameraStatusBadge status={selectedCamera.status} />
+                        <button
+                          type="button"
+                          onClick={() => toggleFavoriteCamera(selectedCamera)}
+                          className={cn("inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors", isFavoriteCamera(selectedCamera) ? "border-brand/30 bg-brand/10 text-brand" : "border-border-subtle bg-surface/60 text-text-secondary hover:text-text-primary")}
+                          aria-label={isFavoriteCamera(selectedCamera) ? `Quitar ${selectedCamera.name} de favoritas` : `Guardar ${selectedCamera.name} en favoritas`}
+                          aria-pressed={isFavoriteCamera(selectedCamera)}
+                          title={isFavoriteCamera(selectedCamera) ? "Quitar de favoritas" : "Guardar en favoritas"}
+                        >
+                          <Star className={cn("h-3.5 w-3.5", isFavoriteCamera(selectedCamera) && "fill-current")} aria-hidden="true" />
+                          {isFavoriteCamera(selectedCamera) ? "Guardada" : "Guardar"}
+                        </button>
+                      </div>
                       <dl className="space-y-1.5 text-xs">
                         <div className="flex justify-between gap-2"><dt className="text-text-secondary">Carretera</dt><dd className="text-right text-text-primary">{selectedCamera.road}</dd></div>
                         <div className="flex justify-between gap-2"><dt className="text-text-secondary">Provincia</dt><dd className="text-right text-text-primary">{selectedCamera.province || "—"}</dd></div>
