@@ -77,6 +77,14 @@ def _resolve_expr(doc: dict[str, Any], expr: Any) -> Any:
     if isinstance(expr, str) and expr.startswith("$"):
         return _nested(doc, expr[1:])
     if isinstance(expr, dict):
+        if "$ifNull" in expr:
+            args = expr["$ifNull"]
+            if not isinstance(args, list) or len(args) < 2:
+                raise NotImplementedError("$ifNull requires a 2-element list")
+            value = _resolve_expr(doc, args[0])
+            if value is None:
+                return _resolve_expr(doc, args[1])
+            return value
         if "$toString" in expr:
             value = _resolve_expr(doc, expr["$toString"])
             if value is None:
@@ -85,11 +93,13 @@ def _resolve_expr(doc: dict[str, Any], expr: Any) -> Any:
         if "$regexMatch" in expr:
             spec = expr["$regexMatch"]
             inp = _resolve_expr(doc, spec.get("input"))
-            if inp is None:
-                return False
+            if not isinstance(inp, str):
+                # Mongo $regexMatch requires a string input; fail loudly so tests
+                # catch null/missing handling bugs instead of masking them.
+                raise TypeError(f"$regexMatch input must be string, got {type(inp).__name__}")
             pattern = spec.get("regex", "")
             flags = re.IGNORECASE if spec.get("options") == "i" else 0
-            return re.search(pattern, str(inp), flags) is not None
+            return re.search(pattern, inp, flags) is not None
     return expr
 
 
@@ -354,4 +364,71 @@ def test_q_combined_with_road_filter(repo):
     assert total == 1
     assert items[0].sourceId == "163994"
     items, total = repo.list_cameras(road="A-6", q="163994")
+    assert total == 0
+
+
+def test_q_does_not_error_when_kilometer_point_is_null(repo):
+    _seed_search(repo)  # includes 999001 with km=None
+    # search by identifier should still work when some docs have null km
+    items, total = repo.list_cameras(q="999001")
+    assert total == 1
+    assert items[0].kilometerPoint is None
+    # numeric/km-like search must not error and must not match null km
+    items, total = repo.list_cameras(q="12.5")
+    assert total == 1
+    assert items[0].sourceId == "163994"
+
+
+def test_q_none_string_does_not_match_null_or_missing_kilometer_point(repo):
+    _seed_search(repo)
+    items, total = repo.list_cameras(q="None")
+    assert total == 0
+    # also for explicit null field
+    items, total = repo.list_cameras(q="null")
+    assert total == 0
+
+
+def test_q_does_not_error_when_kilometer_point_field_missing_mongo():
+    # Raw Mongo-shaped doc without kilometerPoint field (legacy/partial doc case).
+    col = _FakeCollection()
+    col._docs.append({
+        "id": "dgtcam:old1",
+        "sourceId": "old1",
+        "name": "A-1 · test",
+        "road": "A-1",
+        "roadDestination": None,
+        "province": "MADRID",
+        "direction": "positive",
+        "status": "unknown",
+        "kilometerPoint": None,  # explicit null
+        "source": {"name": "DGT (NAP DATEX2 v3.7 cameras)", "kind": "official", "url": None},
+        "freshness": "live",
+        "raw": {},
+    })
+    repo = MongoCameraRepository({"cameras": col})
+    items, total = repo.list_cameras(q="old1")
+    assert total == 1
+    items, total = repo.list_cameras(q="12.5")
+    assert total == 0
+
+    # truly missing field
+    col._docs.append({
+        "id": "dgtcam:old2",
+        "sourceId": "old2",
+        "name": "A-2 · test",
+        "road": "A-2",
+        "roadDestination": None,
+        "province": "MADRID",
+        "direction": "positive",
+        "status": "unknown",
+        # kilometerPoint intentionally missing
+        "source": {"name": "DGT (NAP DATEX2 v3.7 cameras)", "kind": "official", "url": None},
+        "freshness": "live",
+        "raw": {},
+    })
+    items, total = repo.list_cameras(q="old2")
+    assert total == 1
+    items, total = repo.list_cameras(q="12")
+    assert total == 0
+    items, total = repo.list_cameras(q="None")
     assert total == 0

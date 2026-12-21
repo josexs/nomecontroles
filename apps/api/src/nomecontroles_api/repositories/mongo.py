@@ -519,7 +519,9 @@ def _apply_camera_text_query(query: dict[str, Any], q: Optional[str]) -> None:
     text_fields = ["sourceId", "id", "name", "road", "roadDestination", "province"]
     clauses: list[dict[str, Any]] = [{field: {"$regex": needle, "$options": "i"}} for field in text_fields]
     # kilometerPoint is stored as a number; $regex cannot match numbers directly.
-    km_input: dict[str, Any] = {"$toString": "$kilometerPoint"}
+    # $toString returns null for null/missing values; $ifNull normalizes that to ""
+    # because $regexMatch requires a string input.
+    km_input: dict[str, Any] = {"$ifNull": [{"$toString": "$kilometerPoint"}, ""]}
     clauses.append(
         {
             "$expr": {
