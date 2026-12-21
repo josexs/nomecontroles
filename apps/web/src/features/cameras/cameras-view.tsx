@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Camera, Filter, Grid2X2, LayoutGrid, MapPin, Clock, ShieldCheck, AlertTriangle, RefreshCw, Pause, Play, Info, Star } from "lucide-react";
 import { Panel, PanelHeader, EmptyState } from "@/components/ui/panel";
-import { CameraStatusBadge, FreshnessLabel } from "@/components/ui/status";
+import { CameraStatusBadge } from "@/components/ui/status";
 import { CameraImage, type CameraImageStatus } from "@/components/ui/camera-image";
 import { cn, formatCameraStatus, formatCameraDirection } from "@/lib/utils";
 import { describeSourceFreshness, formatFreshnessDate } from "@/lib/freshness";
@@ -55,7 +55,7 @@ function formatClock(value: string | null | undefined): string {
 function statusLabel(status: CameraImageStatus | undefined): string {
   switch (status) {
     case "ready":
-      return "Disponible";
+      return "Cargada";
     case "loading":
       return "Cargando";
     case "error":
@@ -593,25 +593,28 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
                           <div className="mt-1.5"><CameraStatusBadge status={selected.status} /></div>
                         </div>
                         <div>
-                          <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-text-secondary">Imagen</p>
+                          <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-text-secondary">Carga de imagen</p>
                           <p className="mt-1.5 text-sm text-text-primary">{statusLabel(selectedStatus)}</p>
+                          <p className="mt-1 text-xs text-text-secondary/80">{selectedStatus === "ready" ? "La imagen se ha podido cargar en el navegador." : selectedStatus === "error" ? "La imagen no se ha podido cargar ahora mismo." : selectedStatus === "no-image" ? "No hay imagen publicada para esta cámara." : "Comprobando la carga de la imagen."}</p>
                         </div>
                       </div>
                       <div>
                         <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-text-secondary">Última consulta (navegador)</p>
                         <p className="mt-1.5 text-sm text-text-primary">{formatClock(selectedLastConsulted)}</p>
-                        <p className="mt-1 text-xs text-text-secondary/80">La hora real de captura DGT no es verificable desde el navegador.</p>
+                        <p className="mt-1 text-xs text-text-secondary/80">Hora de captura no confirmada por DGT.</p>
                       </div>
                     </div>
                     <div className="space-y-4">
                       <div>
-                        <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-text-secondary">Fuente y actualización</p>
-                        <div className="mt-2">
-                          <FreshnessLabel freshness={selected.freshness} updatedAt={selected.updatedAt} sourceName={selected.source.name} />
+                        <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-text-secondary">Catálogo de cámara</p>
+                        <div className="mt-2 space-y-1.5 text-[11px] text-text-secondary">
+                          <p>Fuente: {selected.source.name}</p>
+                          {selected.updatedAt ? <p>Información de catálogo observada: {selected.updatedAt}</p> : <p>Información de catálogo observada: sin fecha disponible</p>}
+                          <p className="text-text-secondary/80">La actualización del catálogo no indica la hora de captura de la imagen.</p>
                         </div>
                       </div>
                       <div className="rounded-2xl border border-white/[0.06] bg-black/15 px-4 py-3 text-xs leading-relaxed text-text-secondary">
-                        <span className="font-medium text-text-primary">Nota:</span> imagen oficial cargada directamente desde DGT (hotlink, sin almacenamiento). Si no carga, la fuente no la publica en este momento. No es vídeo en directo.
+                        <span className="font-medium text-text-primary">Nota:</span> imagen oficial cargada directamente desde DGT (hotlink, sin almacenamiento). Si no carga, la fuente no la publica en este momento. No es vídeo en directo. La hora de captura no está confirmada por DGT.
                       </div>
                       {selected.imageUrl && (
                         <a href={selected.imageUrl} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-2 text-xs font-medium text-information hover:text-information/80">

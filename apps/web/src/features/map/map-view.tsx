@@ -931,9 +931,9 @@ export function MapView(initial: MapViewProps) {
                         <div className="flex justify-between gap-2"><dt className="text-text-secondary">Provincia</dt><dd className="text-right text-text-primary">{selectedCamera.province || "—"}</dd></div>
                         {selectedCamera.kilometerPoint != null && <div className="flex justify-between gap-2"><dt className="text-text-secondary">Punto kilométrico</dt><dd className="text-right text-text-primary">{formatKilometerPoint(selectedCamera.kilometerPoint) ?? selectedCamera.kilometerPoint}</dd></div>}
                         {selectedCamera.direction && <div className="flex justify-between gap-2"><dt className="text-text-secondary">Sentido</dt><dd className="text-right text-text-primary">{formatCameraDirection(selectedCamera.direction)}</dd></div>}
-                        <div className="flex justify-between gap-2"><dt className="text-text-secondary">Observada por Nomecontroles</dt><dd className="text-right text-text-primary">{formatDate(selectedCamera.observedAt)}</dd></div>
+                        <div className="flex justify-between gap-2"><dt className="text-text-secondary">Catálogo observado</dt><dd className="text-right text-text-primary">{formatDate(selectedCamera.observedAt ?? selectedCamera.updatedAt)}</dd></div>
                       </dl>
-                      <p className="text-[11px] text-text-secondary">Actualización: {formatDate(selectedCamera.updatedAt)} · {camerasMode === "demo-fallback" ? "Demo" : "DGT"}</p>
+                      <p className="text-[11px] text-text-secondary">Hora de captura no confirmada por DGT. {camerasMode === "demo-fallback" ? "Fuente: demo." : "Fuente: DGT."}</p>
                       <Link href={`/camaras?camara=${encodeURIComponent(selectedCamera.id)}`} className="inline-flex items-center gap-1 text-sm font-medium text-brand hover:text-brand-soft">
                         Ver ficha de cámara <ChevronRight className="h-4 w-4" aria-hidden="true" />
                       </Link>
