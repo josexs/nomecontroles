@@ -86,6 +86,16 @@ export interface Camera {
   imageUrl?: string | null;
   /** Placeholder visual id (demo fixtures only). Live cameras have none. */
   demoVariant?: "mountain" | "coast" | "urban" | "highway" | "interchange";
+  /** Remote availability check (monitoring). Not capture freshness, not browser load. */
+  imageAvailability?: {
+    status: "available" | "unavailable" | "unknown" | "stale_check";
+    checkedAt?: string | null;
+    checkMethod?: "head" | "range_get" | null;
+    httpStatus?: number | null;
+    latencyMs?: number | null;
+    contentType?: string | null;
+    errorCode?: string | null;
+  } | null;
 }
 
 export interface Radar {

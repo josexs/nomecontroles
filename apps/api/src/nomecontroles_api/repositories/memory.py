@@ -7,6 +7,7 @@ from typing import Optional
 from nomecontroles_api.domain.models import (
     INCIDENT_CURRENT_THRESHOLD_SECONDS,
     Camera,
+    CameraImageCheck,
     Incident,
     IngestionRun,
     SourceStatus,
@@ -273,6 +274,10 @@ class InMemoryCameraRepository:
                 return deepcopy(item)
         return None
 
+    def get_camera_by_source_id(self, source_name: str, source_id: str) -> Optional[Camera]:
+        item = self._items.get(self._key(source_name, source_id))
+        return deepcopy(item) if item else None
+
     def count(self) -> int:
         return len(self._items)
 
@@ -359,3 +364,18 @@ class InMemoryIngestionRunRepository:
         items.sort(key=lambda r: r.startedAt, reverse=True)
         total = len(items)
         return [deepcopy(r) for r in items[offset : offset + limit]], total
+
+
+class InMemoryCameraImageCheckRepository:
+    def __init__(self) -> None:
+        self._items: dict[str, CameraImageCheck] = {}
+
+    def upsert(self, check: CameraImageCheck) -> None:
+        self._items[check.cameraId] = deepcopy(check)
+
+    def get_by_camera_id(self, camera_id: str) -> Optional[CameraImageCheck]:
+        item = self._items.get(camera_id)
+        return deepcopy(item) if item else None
+
+    def list_by_camera_ids(self, camera_ids: list[str]) -> dict[str, CameraImageCheck]:
+        return {cid: deepcopy(self._items[cid]) for cid in camera_ids if cid in self._items}
