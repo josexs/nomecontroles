@@ -10,6 +10,7 @@ from pymongo.errors import DuplicateKeyError
 from nomecontroles_api.domain.models import (
     INCIDENT_CURRENT_THRESHOLD_SECONDS,
     Camera,
+    CameraImageCheck,
     Incident,
     IngestionRun,
     SourceStatus,
