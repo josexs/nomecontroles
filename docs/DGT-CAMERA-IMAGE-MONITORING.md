@@ -38,14 +38,19 @@
   - Si `Content-Length` presente: bytes leídos deben coincidir exactamente.
   - Si `Content-Length` ausente: se exige EOI JPEG (`FF D9`) al final (heurística conservadora para evitar persistir truncados).
   - Si no se puede demostrar completitud/validez: no se persiste fingerprint nuevo; se preserva el anterior.
-- Persistencia D3a (campos opcionales, compat con docs antiguos): `contentSha256`, `contentBytes`, `firstSeenContentAt`, `lastSeenContentAt`, `lastDifferentContentAt`, `consecutiveSameContentCount`, `contentChanged`, `contentErrorCode`.
-- Actualización Mongo atómica (pipeline condicional): mismo hash => incrementa contador/actualiza `lastSeenContentAt`; hash distinto => resetea contador y fija `lastDifferentContentAt`/nuevo `firstSeenContentAt`; doc inexistente/previo nulo manejado.
-- Fallos D3a preservan fingerprint previo y no borran campos D3a existentes.
+- Persistencia D3a (campos opcionales, compat con docs antiguos): `contentSha256`, `contentBytes`, `contentCheckedAt`, `consecutiveSameContentCount`, `lastDifferentContentAt`, `contentErrorCode`.
+- Actualización Mongo atómica (pipeline condicional) cuando el fingerprint se calcula:
+  - Actualiza `contentSha256`, `contentBytes`, `contentCheckedAt` y limpia `contentErrorCode`.
+  - Mismo hash: incrementa `consecutiveSameContentCount`.
+  - Hash diferente con hash anterior existente (no nulo): pone `consecutiveSameContentCount=1` y actualiza `lastDifferentContentAt`.
+  - Doc inexistente/previo nulo: manejado por la actualización condicional (`$ifNull`/pipeline).
+- Si D3a está habilitado pero no se calcula fingerprint (error/too large/no disponible): se preservan los campos D3a previos y solo se actualizan `contentErrorCode` y `contentCheckedAt` (además del estado D2).
 
 ### Separación D2 / D3a (invariante)
 
-- D2 y D3a se mantienen separados: un error exclusivo de fingerprint (p. ej. `content_too_large`, truncado, error de lectura en modo D3a) **no debe convertir una imagen válida para D2 en no disponible** por tamaño/fingerprint.
-- `content_too_large`: D2 puede seguir `available`; D3a queda sin fingerprint nuevo (`content_too_large`) y se preserva el anterior.
+- D2 y D3a se mantienen separados en persistencia y significado: D2 refleja disponibilidad/validación de respuesta de imagen; D3a refleja identidad de bytes (fingerprint) cuando puede calcularse.
+- `content_too_large`: si la respuesta ha validado correctamente la firma JPEG, D2 puede permanecer `available`; el límite de fingerprint no invalida por sí solo la disponibilidad. D3a no guarda fingerprint nuevo (`content_too_large`) y se preserva el anterior.
+- Truncado, cuerpo incompleto, firma inválida, timeout o error de lectura en el modo D3a (GET): pueden producir D2 `unavailable` porque no se ha podido validar correctamente una respuesta completa/usable para ese check. En esos casos tampoco se persiste fingerprint nuevo y se preservan los campos D3a previos.
 - Con D3a desactivado, el comportamiento D2 se mantiene (ruta D2 original).
 
 ## Flags y defaults (apagados)
@@ -72,7 +77,7 @@ Ejecutada en worktree aislado sobre `3f98b98` (sin modificar código/config, sin
 - `uv run --extra dev pytest tests/test_camera_image_probe.py tests/test_mongo_camera_image_checks.py -q` — PASS.
 - `uv run --extra dev pytest -q` (suite backend completa) — PASS (exit 0).
 
-Cobertura verificada (tests/mocks): D2 activo con D3a off; D3a on; primer fingerprint; mismo hash consecutivo; cambio de hash; imagen > límite (con/sin Content-Length); Content-Length ausente; truncado/CL mismatch; firma JPEG inválida; Content-Type incorrecto; HTTP 4xx/5xx; redirect; timeout; error de lectura en streaming; preservación de fingerprint previo ante errores; compatibilidad Mongo con docs antiguos sin campos D3a; atomicidad Mongo (same/different hash); equivalencia de repositorio in-memory; CL>cap no itera cuerpo; primer chunk sobre cap con firma válida/inválida.
+Cobertura verificada (tests/mocks): D2 activo con D3a off; D3a on; primer fingerprint; mismo hash consecutivo; cambio de hash; imagen > límite (con/sin Content-Length); Content-Length ausente; truncado/CL mismatch; firma JPEG inválida; Content-Type incorrecto; respuesta HTTP 404/error HTTP (test explícito 404); redirect; timeout; error de lectura en streaming; preservación de fingerprint previo ante errores; compatibilidad Mongo con docs antiguos sin campos D3a; atomicidad Mongo (same/different hash); semántica equivalente en repositorio in-memory (usada por tests de servicio); CL>cap no itera cuerpo; primer chunk sobre cap con firma válida/inválida.
 
 ## Limitaciones conocidas
 
