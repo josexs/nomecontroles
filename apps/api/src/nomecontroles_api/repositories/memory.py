@@ -373,6 +373,59 @@ class InMemoryCameraImageCheckRepository:
     def upsert(self, check: CameraImageCheck) -> None:
         self._items[check.cameraId] = deepcopy(check)
 
+    def apply_probe_observation(
+        self,
+        check: CameraImageCheck,
+        *,
+        fingerprint_enabled: bool = False,
+        fingerprint_computed: bool = False,
+        content_sha256: str | None = None,
+        content_bytes: int | None = None,
+        content_checked_at: datetime | None = None,
+        content_error_code: str | None = None,
+    ) -> None:
+        existing = self._items.get(check.cameraId)
+        merged = deepcopy(check)
+        if not fingerprint_enabled:
+            # preserve existing D3a fields if any? D2-only mode shouldn't erase them either.
+            if existing is not None:
+                merged.contentSha256 = existing.contentSha256
+                merged.contentBytes = existing.contentBytes
+                merged.contentCheckedAt = existing.contentCheckedAt
+                merged.consecutiveSameContentCount = existing.consecutiveSameContentCount
+                merged.lastDifferentContentAt = existing.lastDifferentContentAt
+                merged.contentErrorCode = existing.contentErrorCode
+            self._items[check.cameraId] = merged
+            return
+
+        if fingerprint_computed:
+            prev_sha = existing.contentSha256 if existing else None
+            prev_count = existing.consecutiveSameContentCount if existing and existing.consecutiveSameContentCount is not None else 0
+            prev_last_diff = existing.lastDifferentContentAt if existing else None
+            merged.contentSha256 = content_sha256
+            merged.contentBytes = content_bytes
+            merged.contentCheckedAt = content_checked_at
+            merged.contentErrorCode = None
+            if prev_sha == content_sha256:
+                merged.consecutiveSameContentCount = prev_count + 1
+                merged.lastDifferentContentAt = prev_last_diff
+            else:
+                merged.consecutiveSameContentCount = 1
+                merged.lastDifferentContentAt = content_checked_at if prev_sha is not None else None
+            self._items[check.cameraId] = merged
+            return
+
+        # D3a enabled but fingerprint not computed: preserve previous D3a fields.
+        if existing is not None:
+            merged.contentSha256 = existing.contentSha256
+            merged.contentBytes = existing.contentBytes
+            merged.contentCheckedAt = existing.contentCheckedAt
+            merged.consecutiveSameContentCount = existing.consecutiveSameContentCount
+            merged.lastDifferentContentAt = existing.lastDifferentContentAt
+        merged.contentErrorCode = content_error_code
+        merged.contentCheckedAt = content_checked_at
+        self._items[check.cameraId] = merged
+
     def get_by_camera_id(self, camera_id: str) -> Optional[CameraImageCheck]:
         item = self._items.get(camera_id)
         return deepcopy(item) if item else None

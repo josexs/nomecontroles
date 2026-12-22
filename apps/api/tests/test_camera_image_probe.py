@@ -574,3 +574,403 @@ def test_probe_lease_ttl_accounts_for_head_and_range_fallback(monkeypatch):
     # 10 cameras => 215 + 30 margin = 245s (minimum 120s)
     assert ttl == 245
     assert captured["released_owner"] == captured["owner"]
+
+
+def _install_d3a_get_mock(monkeypatch, *, response: _FakeStreamResponse):
+    real_client = httpx.Client
+
+    class _Client:
+        def __init__(self, *a, **k):
+            self._k = k
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def request(self, method, url, **kw):
+            raise AssertionError(f"unexpected request: {method}")
+
+        @contextmanager
+        def stream(self, method, url, **kw):
+            assert method == "GET"
+            try:
+                yield response
+            finally:
+                response.close()
+
+    monkeypatch.setattr(httpx, "Client", _Client)
+
+
+def test_d3a_first_fingerprint_and_same_hash_increments(monkeypatch):
+    camera_repo = InMemoryCameraRepository()
+    check_repo = InMemoryCameraImageCheckRepository()
+    camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041")])
+
+    body = b"\xff\xd8\xff" + b"JPEGDATA123" + b"\xff\xd9"
+    consumed = {"chunks": 0, "bytes": 0}
+    resp = _FakeStreamResponse(200, {"content-type": "image/jpeg", "content-length": str(len(body))}, [body], consumed)
+    _install_d3a_get_mock(monkeypatch, response=resp)
+
+    svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0, fingerprint_enabled=True, fingerprint_max_bytes=256*1024)
+    out = svc.run_once()
+    assert out["checked"] == 1
+    check = check_repo.get_by_camera_id("dgtcam:161041")
+    assert check is not None
+    assert check.status == "available"  # D2 availability
+    assert check.contentSha256 is not None
+    assert check.contentBytes == len(body)
+    assert check.consecutiveSameContentCount == 1
+    assert check.lastDifferentContentAt is None
+    assert check.contentErrorCode is None
+
+    # same content again
+    consumed2 = {"chunks": 0, "bytes": 0}
+    resp2 = _FakeStreamResponse(200, {"content-type": "image/jpeg", "content-length": str(len(body))}, [body], consumed2)
+    _install_d3a_get_mock(monkeypatch, response=resp2)
+    svc.run_once()
+    check2 = check_repo.get_by_camera_id("dgtcam:161041")
+    assert check2.contentSha256 == check.contentSha256
+    assert check2.consecutiveSameContentCount == 2
+    assert check2.lastDifferentContentAt is None
+
+
+def test_d3a_different_hash_resets_counter(monkeypatch):
+    camera_repo = InMemoryCameraRepository()
+    check_repo = InMemoryCameraImageCheckRepository()
+    camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041")])
+    body1 = b"\xff\xd8\xff" + b"A" + b"\xff\xd9"
+    body2 = b"\xff\xd8\xff" + b"B" + b"\xff\xd9"
+
+    for body in (body1, body2):
+        consumed = {"chunks": 0, "bytes": 0}
+        resp = _FakeStreamResponse(200, {"content-type": "image/jpeg"}, [body], consumed)
+        _install_d3a_get_mock(monkeypatch, response=resp)
+        svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0, fingerprint_enabled=True, fingerprint_max_bytes=256*1024)
+        svc.run_once()
+
+    check = check_repo.get_by_camera_id("dgtcam:161041")
+    assert check.consecutiveSameContentCount == 1
+    assert check.lastDifferentContentAt is not None
+    assert check.contentSha256 is not None
+
+
+def test_d3a_too_large_keeps_d2_available_and_preserves_previous_fingerprint(monkeypatch):
+    camera_repo = InMemoryCameraRepository()
+    check_repo = InMemoryCameraImageCheckRepository()
+    camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041")])
+
+    # first: valid small image
+    body = b"\xff\xd8\xff" + b"SMALL" + b"\xff\xd9"
+    resp1 = _FakeStreamResponse(200, {"content-type": "image/jpeg"}, [body], {"chunks": 0, "bytes": 0})
+    _install_d3a_get_mock(monkeypatch, response=resp1)
+    svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0, fingerprint_enabled=True, fingerprint_max_bytes=256*1024)
+    svc.run_once()
+    before = check_repo.get_by_camera_id("dgtcam:161041")
+
+    # second: too large by content-length (D2 should remain available, D3a too_large)
+    big = b"\xff\xd8\xff" + (b"X" * 400)
+    resp2 = _FakeStreamResponse(200, {"content-type": "image/jpeg", "content-length": str(len(big))}, [big], {"chunks": 0, "bytes": 0})
+    _install_d3a_get_mock(monkeypatch, response=resp2)
+    svc2 = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0, fingerprint_enabled=True, fingerprint_max_bytes=10)
+    svc2.run_once()
+    after = check_repo.get_by_camera_id("dgtcam:161041")
+
+    assert after.status == "available"  # D2 still available
+    assert after.contentErrorCode == "content_too_large"
+    assert after.contentSha256 == before.contentSha256
+    assert after.consecutiveSameContentCount == before.consecutiveSameContentCount
+    assert after.lastDifferentContentAt == before.lastDifferentContentAt
+
+
+def test_d3a_http_error_does_not_erase_previous_fingerprint(monkeypatch):
+    camera_repo = InMemoryCameraRepository()
+    check_repo = InMemoryCameraImageCheckRepository()
+    camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041")])
+    body = b"\xff\xd8\xff" + b"SMALL" + b"\xff\xd9"
+    resp1 = _FakeStreamResponse(200, {"content-type": "image/jpeg"}, [body], {"chunks": 0, "bytes": 0})
+    _install_d3a_get_mock(monkeypatch, response=resp1)
+    svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0, fingerprint_enabled=True, fingerprint_max_bytes=256*1024)
+    svc.run_once()
+    before = check_repo.get_by_camera_id("dgtcam:161041")
+
+    # now 404
+    resp2 = _FakeStreamResponse(404, {"content-type": "text/html"}, [b"nope"], {"chunks": 0, "bytes": 0})
+    _install_d3a_get_mock(monkeypatch, response=resp2)
+    svc2 = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0, fingerprint_enabled=True, fingerprint_max_bytes=256*1024)
+    svc2.run_once()
+    after = check_repo.get_by_camera_id("dgtcam:161041")
+
+    assert after.status == "unavailable"  # D2 unavailable
+    assert after.contentErrorCode == "not_available"
+    assert after.contentSha256 == before.contentSha256
+    assert after.consecutiveSameContentCount == before.consecutiveSameContentCount
+
+
+def test_d3a_disabled_keeps_d2_behavior(monkeypatch):
+    camera_repo = InMemoryCameraRepository()
+    check_repo = InMemoryCameraImageCheckRepository()
+    camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041")])
+
+    head = httpx.Response(200, headers={"content-type": "image/jpeg"})
+    consumed = {"chunks": 0, "bytes": 0}
+    stream_resp = _FakeStreamResponse(206, {}, [b"x" * 100], consumed)
+    _install_stream_mock(monkeypatch, head_response=head, stream_response=stream_resp)
+
+    svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0, fingerprint_enabled=False)
+    svc.run_once()
+    check = check_repo.get_by_camera_id("dgtcam:161041")
+    assert check.status == "available"
+    assert check.checkMethod == "head"
+    assert check.contentSha256 is None
+    assert check.consecutiveSameContentCount is None
+
+
+def test_d3a_too_large_without_content_length_aborts_and_keeps_d2_available(monkeypatch):
+    camera_repo = InMemoryCameraRepository()
+    check_repo = InMemoryCameraImageCheckRepository()
+    camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041")])
+
+    # no content-length; body larger than cap
+    big = b"\xff\xd8\xff" + (b"X" * 5000)
+    resp = _FakeStreamResponse(200, {"content-type": "image/jpeg"}, [big], {"chunks": 0, "bytes": 0})
+    _install_d3a_get_mock(monkeypatch, response=resp)
+    svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0, fingerprint_enabled=True, fingerprint_max_bytes=100)
+    svc.run_once()
+    check = check_repo.get_by_camera_id("dgtcam:161041")
+    assert check.status == "available"
+    assert check.contentErrorCode == "content_too_large"
+    assert check.contentSha256 is None
+
+
+def test_d3a_html_200_makes_d2_unavailable_and_d3a_not_calculable(monkeypatch):
+    camera_repo = InMemoryCameraRepository()
+    check_repo = InMemoryCameraImageCheckRepository()
+    camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041")])
+    resp = _FakeStreamResponse(200, {"content-type": "text/html"}, [b"<html>oops</html>"], {"chunks": 0, "bytes": 0})
+    _install_d3a_get_mock(monkeypatch, response=resp)
+    svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0, fingerprint_enabled=True)
+    svc.run_once()
+    check = check_repo.get_by_camera_id("dgtcam:161041")
+    assert check.status == "unavailable"
+    assert check.errorCode == "invalid_content_type"
+    assert check.contentSha256 is None
+    assert check.contentErrorCode == "not_available"
+
+
+def test_d3a_complete_jpeg_without_content_length_but_valid_eoi_is_accepted(monkeypatch):
+    camera_repo = InMemoryCameraRepository()
+    check_repo = InMemoryCameraImageCheckRepository()
+    camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041")])
+    body = b"\xff\xd8\xff" + b"PAYLOAD" + b"\xff\xd9"
+    resp = _FakeStreamResponse(200, {"content-type": "image/jpeg"}, [body], {"chunks": 0, "bytes": 0})
+    _install_d3a_get_mock(monkeypatch, response=resp)
+    svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0, fingerprint_enabled=True)
+    svc.run_once()
+    check = check_repo.get_by_camera_id("dgtcam:161041")
+    assert check.status == "available"
+    assert check.contentSha256 is not None
+    assert check.contentErrorCode is None
+
+
+def test_d3a_truncated_jpeg_without_content_length_is_rejected_and_preserves_previous(monkeypatch):
+    camera_repo = InMemoryCameraRepository()
+    check_repo = InMemoryCameraImageCheckRepository()
+    camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041")])
+    good = b"\xff\xd8\xff" + b"GOOD" + b"\xff\xd9"
+    resp1 = _FakeStreamResponse(200, {"content-type": "image/jpeg"}, [good], {"chunks": 0, "bytes": 0})
+    _install_d3a_get_mock(monkeypatch, response=resp1)
+    svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0, fingerprint_enabled=True)
+    svc.run_once()
+    before = check_repo.get_by_camera_id("dgtcam:161041")
+
+    truncated = b"\xff\xd8\xff" + b"TRUNCATED_NO_EOI"
+    resp2 = _FakeStreamResponse(200, {"content-type": "image/jpeg"}, [truncated], {"chunks": 0, "bytes": 0})
+    _install_d3a_get_mock(monkeypatch, response=resp2)
+    svc.run_once()
+    after = check_repo.get_by_camera_id("dgtcam:161041")
+    assert after.status == "unavailable"
+    assert after.errorCode == "incomplete_body"
+    assert after.contentErrorCode == "not_available"
+    assert after.contentSha256 == before.contentSha256
+    assert after.consecutiveSameContentCount == before.consecutiveSameContentCount
+
+
+def test_d3a_content_length_mismatch_is_rejected_and_preserves_previous(monkeypatch):
+    camera_repo = InMemoryCameraRepository()
+    check_repo = InMemoryCameraImageCheckRepository()
+    camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041")])
+    good = b"\xff\xd8\xff" + b"GOOD" + b"\xff\xd9"
+    resp1 = _FakeStreamResponse(200, {"content-type": "image/jpeg", "content-length": str(len(good))}, [good], {"chunks": 0, "bytes": 0})
+    _install_d3a_get_mock(monkeypatch, response=resp1)
+    svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0, fingerprint_enabled=True)
+    svc.run_once()
+    before = check_repo.get_by_camera_id("dgtcam:161041")
+
+    truncated = b"\xff\xd8\xff" + b"PARTIAL" + b"\xff\xd9"
+    resp2 = _FakeStreamResponse(200, {"content-type": "image/jpeg", "content-length": str(len(truncated) + 100)}, [truncated], {"chunks": 0, "bytes": 0})
+    _install_d3a_get_mock(monkeypatch, response=resp2)
+    svc.run_once()
+    after = check_repo.get_by_camera_id("dgtcam:161041")
+    assert after.status == "unavailable"
+    assert after.errorCode == "incomplete_body"
+    assert after.contentSha256 == before.contentSha256
+    assert after.consecutiveSameContentCount == before.consecutiveSameContentCount
+
+
+def test_d3a_content_length_over_cap_does_not_iterate_body(monkeypatch):
+    camera_repo = InMemoryCameraRepository()
+    check_repo = InMemoryCameraImageCheckRepository()
+    camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041")])
+    # seed previous fingerprint
+    good = b"\xff\xd8\xff" + b"GOOD" + b"\xff\xd9"
+    resp1 = _FakeStreamResponse(200, {"content-type": "image/jpeg", "content-length": str(len(good))}, [good], {"chunks": 0, "bytes": 0})
+    _install_d3a_get_mock(monkeypatch, response=resp1)
+    svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0, fingerprint_enabled=True, fingerprint_max_bytes=1024)
+    svc.run_once()
+    before = check_repo.get_by_camera_id("dgtcam:161041")
+
+    consumed = {"chunks": 0, "bytes": 0}
+
+    class _NoIterResponse(_FakeStreamResponse):
+        def iter_bytes(self, chunk_size: int = 256):
+            raise AssertionError("body must not be iterated when content-length exceeds cap")
+            yield b""  # pragma: no cover
+
+    resp2 = _NoIterResponse(200, {"content-type": "image/jpeg", "content-length": "999999"}, [b"SHOULD_NOT_BE_READ"], consumed)
+    _install_d3a_get_mock(monkeypatch, response=resp2)
+    svc2 = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0, fingerprint_enabled=True, fingerprint_max_bytes=100)
+    svc2.run_once()
+    after = check_repo.get_by_camera_id("dgtcam:161041")
+    assert after.status == "available"  # D2 availability remains
+    assert after.contentErrorCode == "content_too_large"
+    assert after.contentSha256 == before.contentSha256
+    assert consumed["chunks"] == 0
+    assert consumed["bytes"] == 0
+    assert resp2.closed is True
+
+
+def test_d3a_redirect_preserves_previous_fingerprint_and_marks_unavailable(monkeypatch):
+    camera_repo = InMemoryCameraRepository()
+    check_repo = InMemoryCameraImageCheckRepository()
+    camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041")])
+    good = b"\xff\xd8\xff" + b"GOOD" + b"\xff\xd9"
+    resp1 = _FakeStreamResponse(200, {"content-type": "image/jpeg"}, [good], {"chunks": 0, "bytes": 0})
+    _install_d3a_get_mock(monkeypatch, response=resp1)
+    svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0, fingerprint_enabled=True)
+    svc.run_once()
+    before = check_repo.get_by_camera_id("dgtcam:161041")
+
+    consumed = {"chunks": 0, "bytes": 0}
+    resp2 = _FakeStreamResponse(302, {"location": "https://evil.example/x.jpg"}, [b"ignored"], consumed)
+    _install_d3a_get_mock(monkeypatch, response=resp2)
+    svc.run_once()
+    after = check_repo.get_by_camera_id("dgtcam:161041")
+    assert after.status == "unavailable"
+    assert after.errorCode == "redirect"
+    assert after.contentErrorCode == "not_available"
+    assert after.contentSha256 == before.contentSha256
+    assert consumed["bytes"] == 0
+    assert resp2.closed is True
+
+
+def test_d3a_timeout_during_stream_preserves_previous_fingerprint(monkeypatch):
+    camera_repo = InMemoryCameraRepository()
+    check_repo = InMemoryCameraImageCheckRepository()
+    camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041")])
+    good = b"\xff\xd8\xff" + b"GOOD" + b"\xff\xd9"
+    resp1 = _FakeStreamResponse(200, {"content-type": "image/jpeg"}, [good], {"chunks": 0, "bytes": 0})
+    _install_d3a_get_mock(monkeypatch, response=resp1)
+    svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0, fingerprint_enabled=True)
+    svc.run_once()
+    before = check_repo.get_by_camera_id("dgtcam:161041")
+
+    consumed = {"chunks": 0, "bytes": 0}
+    resp2 = _FakeStreamResponse(200, {"content-type": "image/jpeg"}, [b"\xff\xd8\xff"], consumed, fail_after=0)
+    _install_d3a_get_mock(monkeypatch, response=resp2)
+    svc.run_once()
+    after = check_repo.get_by_camera_id("dgtcam:161041")
+    assert after.status == "unavailable"
+    assert after.errorCode == "ReadTimeout"
+    assert after.contentErrorCode == "not_available"
+    assert after.contentSha256 == before.contentSha256
+    assert resp2.closed is True
+
+
+def test_d3a_read_error_during_iteration_preserves_previous_fingerprint(monkeypatch):
+    camera_repo = InMemoryCameraRepository()
+    check_repo = InMemoryCameraImageCheckRepository()
+    camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041")])
+    good = b"\xff\xd8\xff" + b"GOOD" + b"\xff\xd9"
+    resp1 = _FakeStreamResponse(200, {"content-type": "image/jpeg"}, [good], {"chunks": 0, "bytes": 0})
+    _install_d3a_get_mock(monkeypatch, response=resp1)
+    svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0, fingerprint_enabled=True)
+    svc.run_once()
+    before = check_repo.get_by_camera_id("dgtcam:161041")
+
+    class _ErrResponse(_FakeStreamResponse):
+        def iter_bytes(self, chunk_size: int = 256):
+            self.requested_chunk_sizes.append(chunk_size)
+            yield b"\xff\xd8\xff"
+            raise httpx.ReadError("boom")
+
+    consumed = {"chunks": 0, "bytes": 0}
+    resp2 = _ErrResponse(200, {"content-type": "image/jpeg"}, [], consumed)
+    _install_d3a_get_mock(monkeypatch, response=resp2)
+    svc.run_once()
+    after = check_repo.get_by_camera_id("dgtcam:161041")
+    assert after.status == "unavailable"
+    assert after.errorCode == "ReadError"
+    assert after.contentErrorCode == "not_available"
+    assert after.contentSha256 == before.contentSha256
+    assert resp2.closed is True
+
+
+def test_d3a_first_chunk_over_cap_with_valid_jpeg_signature_keeps_d2_available(monkeypatch):
+    camera_repo = InMemoryCameraRepository()
+    check_repo = InMemoryCameraImageCheckRepository()
+    camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041")])
+    good = b"\xff\xd8\xff" + b"GOOD" + b"\xff\xd9"
+    resp1 = _FakeStreamResponse(200, {"content-type": "image/jpeg"}, [good], {"chunks": 0, "bytes": 0})
+    _install_d3a_get_mock(monkeypatch, response=resp1)
+    svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0, fingerprint_enabled=True, fingerprint_max_bytes=1024)
+    svc.run_once()
+    before = check_repo.get_by_camera_id("dgtcam:161041")
+
+    # first chunk is already over cap but starts with valid JPEG SOI
+    over_cap = b"\xff\xd8\xff" + (b"X" * 200)
+    consumed = {"chunks": 0, "bytes": 0}
+    resp2 = _FakeStreamResponse(200, {"content-type": "image/jpeg"}, [over_cap], consumed)
+    _install_d3a_get_mock(monkeypatch, response=resp2)
+    svc2 = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0, fingerprint_enabled=True, fingerprint_max_bytes=10)
+    svc2.run_once()
+    after = check_repo.get_by_camera_id("dgtcam:161041")
+    assert after.status == "available"
+    assert after.contentErrorCode == "content_too_large"
+    assert after.contentSha256 == before.contentSha256
+    assert after.consecutiveSameContentCount == before.consecutiveSameContentCount
+
+
+def test_d3a_first_chunk_over_cap_with_invalid_signature_marks_unavailable(monkeypatch):
+    camera_repo = InMemoryCameraRepository()
+    check_repo = InMemoryCameraImageCheckRepository()
+    camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041")])
+    good = b"\xff\xd8\xff" + b"GOOD" + b"\xff\xd9"
+    resp1 = _FakeStreamResponse(200, {"content-type": "image/jpeg"}, [good], {"chunks": 0, "bytes": 0})
+    _install_d3a_get_mock(monkeypatch, response=resp1)
+    svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0, fingerprint_enabled=True, fingerprint_max_bytes=1024)
+    svc.run_once()
+    before = check_repo.get_by_camera_id("dgtcam:161041")
+
+    over_cap_bad = b"<html>not an image but long" + (b"X" * 200)
+    resp2 = _FakeStreamResponse(200, {"content-type": "image/jpeg"}, [over_cap_bad], {"chunks": 0, "bytes": 0})
+    _install_d3a_get_mock(monkeypatch, response=resp2)
+    svc2 = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0, fingerprint_enabled=True, fingerprint_max_bytes=10)
+    svc2.run_once()
+    after = check_repo.get_by_camera_id("dgtcam:161041")
+    assert after.status == "unavailable"
+    assert after.errorCode == "invalid_signature"
+    assert after.contentErrorCode == "not_available"
+    assert after.contentSha256 == before.contentSha256
+    assert after.consecutiveSameContentCount == before.consecutiveSameContentCount

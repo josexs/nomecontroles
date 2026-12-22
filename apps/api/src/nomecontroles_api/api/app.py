@@ -335,6 +335,8 @@ def build_services(app_settings: Settings) -> Services:
             stale_after_seconds=app_settings.dgt_camera_image_probe_stale_after_seconds,
             source_ids=[s.strip() for s in app_settings.dgt_camera_image_probe_source_ids.split(",") if s.strip()],
             execution_lock=probe_execution_lock,
+            fingerprint_enabled=app_settings.dgt_camera_image_fingerprint_enabled,
+            fingerprint_max_bytes=app_settings.dgt_camera_image_fingerprint_max_bytes,
         )
         radar_adapter = DGTRadarAdapter(
             url=app_settings.dgt_radars_url,

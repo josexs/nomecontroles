@@ -43,7 +43,7 @@ INCIDENT_RESOLVED_RETENTION_HOURS = 48
 INCIDENT_HISTORIC_AFTER_DAYS = 0
 CameraStatus = Literal["available", "unavailable", "unknown"]
 ImageAvailability = Literal["available", "unavailable", "unknown", "stale_check"]
-ImageCheckMethod = Literal["head", "range_get"]
+ImageCheckMethod = Literal["head", "range_get", "get"]
 #: Published speed-control device kinds (DGT radars catalogue).
 #: ``fixed`` = published cinemometer cabin (CabinasCinemometro point);
 #: ``section`` = average-speed controlled stretch (CinemometrosVelocidadMedia linear).
@@ -149,6 +149,13 @@ class CameraImageCheck(BaseModel):
     lastModified: Optional[str] = None
     latencyMs: Optional[int] = None
     errorCode: Optional[str] = None
+    # D3a pilot (internal): identity-of-bytes fingerprint. Optional for compat.
+    contentSha256: Optional[str] = None
+    contentBytes: Optional[int] = None
+    contentCheckedAt: Optional[datetime] = None
+    consecutiveSameContentCount: Optional[int] = None
+    lastDifferentContentAt: Optional[datetime] = None
+    contentErrorCode: Optional[str] = None
 
 
 class SpeedControl(BaseModel):

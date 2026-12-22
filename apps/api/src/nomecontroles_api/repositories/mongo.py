@@ -581,6 +581,8 @@ def _camera_image_check_from_doc(doc: dict[str, Any]) -> CameraImageCheck:
     doc = dict(doc)
     doc.pop("_id", None)
     doc["checkedAt"] = _dt(doc.get("checkedAt"))
+    doc["contentCheckedAt"] = _dt(doc.get("contentCheckedAt"))
+    doc["lastDifferentContentAt"] = _dt(doc.get("lastDifferentContentAt"))
     return CameraImageCheck.model_validate(doc)
 
 
@@ -596,6 +598,81 @@ class MongoCameraImageCheckRepository:
     def upsert(self, check: CameraImageCheck) -> None:
         doc = _camera_image_check_doc(check)
         self.col.update_one({"cameraId": check.cameraId}, {"$set": doc}, upsert=True)
+
+    def apply_probe_observation(
+        self,
+        check: CameraImageCheck,
+        *,
+        fingerprint_enabled: bool = False,
+        fingerprint_computed: bool = False,
+        content_sha256: str | None = None,
+        content_bytes: int | None = None,
+        content_checked_at: datetime | None = None,
+        content_error_code: str | None = None,
+    ) -> None:
+        """Persist D2 availability and (optionally) D3a fingerprint atomically.
+
+        D2 fields are always updated. D3a fields are updated only when D3a is
+        enabled: on success (fingerprint_computed) the counter/hash are updated
+        atomically; on D3a failure the previous fingerprint fields are preserved
+        and only contentErrorCode/contentCheckedAt are set.
+        """
+        d2 = {
+            "cameraId": check.cameraId,
+            "sourceId": check.sourceId,
+            "imageUrl": check.imageUrl,
+            "status": check.status,
+            "checkedAt": check.checkedAt,
+            "checkMethod": check.checkMethod,
+            "httpStatus": check.httpStatus,
+            "contentType": check.contentType,
+            "contentLength": check.contentLength,
+            "lastModified": check.lastModified,
+            "latencyMs": check.latencyMs,
+            "errorCode": check.errorCode,
+        }
+        if not fingerprint_enabled:
+            self.col.update_one({"cameraId": check.cameraId}, {"$set": d2}, upsert=True)
+            return
+
+        if fingerprint_computed:
+            pipeline = [
+                {"$set": d2},
+                {
+                    "$set": {
+                        "contentSha256": content_sha256,
+                        "contentBytes": content_bytes,
+                        "contentCheckedAt": content_checked_at,
+                        "contentErrorCode": None,
+                        "consecutiveSameContentCount": {
+                            "$cond": [
+                                {"$eq": ["$contentSha256", content_sha256]},
+                                {"$add": [{"$ifNull": ["$consecutiveSameContentCount", 0]}, 1]},
+                                1,
+                            ]
+                        },
+                        "lastDifferentContentAt": {
+                            "$cond": [
+                                {
+                                    "$and": [
+                                        {"$ne": [{"$ifNull": ["$contentSha256", None]}, None]},
+                                        {"$ne": ["$contentSha256", content_sha256]},
+                                    ]
+                                },
+                                content_checked_at,
+                                "$lastDifferentContentAt",
+                            ]
+                        },
+                    }
+                },
+            ]
+            self.col.update_one({"cameraId": check.cameraId}, pipeline, upsert=True)
+            return
+
+        # D3a enabled but fingerprint not computed (error/too large/unavailable): preserve prior D3a fields.
+        d2["contentErrorCode"] = content_error_code
+        d2["contentCheckedAt"] = content_checked_at
+        self.col.update_one({"cameraId": check.cameraId}, {"$set": d2}, upsert=True)
 
     def get_by_camera_id(self, camera_id: str) -> Optional[CameraImageCheck]:
         doc = self.col.find_one({"cameraId": camera_id})

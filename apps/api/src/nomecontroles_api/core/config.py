@@ -88,6 +88,10 @@ class Settings(BaseSettings):
         alias="DGT_CAMERA_IMAGE_PROBE_SOURCE_IDS",
     )
 
+    # D3a pilot: bounded GET + SHA-256 fingerprint (internal only). Disabled by default.
+    dgt_camera_image_fingerprint_enabled: bool = Field(default=False, alias="DGT_CAMERA_IMAGE_FINGERPRINT_ENABLED")
+    dgt_camera_image_fingerprint_max_bytes: int = Field(default=256 * 1024, alias="DGT_CAMERA_IMAGE_FINGERPRINT_MAX_BYTES")
+
     dgt_radars_url: str = Field(
         default="https://nap.dgt.es/datex2/dgt/PredefinedLocationsPublication/radares/content.xml",
         alias="DGT_RADARS_URL",
