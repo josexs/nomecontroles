@@ -121,17 +121,6 @@ class IngestionRunRepository(Protocol):
     def get_run(self, run_id: str) -> Optional[IngestionRun]:
         ...
 
-
-class CameraImageCheckRepository(Protocol):
-    def upsert(self, check: CameraImageCheck) -> None:
-        ...
-
-    def get_by_camera_id(self, camera_id: str) -> Optional[CameraImageCheck]:
-        ...
-
-    def list_by_camera_ids(self, camera_ids: list[str]) -> dict[str, CameraImageCheck]:
-        ...
-
     def list_runs(
         self,
         *,
@@ -141,4 +130,15 @@ class CameraImageCheckRepository(Protocol):
         offset: int = 0,
     ) -> tuple[list[IngestionRun], int]:
         """Newest first. Returns (page, total matching)."""
+        ...
+
+
+class CameraImageCheckRepository(Protocol):
+    def upsert(self, check: CameraImageCheck) -> None:
+        ...
+
+    def get_by_camera_id(self, camera_id: str) -> Optional[CameraImageCheck]:
+        ...
+
+    def list_by_camera_ids(self, camera_ids: list[str]) -> dict[str, CameraImageCheck]:
         ...
