@@ -38,15 +38,24 @@ class _FakeStreamResponse:
         self._consumed = consumed
         self._fail_after = fail_after
         self.closed = False
+        self.requested_chunk_sizes: list[int] = []
 
     def iter_bytes(self, chunk_size: int = 256):
+        self.requested_chunk_sizes.append(chunk_size)
+        emitted = 0
         for i, chunk in enumerate(self._chunks):
             if self._fail_after is not None and i >= self._fail_after:
                 raise httpx.ReadTimeout("timeout during read")
-            self._consumed["chunks"] += 1
-            self._consumed["bytes"] += len(chunk)
-            yield chunk
-        if self._fail_after is not None and len(self._chunks) == 0:
+            # Respect requested chunk_size (split if needed) to model stream delivery.
+            pos = 0
+            while pos < len(chunk):
+                part = chunk[pos : pos + chunk_size]
+                pos += len(part)
+                self._consumed["chunks"] += 1
+                self._consumed["bytes"] += len(part)
+                emitted += 1
+                yield part
+        if self._fail_after is not None and emitted == 0:
             raise httpx.ReadTimeout("timeout during read")
 
     def close(self) -> None:
@@ -58,6 +67,7 @@ def _install_stream_mock(monkeypatch, *, head_response: httpx.Response, stream_r
 
     class _Client:
         def __init__(self, *a, **k):
+            k.pop("transport", None)
             self._c = real_client(transport=httpx.MockTransport(lambda req: head_response), **{**k, "follow_redirects": False})
             self.last_stream_response = stream_response
 
@@ -152,7 +162,7 @@ def test_probe_range_fallback_206_valid_jpeg_signature_consumes_only_prefix(monk
 
     head = httpx.Response(405)
     consumed = {"chunks": 0, "bytes": 0}
-    # First chunk contains JPEG SOI + extra bytes; remaining chunks must NOT be consumed.
+    # More bytes are available, but service must stop after 3-byte JPEG signature.
     stream_resp = _FakeStreamResponse(
         206,
         {"content-type": "image/jpeg", "content-range": "bytes 0-2/999999", "content-length": "999999"},
@@ -171,9 +181,11 @@ def test_probe_range_fallback_206_valid_jpeg_signature_consumes_only_prefix(monk
     assert check.checkMethod == "range_get"
     assert check.httpStatus == 206
     assert check.errorCode is None
-    # App consumed only the first yielded chunk (enough to confirm signature) and stopped.
+    # Service requested minimal chunk size and processed only 3 bytes.
+    assert stream_resp.requested_chunk_sizes == [3]
+    assert svc.last_probe_bytes_read == 3
     assert consumed["chunks"] == 1
-    assert consumed["bytes"] == 1024
+    assert consumed["bytes"] == 3
     assert stream_resp.closed is True
 
 
@@ -294,7 +306,7 @@ def test_probe_range_fallback_hard_cap_when_signature_never_completes(monkeypatc
     consumed = {"chunks": 0, "bytes": 0}
     stream_resp = _FakeStreamResponse(
         206,
-        {"content-type": "image/jpeg", "content-range": "bytes 0-1/999999"},
+        {"content-type": "image/jpeg", "content-range": "bytes 0-2/999999"},
         [b"a"] * 20,
         consumed,
     )
@@ -307,7 +319,8 @@ def test_probe_range_fallback_hard_cap_when_signature_never_completes(monkeypatc
     assert check.status == "unavailable"
     assert check.errorCode == "range_too_large"
     assert svc.last_probe_bytes_read == 2
-    assert consumed["chunks"] == 3  # 2 accepted + 1 that hit cap
+    # 2 one-byte chunks accepted + 1 chunk that triggered cap.
+    assert consumed["chunks"] == 3
     assert stream_resp.closed is True
 
 
@@ -374,7 +387,7 @@ def test_probe_range_fallback_empty_body_invalid_signature(monkeypatch):
 
     head = httpx.Response(405)
     consumed = {"chunks": 0, "bytes": 0}
-    stream_resp = _FakeStreamResponse(206, {"content-type": "image/jpeg", "content-range": "bytes 0-2/0"}, [], consumed)
+    stream_resp = _FakeStreamResponse(206, {"content-type": "image/jpeg", "content-range": "bytes 0-2/100"}, [], consumed)
     _install_stream_mock(monkeypatch, head_response=head, stream_response=stream_resp)
 
     svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0)
@@ -426,3 +439,50 @@ def test_mongo_probe_execution_lock_acquire_release_and_ttl(monkeypatch):
 
     lock.release(owner="a")
     assert lock.acquire(owner="b", ttl_seconds=60) is True
+
+
+def test_probe_range_fallback_rejects_content_range_not_matching_requested(monkeypatch):
+    cases = [
+        "bytes 0-999999/1000000",
+        "bytes 0-1/100",
+        "bytes 1-3/100",
+        "bytes 0-2/*",
+        "bytes 0-2/2",
+        "bytes 0-2/abc",
+        "garbage",
+    ]
+    for content_range in cases:
+        camera_repo = InMemoryCameraRepository()
+        check_repo = InMemoryCameraImageCheckRepository()
+        camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041")])
+
+        head = httpx.Response(405)
+        consumed = {"chunks": 0, "bytes": 0}
+        stream_resp = _FakeStreamResponse(
+            206,
+            {"content-type": "image/jpeg", "content-range": content_range},
+            [b"\xff\xd8\xff"],
+            consumed,
+        )
+
+        class _Client:
+            def __init__(self, *a, **k):
+                pass
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def request(self, method, url, **kw):
+                return head
+            @contextmanager
+            def stream(self, method, url, **kw):
+                try:
+                    yield stream_resp
+                finally:
+                    stream_resp.close()
+
+        monkeypatch.setattr(httpx, "Client", _Client)
+        svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0)
+        svc.run_once()
+        check = check_repo.get_by_camera_id("dgtcam:161041")
+        assert check.status == "unavailable", content_range
+        assert check.errorCode == "invalid_content_range", content_range
+        assert consumed["bytes"] == 0, content_range

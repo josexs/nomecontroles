@@ -87,8 +87,8 @@ def parse_content_length(value: str | None) -> int | None:
     return n if n >= 0 else None
 
 
-def parse_content_range_start(value: str | None) -> int | None:
-    """Return start offset for a Content-Range like 'bytes 0-2/12345'."""
+def parse_content_range(value: str | None) -> tuple[int, int, int] | None:
+    """Parse 'bytes 0-2/12345' into (start, end, total)."""
     if not value:
         return None
     raw = value.strip().lower()
@@ -96,12 +96,26 @@ def parse_content_range_start(value: str | None) -> int | None:
         return None
     try:
         spec = raw[len("bytes ") :].strip()
-        range_part, _total = spec.split("/", 1)
-        start_s, _end_s = range_part.split("-", 1)
+        range_part, total_s = spec.split("/", 1)
+        start_s, end_s = range_part.split("-", 1)
         start = int(start_s.strip())
+        end = int(end_s.strip())
+        if total_s.strip() == "*":
+            return None
+        total = int(total_s.strip())
     except Exception:
         return None
-    return start if start >= 0 else None
+    if start < 0 or end < start or total <= end:
+        return None
+    return (start, end, total)
+
+
+def is_expected_content_range(value: str | None, *, start: int = 0, end: int = 2) -> bool:
+    parsed = parse_content_range(value)
+    if parsed is None:
+        return False
+    r_start, r_end, _total = parsed
+    return r_start == start and r_end == end
 
 
 def classify_probe(status_code: int | None, content_type: str | None, *, error: str | None = None) -> str:
@@ -192,21 +206,20 @@ class CameraImageProbeService:
                         elif status_code != 206:
                             error_code = f"http_{status_code}"
                         else:
-                            content_range_start = parse_content_range_start(g.headers.get("content-range"))
+                            content_range_ok = is_expected_content_range(g.headers.get("content-range"), start=0, end=2)
                             ct = (content_type or "").split(";", 1)[0].strip().lower()
-                            if content_range_start != 0:
+                            if not content_range_ok:
                                 error_code = "invalid_content_range"
                             elif not ct.startswith("image/"):
                                 error_code = "invalid_content_type"
                             else:
-                                # Read only up to max_bytes to confirm JPEG signature.
+                                # Read only the 3-byte JPEG signature prefix, then close.
                                 read = 0
                                 prefix = bytearray()
-                                for chunk in g.iter_bytes(chunk_size=256):
+                                for chunk in g.iter_bytes(chunk_size=min(self.max_bytes, len(JPEG_SOI))):
                                     if not chunk:
                                         continue
-                                    # Hard cap on bytes consumed by application.
-                                    remaining = self.max_bytes - read
+                                    remaining = min(self.max_bytes, len(JPEG_SOI)) - read
                                     if remaining <= 0:
                                         error_code = "range_too_large"
                                         break
@@ -219,7 +232,7 @@ class CameraImageProbeService:
                                         error_code = "range_too_large"
                                         break
                                 if error_code is None:
-                                    if bytes(prefix[:3]) != JPEG_SOI:
+                                    if len(prefix) < len(JPEG_SOI) or bytes(prefix[:3]) != JPEG_SOI:
                                         error_code = "invalid_signature"
                                 self.last_probe_bytes_read = read
                         # Exiting context closes the response without draining body.
@@ -258,7 +271,10 @@ class CameraImageProbeService:
         skipped = 0
         errors = 0
         try:
-            got_lock = self._execution_lock.acquire(owner=self._owner, ttl_seconds=max(60, self.stale_after_seconds))
+            # Lease TTL based on expected batch runtime (not availability staleness).
+            per_camera_budget = float(self.timeout_seconds) + (self.pause_ms / 1000.0) + 2.0
+            lease_ttl = int(max(120, len(self.source_ids) * per_camera_budget + 30))
+            got_lock = self._execution_lock.acquire(owner=self._owner, ttl_seconds=lease_ttl)
             if not got_lock:
                 logger.info("camera_image_probe.skip reason=already_running_distributed")
                 return {"checked": 0, "skipped": 0, "reason_already_running": 1}
