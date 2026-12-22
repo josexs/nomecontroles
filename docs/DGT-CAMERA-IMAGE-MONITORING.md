@@ -1,12 +1,17 @@
 # DGT camera image monitoring (D2 / D3a)
 
-> Estado: **D3a mergeado y validado localmente**. Flags desactivados por defecto. **Sin deploy específico, sin activación en Render/PRO y sin probes reales ejecutados en esta fase de cierre.**
+> Estado: **D2/D3a implementados en master; ejecución automática NO VIABLE bajo restricciones actuales (B1).** Flags desactivados por defecto. **No hay monitorización D2 real activa** (sin activación, sin probes DGT reales validados en operación, sin conectividad GitHub Actions→Atlas validada).
 
 ## Referencias
 
 - PR D2 (disponibilidad, mergeada): #40 — merge commit `3551d6b8118be5bc3da7730b9d793480188dd6f1` (`feat: add lightweight DGT camera availability monitoring`).
-- PR D3a (fingerprint piloto, mergeada): #42 — https://github.com/josexs/nomecontroles/pull/42 — merge commit `3f98b98d0e8a7c129c9fc2e46c624312ba3c6dd5` (`feat(cameras): add D3a image fingerprint pilot (#42)`).
-- Validación local de cierre (esta fase): worktree aislado sobre `origin/master@3f98b98` (sin cambios de código/config, sin DGT real, sin DB prod).
+- PR D3a (fingerprint piloto, mergeada): #42 — merge commit `3f98b98d0e8a7c129c9fc2e46c624312ba3c6dd5` (`feat(cameras): add D3a image fingerprint pilot (#42)`).
+- PR doc técnica D2/D3a (mergeada): #43 — merge commit `39a3d21f8c785438a32b61289fe33af28c0c6506` (`docs(cameras): document D2/D3a monitoring state`).
+- PR CLI one-shot D2 (mergeada): #44 — merge commit `9c5e8fb289e80e4202e4bd58a83d36d00b1f2bd5` (`feat(cameras): add one-shot D2 camera probe command (#44)`).
+- PR workflow GitHub Actions scheduler (mergeada): #45 — merge commit `ea117eeb57ecbd99a8e7a5dbe65406b85a471820` (`feat(cameras): add scheduled D2 probe workflow (#45)`).
+- PR wiring mínimo Mongo D2 (mergeada): #46 — merge commit `05dd884219873afa57bde1064453b6916eab4dc5` (`feat(cameras): add minimal D2 probe wiring (#46)`).
+- Validación local cierre D3a (histórica): worktree aislado sobre `origin/master@3f98b98` (sin cambios de código/config, sin DGT real, sin DB prod).
+- Base de este cierre documental: `origin/master@05dd884219873afa57bde1064453b6916eab4dc5` (inspección READ-ONLY).
 
 ## Alcance y principios
 
@@ -89,7 +94,52 @@ Cobertura verificada (tests/mocks): D2 activo con D3a off; D3a on; primer finger
 - D3a activo implica descargar cuerpo acotado (más coste que D2 HEAD); mantener muestra pequeña y flags apagados hasta decisión explícita.
 - No se realizaron probes reales a DGT en esta fase de cierre/validación.
 
-## Siguiente paso (no ejecutado)
+## Cierre operativo (B1) — ejecución automática
 
-- Mantener D3a apagado.
-- Si se autoriza: activación controlada solo en entorno autorizado, muestra 12 cámaras, observabilidad interna, sin claims públicos. No iniciar D3b.
+### Arquitectura implementada (lista, no activada)
+
+- **D2 (disponibilidad):** `CameraImageProbeService` + repositorio `camera_image_checks` + lock de ejecución (`scheduler_locks`) + exposición `imageAvailability` (solo disponibilidad HTTP observada; no frescura/captura).
+- **D3a (fingerprint piloto):** extensión opcional en el mismo probe/registro, desactivada por defecto y bloqueada para el piloto one-shot cuando `DGT_CAMERA_IMAGE_FINGERPRINT_ENABLED=true`.
+- **CLI one-shot:** `python -m nomecontroles_api.camera_image_probe --once` (`apps/api/src/nomecontroles_api/camera_image_probe.py`). Con D2 desactivado sale con exit 0 antes de conectar a Mongo/DGT (`skipped/disabled`).
+- **Wiring mínimo D2:** `build_camera_image_probe_services()` (`apps/api/src/nomecontroles_api/api/app.py`) conecta Mongo, hace `ping`, inicializa solo `MongoCameraRepository` (lectura catálogo), `MongoCameraImageCheckRepository` y `MongoProbeExecutionLock`, y asegura índices solo de `camera_image_checks` y `scheduler_locks`. No inicializa ingestas/purge/FastAPI/schedulers ni repos globales.
+- **Workflow scheduler:** `.github/workflows/d2-camera-image-probe.yml` (schedule `*/30 * * * *` UTC + `workflow_dispatch`, `master` only, `contents: read`, concurrency sin cancelación, timeout 5 min). Ejecuta el CLI en modo **disabled**.
+
+### Separación D2 / D3a
+
+- D2 y D3a permanecen separados por flag, semántica y persistencia. D2 indica disponibilidad HTTP observada de la URL; D3a es señal técnica interna de identidad de bytes (no activada).
+- D3a no se activa por esta documentación ni por el workflow actual.
+
+### Estado de feature flags / operación
+
+- `DGT_CAMERA_IMAGE_PROBE_ENABLED=false` (default y valor forzado en workflow).
+- `DGT_CAMERA_IMAGE_FINGERPRINT_ENABLED=false` (default y valor forzado en workflow).
+- No hay secrets Mongo en el workflow. No hay activación D2/D3a en Render/PRO/Atlas/GitHub Actions.
+
+### Resultado investigación B1
+
+- **Veredicto: NO VIABLE** para ejecución automática gratuita y segura bajo restricciones actuales.
+- Motivos:
+  - GitHub-hosted runners usan IPs dinámicas/compartidas; no hay IP fija garantizada para allowlist.
+  - Los rangos IP publicados por GitHub (`meta` API, `actions`) son amplios/cambian y GitHub desaconseja allowlistearlos para acceso a recursos internos (amplían superficie).
+  - MongoDB Atlas M0 no soporta private endpoints ni VPC peering (según límites oficiales de M0).
+  - Larger runners con IP estática requieren plan/coste (no 0€).
+  - Render Cron Job y VPS descartados por restricciones de coste/infra.
+- Evidencia de limitación: no se ejecutó D2 real ni se validó conectividad GitHub Actions→Atlas. El smoke test de Actions validó solo el modo `disabled`.
+
+### Alternativa restante (no automática)
+
+- Ejecución **manual puntual** desde una máquina con IP ya autorizada en Atlas, únicamente con autorización expresa, usando el CLI one-shot y configuración autorizada. No constituye monitorización continua ni scheduler automático.
+
+### Condiciones para reabrir
+
+1. Nueva opción gratuita y segura de conectividad compatible con M0/Atlas y las restricciones.
+2. Existencia confirmada de una máquina/red ya autorizada para ejecución manual puntual (sin automatización).
+3. Aceptación expresa de coste mensual (p. ej. mecanismo gestionado) y de la superficie operativa asociada.
+4. Autorización explícita separada para cualquier cambio de workflow/secrets/flags y para cualquier probe real.
+
+### Limitaciones (cierre)
+
+- No se ha ejecutado D2 real contra DGT en operación.
+- No se ha validado conectividad real GitHub Actions→MongoDB Atlas.
+- No hay monitorización activa de cámaras. La disponibilidad HTTP, cuando exista en el futuro, no equivale a frescura de captura, antigüedad real de imagen ni estado de avería.
+- D3a permanece desactivado; no iniciar D3b.
