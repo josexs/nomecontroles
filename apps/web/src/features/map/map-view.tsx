@@ -934,6 +934,9 @@ export function MapView(initial: MapViewProps) {
                         <div className="flex justify-between gap-2"><dt className="text-text-secondary">Catálogo observado</dt><dd className="text-right text-text-primary">{formatDate(selectedCamera.observedAt ?? selectedCamera.updatedAt)}</dd></div>
                       </dl>
                       <p className="text-[11px] text-text-secondary">Hora de captura no confirmada por DGT. {camerasMode === "demo-fallback" ? "Fuente: demo." : "Fuente: DGT."}</p>
+                      {selectedCamera.imageAvailability?.checkedAt ? (
+                        <p className="text-[11px] text-text-secondary">Disponibilidad monitorizada: {selectedCamera.imageAvailability.status === "available" ? "disponible" : selectedCamera.imageAvailability.status === "unavailable" ? "no disponible" : selectedCamera.imageAvailability.status === "stale_check" ? "comprobación antigua" : "desconocida"} ({new Date(selectedCamera.imageAvailability.checkedAt).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" })}).</p>
+                      ) : null}
                       <Link href={`/camaras?camara=${encodeURIComponent(selectedCamera.id)}`} className="inline-flex items-center gap-1 text-sm font-medium text-brand hover:text-brand-soft">
                         Ver ficha de cámara <ChevronRight className="h-4 w-4" aria-hidden="true" />
                       </Link>
