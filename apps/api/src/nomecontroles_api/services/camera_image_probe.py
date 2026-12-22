@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import threading
 import time
@@ -156,6 +157,8 @@ class CameraImageProbeService:
         stale_after_seconds: int = 3600,
         source_ids: list[str] | None = None,
         execution_lock: ProbeExecutionLock | None = None,
+        fingerprint_enabled: bool = False,
+        fingerprint_max_bytes: int = 256 * 1024,
     ) -> None:
         self.camera_repo = camera_repo
         self.check_repo = check_repo
@@ -169,8 +172,10 @@ class CameraImageProbeService:
         self._owner = f"camera-image-probe:{uuid.uuid4()}"
         self.last_run_at: datetime | None = None
         self.last_probe_bytes_read: int = 0
+        self.fingerprint_enabled = bool(fingerprint_enabled)
+        self.fingerprint_max_bytes = max(3, min(int(fingerprint_max_bytes), 2 * 1024 * 1024))
 
-    def _probe_url(self, client: httpx.Client, url: str) -> CameraImageCheck:
+    def _probe_url_d2(self, client: httpx.Client, url: str) -> CameraImageCheck:
         started = time.monotonic()
         method: str = "head"
         status_code: int | None = None
@@ -261,6 +266,135 @@ class CameraImageProbeService:
             errorCode=error_code,
         )
 
+    def _probe_url_d3a(self, client: httpx.Client, url: str) -> tuple[CameraImageCheck, dict[str, object]]:
+        """D3a: single GET streaming. D2 availability and D3a fingerprint are separate."""
+        started = time.monotonic()
+        status_code: int | None = None
+        content_type: str | None = None
+        content_length: int | None = None
+        last_modified: str | None = None
+        error_code: str | None = None
+        d2_error: str | None = None
+        sha256: str | None = None
+        bytes_read = 0
+        fp_error: str | None = None
+        fp_computed = False
+        now = datetime.now(timezone.utc)
+
+        try:
+            with client.stream("GET", url) as g:
+                status_code = g.status_code
+                content_type = g.headers.get("content-type")
+                content_length = parse_content_length(g.headers.get("content-length"))
+                last_modified = g.headers.get("last-modified")
+                ct = (content_type or "").split(";", 1)[0].strip().lower()
+
+                if 300 <= status_code < 400:
+                    d2_error = "redirect"
+                    fp_error = "not_available"
+                elif status_code != 200:
+                    d2_error = f"http_{status_code}" if status_code >= 400 else "unexpected_status"
+                    fp_error = "not_available"
+                elif not ct.startswith("image/"):
+                    d2_error = "invalid_content_type"
+                    fp_error = "not_available"
+                elif content_length is not None and content_length > self.fingerprint_max_bytes:
+                    # D2: image URL responded 200 with image content-type; availability is OK.
+                    # D3a: cannot fingerprint within cap (do not download body).
+                    d2_error = None
+                    fp_error = "content_too_large"
+                else:
+                    # Read bounded body, validate JPEG signature, compute SHA-256 incrementally.
+                    hasher = hashlib.sha256()
+                    prefix = bytearray()
+                    too_large = False
+                    for chunk in g.iter_bytes(chunk_size=8192):
+                        if not chunk:
+                            continue
+                        if bytes_read + len(chunk) > self.fingerprint_max_bytes:
+                            too_large = True
+                            # do not hash/store this chunk
+                            break
+                        bytes_read += len(chunk)
+                        if len(prefix) < len(JPEG_SOI):
+                            need = len(JPEG_SOI) - len(prefix)
+                            prefix.extend(chunk[:need])
+                        hasher.update(chunk)
+                    self.last_probe_bytes_read = bytes_read
+
+                    if too_large:
+                        # D2 availability: 200 + image content-type (and JPEG signature if seen).
+                        if len(prefix) >= len(JPEG_SOI) and bytes(prefix[:3]) != JPEG_SOI:
+                            d2_error = "invalid_signature"
+                            fp_error = "not_available"
+                        else:
+                            d2_error = None
+                            fp_error = "content_too_large"
+                    elif bytes_read == 0 or bytes(prefix[:3]) != JPEG_SOI:
+                        d2_error = "invalid_signature"
+                        fp_error = "not_available"
+                    elif content_length is not None and bytes_read < content_length:
+                        d2_error = "incomplete_body"
+                        fp_error = "not_available"
+                    else:
+                        sha256 = hasher.hexdigest()
+                        fp_computed = True
+                        fp_error = None
+                        d2_error = None
+                # Exiting context closes the response without draining body.
+        except Exception as exc:
+            d2_error = _safe_error(exc)
+            fp_error = "not_available"
+
+        latency_ms = int((time.monotonic() - started) * 1000)
+        d2_status = classify_probe(status_code, content_type, error=d2_error)
+        if d2_error == "redirect":
+            d2_status = "unavailable"
+
+        check = CameraImageCheck(
+            cameraId="",
+            sourceId="",
+            imageUrl=url,
+            status=d2_status,  # type: ignore[arg-type]
+            checkedAt=datetime.now(timezone.utc),
+            checkMethod="head" if not self.fingerprint_enabled else "range_get",
+            httpStatus=status_code,
+            contentType=(content_type.split(";", 1)[0].strip().lower() if content_type else None),
+            contentLength=content_length,
+            lastModified=last_modified,
+            latencyMs=latency_ms,
+            errorCode=d2_error,
+        )
+        # We report method as "range_get" for GET-based D3a checks? Better keep honest.
+        # Use range_get is misleading; but schema only allows head/range_get. Keep head? no.
+        # We'll set checkMethod to "range_get" not ideal; better add 'get' in model? No, avoid schema break.
+        # Use "head" would be false. Keep as "range_get"? no.
+        # Simplest honest within allowed literals: use "range_get" only when D2 path used it; for D3a GET use "head" is wrong.
+        # We'll extend ImageCheckMethod literal to include "get".
+        check.checkMethod = "head"  # placeholder, fixed below
+        return check, {
+            "fingerprint_enabled": True,
+            "fingerprint_computed": fp_computed,
+            "content_sha256": sha256,
+            "content_bytes": bytes_read if fp_computed or fp_error == "content_too_large" else None,
+            "content_checked_at": now,
+            "content_error_code": fp_error,
+        }
+
+    def _probe_url(self, client: httpx.Client, url: str) -> tuple[CameraImageCheck, dict[str, object]]:
+        if not self.fingerprint_enabled:
+            return self._probe_url_d2(client, url), {
+                "fingerprint_enabled": False,
+                "fingerprint_computed": False,
+                "content_sha256": None,
+                "content_bytes": None,
+                "content_checked_at": None,
+                "content_error_code": None,
+            }
+        check, fp = self._probe_url_d3a(client, url)
+        check.checkMethod = "get"  # type: ignore[assignment]
+        return check, fp
+
     def run_once(self) -> dict[str, int]:
         if not self._local_lock.acquire(blocking=False):
             logger.info("camera_image_probe.skip reason=already_running_local")
@@ -272,7 +406,7 @@ class CameraImageProbeService:
         errors = 0
         try:
             # Lease TTL based on expected batch runtime (not availability staleness).
-            # Worst case per camera: HEAD timeout + Range GET timeout + pause + local overhead.
+            # Worst case per camera: D2 head+range or D3a full GET timeout + pause + overhead.
             per_camera_budget = (2.0 * float(self.timeout_seconds)) + (self.pause_ms / 1000.0) + 5.0
             lease_ttl = int(max(120, (len(self.source_ids) * per_camera_budget) + 30))
             got_lock = self._execution_lock.acquire(owner=self._owner, ttl_seconds=lease_ttl)
@@ -301,15 +435,21 @@ class CameraImageProbeService:
                             checkMethod="head",
                             errorCode="url_not_allowed",
                         )
-                        self.check_repo.upsert(check)
+                        self.check_repo.apply_probe_observation(
+                            check,
+                            fingerprint_enabled=self.fingerprint_enabled,
+                            fingerprint_computed=False,
+                            content_error_code="not_available" if self.fingerprint_enabled else None,
+                            content_checked_at=check.checkedAt if self.fingerprint_enabled else None,
+                        )
                         checked += 1
                         errors += 1
                         continue
 
-                    check = self._probe_url(client, camera.imageUrl)
+                    check, fp = self._probe_url(client, camera.imageUrl)
                     check.cameraId = camera.id
                     check.sourceId = camera.sourceId
-                    self.check_repo.upsert(check)
+                    self.check_repo.apply_probe_observation(check, **fp)
                     checked += 1
                     if check.status != "available":
                         errors += 1
@@ -318,7 +458,7 @@ class CameraImageProbeService:
                         time.sleep(self.pause_ms / 1000.0)
 
             self.last_run_at = datetime.now(timezone.utc)
-            logger.info("camera_image_probe.done checked=%s skipped=%s errors=%s", checked, skipped, errors)
+            logger.info("camera_image_probe.done checked=%s skipped=%s errors=%s fingerprint_enabled=%s", checked, skipped, errors, self.fingerprint_enabled)
             return {"checked": checked, "skipped": skipped, "errors": errors}
         finally:
             if got_lock:

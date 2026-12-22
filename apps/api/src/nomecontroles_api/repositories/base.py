@@ -137,6 +137,19 @@ class CameraImageCheckRepository(Protocol):
     def upsert(self, check: CameraImageCheck) -> None:
         ...
 
+    def apply_probe_observation(
+        self,
+        check: CameraImageCheck,
+        *,
+        fingerprint_enabled: bool = False,
+        fingerprint_computed: bool = False,
+        content_sha256: str | None = None,
+        content_bytes: int | None = None,
+        content_checked_at: datetime | None = None,
+        content_error_code: str | None = None,
+    ) -> None:
+        ...
+
     def get_by_camera_id(self, camera_id: str) -> Optional[CameraImageCheck]:
         ...
 

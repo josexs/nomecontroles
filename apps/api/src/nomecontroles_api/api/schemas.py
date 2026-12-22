@@ -110,7 +110,7 @@ def incident_to_out(incident: Incident, *, lifecycle: Optional[str] = None) -> I
 class CameraImageAvailabilityOut(BaseModel):
     status: Literal["available", "unavailable", "unknown", "stale_check"]
     checkedAt: Optional[datetime] = None
-    checkMethod: Optional[Literal["head", "range_get"]] = None
+    checkMethod: Optional[Literal["head", "range_get", "get"]] = None
     httpStatus: Optional[int] = None
     latencyMs: Optional[int] = None
     contentType: Optional[str] = None
