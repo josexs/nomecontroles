@@ -367,3 +367,125 @@ def test_mongo_and_memory_agree_on_merged_result():
         assert stored is not None
         results[name] = stored.model_dump(mode="json")
     assert results["memory"] == results["mongo"]
+
+
+# HU-011 subtype merge tests added below
+
+
+# --- HU-011: subtype merge policy -------------------------------------------
+
+def test_subtype_known_updates_null():
+    old = _incident(subtype=None).model_dump(mode="python")
+    new = _incident(subtype="road_closure").model_dump(mode="python")
+    merged, _ = merge_incident_docs(old, new)
+    assert merged["subtype"] == "road_closure"
+
+
+def test_subtype_null_does_not_overwrite_known():
+    old = _incident(subtype="road_closure").model_dump(mode="python")
+    new = _incident(subtype=None).model_dump(mode="python")
+    merged, _ = merge_incident_docs(old, new)
+    assert merged["subtype"] == "road_closure"
+
+
+def test_subtype_unknown_value_does_not_overwrite_known():
+    old = _incident(subtype="road_closure").model_dump(mode="python")
+    new = _incident(subtype="road_closure").model_dump(mode="python")
+    new["subtype"] = "not_a_real_subtype"
+    merged, _ = merge_incident_docs(old, new)
+    assert merged["subtype"] == "road_closure"
+
+
+def test_subtype_known_can_change_to_known():
+    old = _incident(subtype="lane_closure").model_dump(mode="python")
+    new = _incident(subtype="road_closure").model_dump(mode="python")
+    merged, _ = merge_incident_docs(old, new)
+    assert merged["subtype"] == "road_closure"
+
+
+def test_subtype_missing_in_old_accepts_known():
+    old = _incident().model_dump(mode="python")
+    old.pop("subtype", None)
+    new = _incident(subtype="weather").model_dump(mode="python")
+    merged, _ = merge_incident_docs(old, new)
+    assert merged["subtype"] == "weather"
+
+
+def test_subtype_absent_key_in_new_preserves_known():
+    old = _incident(subtype="accident").model_dump(mode="python")
+    new = _incident().model_dump(mode="python")
+    new.pop("subtype", None)
+    merged, _ = merge_incident_docs(old, new)
+    assert merged["subtype"] == "accident"
+
+def test_subtype_unknown_incoming_preserves_known_and_does_not_crash():
+    # P2-1/P2-4: unknown incoming value is ignored by merge.
+    old = _incident(subtype="road_closure").model_dump(mode="python")
+    new = _incident(subtype="road_closure").model_dump(mode="python")
+    new["subtype"] = "future_subtype_not_in_catalog"
+    merged, _ = merge_incident_docs(old, new)
+    assert merged["subtype"] == "road_closure"
+
+
+def test_model_read_tolerates_missing_null_and_unknown_subtype():
+    # P2-1: old Mongo docs / unknown values must not break Incident reads.
+    base = _incident().model_dump(mode="python")
+
+    # Old doc without subtype field.
+    old_doc = dict(base)
+    old_doc.pop("subtype", None)
+    inc = Incident.model_validate(old_doc)
+    assert inc.subtype is None
+
+    # Explicit null.
+    null_doc = dict(base)
+    null_doc["subtype"] = None
+    inc = Incident.model_validate(null_doc)
+    assert inc.subtype is None
+
+    # Unknown/out-of-catalog value: normalize to None, preserve original in raw.
+    bad_doc = dict(base)
+    bad_doc["subtype"] = "legacy_weird_value"
+    bad_doc["raw"] = {"sourceKey": "dgt_incidents_v37"}
+    inc = Incident.model_validate(bad_doc)
+    assert inc.subtype is None
+    assert inc.raw["sourceKey"] == "dgt_incidents_v37"
+    assert inc.raw["subtypeOriginalUnknown"] == "legacy_weird_value"
+
+
+def test_model_unknown_subtype_with_raw_missing_preserves_original():
+    # P2-1 edge: raw absent -> create raw dict with original unknown subtype.
+    base = _incident().model_dump(mode="python")
+    doc = dict(base)
+    doc["subtype"] = "legacy_weird_value"
+    doc.pop("raw", None)
+    inc = Incident.model_validate(doc)
+    assert inc.subtype is None
+    assert inc.raw["subtypeOriginalUnknown"] == "legacy_weird_value"
+
+
+def test_model_unknown_subtype_does_not_mask_invalid_raw():
+    # Fase 4.2 finding: unknown subtype must NOT replace invalid raw.
+    import pydantic
+
+    base = _incident().model_dump(mode="python")
+
+    for bad_raw in (None, "bad", ["bad"], 123):
+        doc = dict(base)
+        doc["subtype"] = "legacy_weird_value"
+        doc["raw"] = bad_raw
+        with pytest.raises(pydantic.ValidationError) as exc:
+            Incident.model_validate(doc)
+        # The error must be about raw, not swallowed/masked.
+        assert any(err["loc"] == ("raw",) or err["loc"][0] == "raw" for err in exc.value.errors())
+
+
+def test_model_unknown_subtype_does_not_mutate_original_input():
+    base = _incident().model_dump(mode="python")
+    original_raw = {"sourceKey": "dgt_incidents_v37", "nested": {"a": 1}}
+    doc = {"subtype": "legacy_weird_value", "raw": original_raw, **{k: v for k, v in base.items() if k not in ("subtype", "raw")}}
+    _ = Incident.model_validate(doc)
+    assert original_raw == {"sourceKey": "dgt_incidents_v37", "nested": {"a": 1}}
+    assert "subtypeOriginalUnknown" not in original_raw
+    assert doc["subtype"] == "legacy_weird_value"
+    assert doc["raw"] is original_raw

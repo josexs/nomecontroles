@@ -54,6 +54,8 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from typing import Any, Optional
 
+from nomecontroles_api.domain.models import KNOWN_INCIDENT_SUBTYPES
+
 logger = logging.getLogger(__name__)
 
 #: Values that mean "no information" for text/enum fields (case-insensitive).
@@ -188,6 +190,12 @@ _ENUM_FIELDS = ("severity", "category")
 #: Timestamp fields taken as the feed's current statement when present.
 _PRESENT_WINS_DT_FIELDS = ("reportedAt", "startAt", "endAt")
 
+# HU-011: subtype catalog imported from domain.models (single source of truth, P3-1).
+
+
+def _is_known_subtype(value: Any) -> bool:
+    return isinstance(value, str) and value in KNOWN_INCIDENT_SUBTYPES
+
 
 def merge_incident_docs(old: Optional[dict[str, Any]], new: dict[str, Any]) -> tuple[dict[str, Any], bool]:
     """Merge an incoming incident doc over the stored one.
@@ -224,6 +232,11 @@ def merge_incident_docs(old: Optional[dict[str, Any]], new: dict[str, Any]) -> t
     policy_keys.add("status")
     if "status" in new and _is_known_enum(new["status"]):
         merged["status"] = deepcopy(new["status"])
+    # HU-011 subtype: only a known catalog value updates; null/unknown/out-of-catalog
+    # never overwrites a known stored subtype (but A->B known is allowed).
+    policy_keys.add("subtype")
+    if "subtype" in new and _is_known_subtype(new["subtype"]):
+        merged["subtype"] = deepcopy(new["subtype"])
     policy_keys.add("geometry")
     if "geometry" in new and is_valid_geometry(new["geometry"]):
         merged["geometry"] = deepcopy(new["geometry"])

@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 Severity = Literal["critical", "moderate", "minor", "info", "unknown"]
@@ -19,6 +19,24 @@ Category = Literal[
     "other",
     "unknown",
 ]
+#: Deterministic subtype derived from DATEX2 (HU-011). Optional: null means
+#: insufficient/ambiguous evidence. Never "unknown" as a value.
+IncidentSubtype = Literal[
+    "road_closure",
+    "lane_closure",
+    "alternating_traffic",
+    "lane_restriction",
+    "roadworks",
+    "speed_restriction",
+    "traffic_restriction",
+    "accident",
+    "congestion",
+    "obstruction",
+    "weather",
+]
+
+# Single source of truth for subtype catalog (HU-011 / P3-1 consolidation).
+KNOWN_INCIDENT_SUBTYPES: set[str] = set(IncidentSubtype.__args__)  # type: ignore[attr-defined]
 SourceKind = Literal["official", "demo", "community"]
 Freshness = Literal["live", "stale", "unavailable", "demo"]
 #: Operational lifecycle of an incident (derived, never persisted as state).
@@ -73,6 +91,40 @@ class Incident(BaseModel):
     severity: Severity = "unknown"
     status: IncidentStatus = "unknown"
     category: Category = "unknown"
+    #: Normalized subtype derived from DATEX2 evidence (HU-011). None means
+    #: insufficient/ambiguous evidence. Derived field, never source of truth.
+    #:
+    #: Stored as Optional[str] (not strict Literal) so legacy/out-of-catalog
+    #: values do not break document reads (P2-1). Unknown values are normalized
+    #: to None and preserved in ``raw.subtypeOriginalUnknown`` when viable.
+    subtype: Optional[str] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_unknown_subtype(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        if "subtype" not in data:
+            return data
+        value = data.get("subtype")
+        if value is None or (isinstance(value, str) and value in KNOWN_INCIDENT_SUBTYPES):
+            return data
+        # Unknown/out-of-catalog: normalize subtype to null so old/dirty docs
+        # remain readable. Preserve the original subtype in raw when viable:
+        # - raw is dict: copy and add subtypeOriginalUnknown.
+        # - raw is missing: create dict with subtypeOriginalUnknown.
+        # - raw is present but invalid (not dict): do NOT replace/mask it; keep
+        #   raw as-is so Pydantic reports the real raw validation error.
+        out = dict(data)
+        if "raw" not in out:
+            out["raw"] = {"subtypeOriginalUnknown": value}
+        elif isinstance(out.get("raw"), dict):
+            raw = dict(out["raw"])
+            raw.setdefault("subtypeOriginalUnknown", value)
+            out["raw"] = raw
+        # else: raw present but invalid type -> leave untouched (P2-1 edge fix)
+        out["subtype"] = None
+        return out
     reportedAt: Optional[datetime] = None
     updatedAt: Optional[datetime] = None
     startAt: Optional[datetime] = None
