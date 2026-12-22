@@ -212,28 +212,28 @@ class CameraImageProbeService:
                                 error_code = "invalid_content_range"
                             elif not ct.startswith("image/"):
                                 error_code = "invalid_content_type"
+                            elif self.max_bytes < len(JPEG_SOI):
+                                # Cannot validate JPEG signature without consuming bytes unsafely.
+                                error_code = "max_bytes_too_small"
+                                self.last_probe_bytes_read = 0
                             else:
                                 # Read only the 3-byte JPEG signature prefix, then close.
                                 read = 0
                                 prefix = bytearray()
-                                for chunk in g.iter_bytes(chunk_size=min(self.max_bytes, len(JPEG_SOI))):
+                                max_read = len(JPEG_SOI)
+                                for chunk in g.iter_bytes(chunk_size=max_read):
                                     if not chunk:
                                         continue
-                                    remaining = min(self.max_bytes, len(JPEG_SOI)) - read
+                                    remaining = max_read - read
                                     if remaining <= 0:
-                                        error_code = "range_too_large"
                                         break
                                     take = chunk[:remaining]
                                     prefix.extend(take)
                                     read += len(take)
-                                    if len(prefix) >= len(JPEG_SOI):
+                                    if len(prefix) >= max_read:
                                         break
-                                    if len(chunk) > remaining:
-                                        error_code = "range_too_large"
-                                        break
-                                if error_code is None:
-                                    if len(prefix) < len(JPEG_SOI) or bytes(prefix[:3]) != JPEG_SOI:
-                                        error_code = "invalid_signature"
+                                if len(prefix) < len(JPEG_SOI) or bytes(prefix[:3]) != JPEG_SOI:
+                                    error_code = "invalid_signature"
                                 self.last_probe_bytes_read = read
                         # Exiting context closes the response without draining body.
         except Exception as exc:
@@ -272,8 +272,9 @@ class CameraImageProbeService:
         errors = 0
         try:
             # Lease TTL based on expected batch runtime (not availability staleness).
-            per_camera_budget = float(self.timeout_seconds) + (self.pause_ms / 1000.0) + 2.0
-            lease_ttl = int(max(120, len(self.source_ids) * per_camera_budget + 30))
+            # Worst case per camera: HEAD timeout + Range GET timeout + pause + local overhead.
+            per_camera_budget = (2.0 * float(self.timeout_seconds)) + (self.pause_ms / 1000.0) + 5.0
+            lease_ttl = int(max(120, (len(self.source_ids) * per_camera_budget) + 30))
             got_lock = self._execution_lock.acquire(owner=self._owner, ttl_seconds=lease_ttl)
             if not got_lock:
                 logger.info("camera_image_probe.skip reason=already_running_distributed")

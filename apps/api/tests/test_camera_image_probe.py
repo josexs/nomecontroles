@@ -297,7 +297,7 @@ def test_probe_range_fallback_respects_max_bytes_consumed(monkeypatch):
     assert stream_resp.closed is True
 
 
-def test_probe_range_fallback_hard_cap_when_signature_never_completes(monkeypatch):
+def test_probe_range_fallback_rejects_when_max_bytes_too_small(monkeypatch):
     camera_repo = InMemoryCameraRepository()
     check_repo = InMemoryCameraImageCheckRepository()
     camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041")])
@@ -307,20 +307,19 @@ def test_probe_range_fallback_hard_cap_when_signature_never_completes(monkeypatc
     stream_resp = _FakeStreamResponse(
         206,
         {"content-type": "image/jpeg", "content-range": "bytes 0-2/999999"},
-        [b"a"] * 20,
+        [b"\xff\xd8\xff", b"X" * 100],
         consumed,
     )
     _install_stream_mock(monkeypatch, head_response=head, stream_response=stream_resp)
 
-    # max_bytes smaller than signature length forces cap path.
     svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0, max_bytes=2)
     svc.run_once()
     check = check_repo.get_by_camera_id("dgtcam:161041")
     assert check.status == "unavailable"
-    assert check.errorCode == "range_too_large"
-    assert svc.last_probe_bytes_read == 2
-    # 2 one-byte chunks accepted + 1 chunk that triggered cap.
-    assert consumed["chunks"] == 3
+    assert check.errorCode == "max_bytes_too_small"
+    assert svc.last_probe_bytes_read == 0
+    assert consumed["bytes"] == 0
+    assert consumed["chunks"] == 0
     assert stream_resp.closed is True
 
 
@@ -486,3 +485,92 @@ def test_probe_range_fallback_rejects_content_range_not_matching_requested(monke
         assert check.status == "unavailable", content_range
         assert check.errorCode == "invalid_content_range", content_range
         assert consumed["bytes"] == 0, content_range
+
+
+def test_probe_range_fallback_max_bytes_3_reads_only_signature(monkeypatch):
+    camera_repo = InMemoryCameraRepository()
+    check_repo = InMemoryCameraImageCheckRepository()
+    camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041")])
+
+    head = httpx.Response(405)
+    consumed = {"chunks": 0, "bytes": 0}
+    stream_resp = _FakeStreamResponse(
+        206,
+        {"content-type": "image/jpeg", "content-range": "bytes 0-2/999999"},
+        [b"\xff\xd8\xff", b"MORE"],
+        consumed,
+    )
+    _install_stream_mock(monkeypatch, head_response=head, stream_response=stream_resp)
+
+    svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0, max_bytes=3)
+    svc.run_once()
+    check = check_repo.get_by_camera_id("dgtcam:161041")
+    assert check.status == "available"
+    assert svc.last_probe_bytes_read == 3
+    assert consumed["bytes"] == 3
+    assert consumed["chunks"] == 1
+    assert stream_resp.closed is True
+
+
+def test_probe_range_fallback_invalid_signature_reads_minimal_and_closes(monkeypatch):
+    camera_repo = InMemoryCameraRepository()
+    check_repo = InMemoryCameraImageCheckRepository()
+    camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041")])
+
+    head = httpx.Response(405)
+    consumed = {"chunks": 0, "bytes": 0}
+    stream_resp = _FakeStreamResponse(
+        206,
+        {"content-type": "image/jpeg", "content-range": "bytes 0-2/999999"},
+        [b"GIF89a", b"MORE"],
+        consumed,
+    )
+    _install_stream_mock(monkeypatch, head_response=head, stream_response=stream_resp)
+
+    svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0, max_bytes=4096)
+    svc.run_once()
+    check = check_repo.get_by_camera_id("dgtcam:161041")
+    assert check.status == "unavailable"
+    assert check.errorCode == "invalid_signature"
+    assert svc.last_probe_bytes_read == 3
+    assert consumed["bytes"] == 3
+    assert stream_resp.closed is True
+
+
+def test_probe_lease_ttl_accounts_for_head_and_range_fallback(monkeypatch):
+    camera_repo = InMemoryCameraRepository()
+    check_repo = InMemoryCameraImageCheckRepository()
+    source_ids = [str(i) for i in range(10)]
+    for sid in source_ids:
+        camera_repo.upsert_cameras("dgt_cameras_v37", [_cam(sid)])
+
+    head = httpx.Response(405)
+    consumed = {"chunks": 0, "bytes": 0}
+    stream_resp = _FakeStreamResponse(206, {"content-type": "image/jpeg", "content-range": "bytes 0-2/100"}, [b"\xff\xd8\xff"], consumed)
+    _install_stream_mock(monkeypatch, head_response=head, stream_response=stream_resp)
+
+    captured: dict[str, object] = {}
+
+    class _Lock:
+        def acquire(self, *, owner: str, ttl_seconds: int) -> bool:
+            captured["owner"] = owner
+            captured["ttl_seconds"] = ttl_seconds
+            return True
+        def release(self, *, owner: str) -> None:
+            captured["released_owner"] = owner
+
+    svc = CameraImageProbeService(
+        camera_repo=camera_repo,
+        check_repo=check_repo,
+        source_ids=source_ids,
+        pause_ms=500,
+        timeout_seconds=8.0,
+        execution_lock=_Lock(),
+    )
+    svc.run_once()
+
+    ttl = int(captured["ttl_seconds"])
+    # per camera worst case: 2*timeouts (HEAD+Range) + pause + overhead = 21.5s
+    # 10 cameras => 215 + 30 margin = 245s (minimum 120s)
+    assert ttl == 245
+    assert captured["released_owner"] == captured["owner"]
