@@ -1,0 +1,44 @@
+name: D2 Camera Image Probe
+
+on:
+  schedule:
+    - cron: "*/30 * * * *" # UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: d2-camera-image-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    name: Probe once (disabled mode)
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: apps/api
+    env:
+      APP_ENV: production
+      LOG_LEVEL: INFO
+      DGT_CAMERA_IMAGE_PROBE_ENABLED: "false"
+      DGT_CAMERA_IMAGE_FINGERPRINT_ENABLED: "false"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e .
+
+      - name: Run D2 probe once (disabled)
+        run: python -m nomecontroles_api.camera_image_probe --once
