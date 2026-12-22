@@ -318,7 +318,10 @@ class CameraImageProbeService:
                             continue
                         if bytes_read + len(chunk) > self.fingerprint_max_bytes:
                             too_large = True
-                            # do not hash/store this over-cap chunk
+                            # Validate signature if needed, but do not hash/store over-cap bytes.
+                            if len(prefix) < len(JPEG_SOI):
+                                need = len(JPEG_SOI) - len(prefix)
+                                prefix.extend(chunk[:need])
                             break
                         bytes_read += len(chunk)
                         if len(prefix) < len(JPEG_SOI):
