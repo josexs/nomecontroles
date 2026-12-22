@@ -292,34 +292,40 @@ class CameraImageProbeService:
                 if 300 <= status_code < 400:
                     d2_error = "redirect"
                     fp_error = "not_available"
+                    self.last_probe_bytes_read = 0
                 elif status_code != 200:
                     d2_error = f"http_{status_code}" if status_code >= 400 else "unexpected_status"
                     fp_error = "not_available"
+                    self.last_probe_bytes_read = 0
                 elif not ct.startswith("image/"):
                     d2_error = "invalid_content_type"
                     fp_error = "not_available"
+                    self.last_probe_bytes_read = 0
                 elif content_length is not None and content_length > self.fingerprint_max_bytes:
                     # D2: image URL responded 200 with image content-type; availability is OK.
                     # D3a: cannot fingerprint within cap (do not download body).
                     d2_error = None
                     fp_error = "content_too_large"
+                    self.last_probe_bytes_read = 0
                 else:
                     # Read bounded body, validate JPEG signature, compute SHA-256 incrementally.
                     hasher = hashlib.sha256()
                     prefix = bytearray()
+                    tail = b""
                     too_large = False
                     for chunk in g.iter_bytes(chunk_size=8192):
                         if not chunk:
                             continue
                         if bytes_read + len(chunk) > self.fingerprint_max_bytes:
                             too_large = True
-                            # do not hash/store this chunk
+                            # do not hash/store this over-cap chunk
                             break
                         bytes_read += len(chunk)
                         if len(prefix) < len(JPEG_SOI):
                             need = len(JPEG_SOI) - len(prefix)
                             prefix.extend(chunk[:need])
                         hasher.update(chunk)
+                        tail = (tail + chunk)[-2:]
                     self.last_probe_bytes_read = bytes_read
 
                     if too_large:
@@ -334,6 +340,10 @@ class CameraImageProbeService:
                         d2_error = "invalid_signature"
                         fp_error = "not_available"
                     elif content_length is not None and bytes_read < content_length:
+                        d2_error = "incomplete_body"
+                        fp_error = "not_available"
+                    elif content_length is None and tail != b"\xff\xd9":
+                        # Without Content-Length we require JPEG EOI to avoid persisting truncated bytes.
                         d2_error = "incomplete_body"
                         fp_error = "not_available"
                     else:
