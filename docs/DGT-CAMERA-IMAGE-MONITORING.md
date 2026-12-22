@@ -5,11 +5,11 @@
 ## Referencias
 
 - PR D2 (disponibilidad, mergeada): #40 — merge commit `3551d6b8118be5bc3da7730b9d793480188dd6f1` (`feat: add lightweight DGT camera availability monitoring`).
-- PR D3a (fingerprint piloto, mergeada): #42 — merge commit `3f98b98d0e8a7c129c9fc2e46c624312ba3c6dd5` (`feat(cameras): add D3a image fingerprint pilot (#42)`).
-- PR doc técnica D2/D3a (mergeada): #43 — merge commit `39a3d21f8c785438a32b61289fe33af28c0c6506` (`docs(cameras): document D2/D3a monitoring state`).
-- PR CLI one-shot D2 (mergeada): #44 — merge commit `9c5e8fb289e80e4202e4bd58a83d36d00b1f2bd5` (`feat(cameras): add one-shot D2 camera probe command (#44)`).
-- PR workflow GitHub Actions scheduler (mergeada): #45 — merge commit `ea117eeb57ecbd99a8e7a5dbe65406b85a471820` (`feat(cameras): add scheduled D2 probe workflow (#45)`).
-- PR wiring mínimo Mongo D2 (mergeada): #46 — merge commit `05dd884219873afa57bde1064453b6916eab4dc5` (`feat(cameras): add minimal D2 probe wiring (#46)`).
+- PR D3a (fingerprint piloto, mergeada): #42 — merge commit `3f98b98d0e8a7c129c9fc2e46c624312ba3c6dd5` (`feat(cameras): add D3a image fingerprint pilot`).
+- PR doc técnica D2/D3a (mergeada): #43 — merge commit `39a3d21c6e01f957b7101aea63aaa8a79197f3e6` (`docs(cameras): close out D2/D3a image monitoring`).
+- PR CLI one-shot D2 (mergeada): #44 — merge commit `9c5e8fb289e80e4202e4bd58a83d36d00b1f2bd5` (`feat(cameras): add one-shot D2 camera probe command`).
+- PR workflow GitHub Actions scheduler (mergeada): #45 — merge commit `ea117eeb57ecbd99a8e7a5dbe65406b85a471820` (`feat(cameras): add scheduled D2 probe workflow`).
+- PR wiring mínimo Mongo D2 (mergeada): #46 — merge commit `05dd884219873afa57bde1064453b6916eab4dc5` (`feat(cameras): add minimal D2 probe wiring`).
 - Validación local cierre D3a (histórica): worktree aislado sobre `origin/master@3f98b98` (sin cambios de código/config, sin DGT real, sin DB prod).
 - Base de este cierre documental: `origin/master@05dd884219873afa57bde1064453b6916eab4dc5` (inspección READ-ONLY).
 
@@ -113,7 +113,9 @@ Cobertura verificada (tests/mocks): D2 activo con D3a off; D3a on; primer finger
 
 - `DGT_CAMERA_IMAGE_PROBE_ENABLED=false` (default y valor forzado en workflow).
 - `DGT_CAMERA_IMAGE_FINGERPRINT_ENABLED=false` (default y valor forzado en workflow).
-- No hay secrets Mongo en el workflow. No hay activación D2/D3a en Render/PRO/Atlas/GitHub Actions.
+- **GitHub Actions (inspeccionado en repo):** workflow con flags forzados a `false` y sin secrets Mongo configurados en el YAML.
+- **Render/PRO:** no se realizó activación D2/D3a en el alcance de estas fases; no se hizo inspección externa reciente de su configuración en esta investigación.
+- **Atlas:** no se consultó ni modificó su configuración/red/roles durante B1 (solo documentación/código local).
 
 ### Resultado investigación B1
 
@@ -128,7 +130,9 @@ Cobertura verificada (tests/mocks): D2 activo con D3a off; D3a on; primer finger
 
 ### Alternativa restante (no automática)
 
-- Ejecución **manual puntual** desde una máquina con IP ya autorizada en Atlas, únicamente con autorización expresa, usando el CLI one-shot y configuración autorizada. No constituye monitorización continua ni scheduler automático.
+- Ejecución **manual puntual** del CLI one-shot **solo para D2** (no D3a), desde una máquina con IP ya autorizada en Atlas, únicamente con autorización expresa. No constituye monitorización continua ni scheduler automático.
+- Condiciones explícitas para esa ejecución manual (si se autoriza): `DGT_CAMERA_IMAGE_PROBE_ENABLED=true`, `DGT_CAMERA_IMAGE_FINGERPRINT_ENABLED=false`, máquina con IP ya autorizada en Atlas, y autorización expresa antes de ejecutar.
+- El CLI one-shot actual rechaza D3a (`DGT_CAMERA_IMAGE_FINGERPRINT_ENABLED=true` => error de configuración exit 2); por tanto no permite ejecutar D3a.
 
 ### Condiciones para reabrir
 
