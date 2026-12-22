@@ -2,6 +2,7 @@ export type CameraZoneId =
   | "navacerrada-puerto"
   | "cotos-puerto"
   | "navacerrada-accesos"
+  | "accesos-segovia-cl601"
   | "navacerrada-cotos";
 
 type CameraLike = { sourceId?: string | null } | null | undefined;
@@ -24,6 +25,7 @@ const NAVACERRADA_ACCESOS_SOURCE_IDS = [
   "169708",
   "169709",
 ] as const;
+const ACCESOS_SEGOVIA_CL601_SOURCE_IDS = ["163995"] as const;
 
 const NAVACERRADA_COTOS_SOURCE_IDS = Array.from(
   new Set<string>([
@@ -48,9 +50,17 @@ export const CAMERA_ZONES: readonly CameraZone[] = [
   },
   {
     id: "navacerrada-accesos",
-    label: "Accesos a Navacerrada",
-    description: "Cámaras de accesos y conexiones al entorno de Navacerrada y Cotos.",
+    label: "Accesos vertiente madrileña (M-601/M-614)",
+    description:
+      "Cámaras de accesos y conexiones por la vertiente madrileña (M-601/M-614). No son cámaras del puerto.",
     sourceIds: NAVACERRADA_ACCESOS_SOURCE_IDS,
+  },
+  {
+    id: "accesos-segovia-cl601",
+    label: "Acceso vertiente segoviana (CL-601)",
+    description:
+      "Cámara candidata de acceso en CL-601; no es una cámara del puerto y no confirma condiciones en Navacerrada/Cotos.",
+    sourceIds: ACCESOS_SEGOVIA_CL601_SOURCE_IDS,
   },
   {
     id: "navacerrada-cotos",
