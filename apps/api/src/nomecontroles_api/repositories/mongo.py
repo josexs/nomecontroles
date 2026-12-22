@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from pymongo import ASCENDING, DESCENDING, MongoClient, GEOSPHERE
-from pymongo.collection import Collection
+from pymongo.collection import Collection, ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from nomecontroles_api.domain.models import (
@@ -21,6 +21,10 @@ from nomecontroles_api.repositories.merge import merge_incident_docs
 def _updatable_doc(doc: dict[str, Any]) -> dict[str, Any]:
     """Update payload: everything except identity keys (covered by the filter)."""
     return {k: v for k, v in doc.items() if k not in ("_id", "id", "sourceId")}
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 def _dt(value: Any) -> Optional[datetime]:
@@ -604,3 +608,53 @@ class MongoCameraImageCheckRepository:
             item = _camera_image_check_from_doc(doc)
             out[item.cameraId] = item
         return out
+
+
+class MongoProbeExecutionLock:
+    """Distributed lease lock for singleton scheduler execution.
+
+    Uses atomic find_one_and_update on `scheduler_locks`. No external infra.
+    """
+
+    def __init__(self, db, *, name: str = "camera_image_probe"):
+        self.col: Collection = db["scheduler_locks"]
+        self.name = name
+
+    def ensure_indexes(self) -> None:
+        self.col.create_index([("name", ASCENDING)], unique=True)
+
+    def acquire(self, *, owner: str, ttl_seconds: int) -> bool:
+        now = _utcnow()
+        expires_at = now + timedelta(seconds=max(30, int(ttl_seconds)))
+        doc = self.col.find_one_and_update(
+            {
+                "name": self.name,
+                "$or": [
+                    {"expiresAt": {"$lte": now}},
+                    {"owner": owner},
+                    {"expiresAt": {"$exists": False}},
+                ],
+            },
+            {"$set": {"name": self.name, "owner": owner, "acquiredAt": now, "expiresAt": expires_at}},
+            upsert=False,
+            return_document=ReturnDocument.AFTER,
+        )
+        if doc is not None:
+            return doc.get("owner") == owner
+        # First insert attempt (no existing doc). Handle race safely.
+        try:
+            self.col.insert_one({"name": self.name, "owner": owner, "acquiredAt": now, "expiresAt": expires_at})
+            return True
+        except DuplicateKeyError:
+            # Someone else created it; retry once.
+            doc = self.col.find_one_and_update(
+                {"name": self.name, "$or": [{"expiresAt": {"$lte": now}}, {"owner": owner}]},
+                {"$set": {"name": self.name, "owner": owner, "acquiredAt": now, "expiresAt": expires_at}},
+                upsert=False,
+                return_document=ReturnDocument.AFTER,
+            )
+            return bool(doc and doc.get("owner") == owner)
+
+    def release(self, *, owner: str) -> None:
+        now = _utcnow()
+        self.col.update_one({"name": self.name, "owner": owner}, {"$set": {"expiresAt": now, "releasedAt": now}})

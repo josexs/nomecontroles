@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 import httpx
 
-from nomecontroles_api.domain.models import Camera, CameraImageCheck, GeoJSONGeometry, SourceRef
+from nomecontroles_api.domain.models import Camera, GeoJSONGeometry, SourceRef
 from nomecontroles_api.repositories.memory import InMemoryCameraImageCheckRepository, InMemoryCameraRepository
 from nomecontroles_api.services.camera_image_probe import CameraImageProbeService, classify_probe, is_allowed_dgt_image_url
 
@@ -29,6 +30,60 @@ def _cam(source_id: str, image_url: str | None = "https://etraffic.dgt.es/camara
     )
 
 
+class _FakeStreamResponse:
+    def __init__(self, status_code: int, headers: dict[str, str], chunks: list[bytes], consumed: dict[str, int], *, fail_after: int | None = None):
+        self.status_code = status_code
+        self.headers = headers
+        self._chunks = chunks
+        self._consumed = consumed
+        self._fail_after = fail_after
+        self.closed = False
+
+    def iter_bytes(self, chunk_size: int = 256):
+        for i, chunk in enumerate(self._chunks):
+            if self._fail_after is not None and i >= self._fail_after:
+                raise httpx.ReadTimeout("timeout during read")
+            self._consumed["chunks"] += 1
+            self._consumed["bytes"] += len(chunk)
+            yield chunk
+        if self._fail_after is not None and len(self._chunks) == 0:
+            raise httpx.ReadTimeout("timeout during read")
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def _install_stream_mock(monkeypatch, *, head_response: httpx.Response, stream_response: _FakeStreamResponse):
+    real_client = httpx.Client
+
+    class _Client:
+        def __init__(self, *a, **k):
+            self._c = real_client(transport=httpx.MockTransport(lambda req: head_response), **{**k, "follow_redirects": False})
+            self.last_stream_response = stream_response
+
+        def __enter__(self):
+            self._c.__enter__()
+            return self
+
+        def __exit__(self, *a):
+            return self._c.__exit__(*a)
+
+        def request(self, method, url, **kw):
+            return self._c.request(method, url, **kw)
+
+        @contextmanager
+        def stream(self, method, url, **kw):
+            # No real HTTP call; return controlled response.
+            assert method == "GET"
+            try:
+                yield stream_response
+            finally:
+                stream_response.close()
+
+    monkeypatch.setattr(httpx, "Client", _Client)
+    return _Client
+
+
 def test_allowlist_accepts_only_dgt_https():
     assert is_allowed_dgt_image_url("https://etraffic.dgt.es/camarasEtraffic/161041.jpg")
     assert not is_allowed_dgt_image_url("http://etraffic.dgt.es/camarasEtraffic/161041.jpg")
@@ -45,32 +100,19 @@ def test_classify_probe():
     assert classify_probe(None, None, error="Timeout") == "unavailable"
 
 
-def test_probe_head_success_and_persists_result():
+def test_probe_head_success_and_persists_result(monkeypatch):
     camera_repo = InMemoryCameraRepository()
     check_repo = InMemoryCameraImageCheckRepository()
     camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041")])
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.method == "HEAD"
-        assert request.url.host == "etraffic.dgt.es"
-        return httpx.Response(200, headers={"content-type": "image/jpeg", "content-length": "123", "last-modified": "Mon, 21 Dec 2026 11:56:43 GMT"})
+    head = httpx.Response(200, headers={"content-type": "image/jpeg", "content-length": "123", "last-modified": "Mon, 21 Dec 2026 11:56:43 GMT"})
+    # stream should never be used
+    consumed = {"chunks": 0, "bytes": 0}
+    stream_resp = _FakeStreamResponse(206, {"content-type": "image/jpeg"}, [b"\xff\xd8\xff"], consumed)
+    _install_stream_mock(monkeypatch, head_response=head, stream_response=stream_resp)
 
-    transport = httpx.MockTransport(handler)
     svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0)
-    real_client = httpx.Client
-
-    class _Client:
-        def __init__(self, *a, **k):
-            self._c = real_client(transport=transport, **{**k, "follow_redirects": False})
-        def __enter__(self): return self._c.__enter__()
-        def __exit__(self, *a): return self._c.__exit__(*a)
-
-    orig = httpx.Client
-    httpx.Client = _Client  # type: ignore[assignment]
-    try:
-        out = svc.run_once()
-    finally:
-        httpx.Client = orig  # type: ignore[assignment]
+    out = svc.run_once()
 
     assert out["checked"] == 1
     check = check_repo.get_by_camera_id("dgtcam:161041")
@@ -80,99 +122,307 @@ def test_probe_head_success_and_persists_result():
     assert check.httpStatus == 200
     assert check.contentType == "image/jpeg"
     assert check.errorCode is None
+    assert consumed["bytes"] == 0
 
 
-def test_probe_redirect_is_not_available_and_not_followed():
+def test_probe_redirect_is_not_available_and_not_followed(monkeypatch):
     camera_repo = InMemoryCameraRepository()
     check_repo = InMemoryCameraImageCheckRepository()
     camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041")])
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(302, headers={"location": "https://evil.example/img.jpg"})
+    head = httpx.Response(302, headers={"location": "https://evil.example/img.jpg"})
+    consumed = {"chunks": 0, "bytes": 0}
+    stream_resp = _FakeStreamResponse(206, {}, [b"x" * 100], consumed)
+    _install_stream_mock(monkeypatch, head_response=head, stream_response=stream_resp)
 
     svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0)
-    real_client = httpx.Client
-    class _Client:
-        def __init__(self, *a, **k):
-            self._c = real_client(transport=httpx.MockTransport(handler), **{**k, "follow_redirects": False})
-        def __enter__(self): return self._c.__enter__()
-        def __exit__(self, *a): return self._c.__exit__(*a)
-    orig = httpx.Client
-    httpx.Client = _Client  # type: ignore[assignment]
-    try:
-        svc.run_once()
-    finally:
-        httpx.Client = orig  # type: ignore[assignment]
+    svc.run_once()
 
     check = check_repo.get_by_camera_id("dgtcam:161041")
     assert check is not None
     assert check.status == "unavailable"
     assert check.errorCode == "redirect"
+    assert consumed["bytes"] == 0
 
 
-def test_probe_fallback_range_get_does_not_download_full_body():
+def test_probe_range_fallback_206_valid_jpeg_signature_consumes_only_prefix(monkeypatch):
     camera_repo = InMemoryCameraRepository()
     check_repo = InMemoryCameraImageCheckRepository()
     camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041")])
 
-    body = b"\xff\xd8\xff" + (b"a" * 1024 * 1024)  # 1MB+ body
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.method == "HEAD":
-            return httpx.Response(405)
-        assert request.method == "GET"
-        assert request.headers.get("range") == "bytes=0-2"
-        return httpx.Response(206, headers={"content-type": "image/jpeg", "content-length": str(len(body))}, content=body)
+    head = httpx.Response(405)
+    consumed = {"chunks": 0, "bytes": 0}
+    # First chunk contains JPEG SOI + extra bytes; remaining chunks must NOT be consumed.
+    stream_resp = _FakeStreamResponse(
+        206,
+        {"content-type": "image/jpeg", "content-range": "bytes 0-2/999999", "content-length": "999999"},
+        [b"\xff\xd8\xff" + b"X" * 1021, b"Y" * 4096, b"Z" * 4096],
+        consumed,
+    )
+    _install_stream_mock(monkeypatch, head_response=head, stream_response=stream_resp)
 
     svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0, max_bytes=4096)
-    real_client = httpx.Client
-    class _Client:
-        def __init__(self, *a, **k):
-            self._c = real_client(transport=httpx.MockTransport(handler), **{**k, "follow_redirects": False})
-        def __enter__(self): return self._c.__enter__()
-        def __exit__(self, *a): return self._c.__exit__(*a)
-    orig = httpx.Client
-    httpx.Client = _Client  # type: ignore[assignment]
-    try:
-        out = svc.run_once()
-    finally:
-        httpx.Client = orig  # type: ignore[assignment]
+    out = svc.run_once()
 
     check = check_repo.get_by_camera_id("dgtcam:161041")
+    assert out["checked"] == 1
     assert check is not None
     assert check.status == "available"
     assert check.checkMethod == "range_get"
-    # The service capped reads (max_bytes=4096) and broke early; it did not buffer the full 1MB.
-    # (We assert behavior via config/contract; transport served content but service stopped reading.)
-    assert out["checked"] == 1
+    assert check.httpStatus == 206
+    assert check.errorCode is None
+    # App consumed only the first yielded chunk (enough to confirm signature) and stopped.
+    assert consumed["chunks"] == 1
+    assert consumed["bytes"] == 1024
+    assert stream_resp.closed is True
 
 
-def test_probe_skips_non_allowlisted_url():
+def test_probe_range_fallback_200_ignored_range_does_not_consume_body(monkeypatch):
+    camera_repo = InMemoryCameraRepository()
+    check_repo = InMemoryCameraImageCheckRepository()
+    camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041")])
+
+    head = httpx.Response(405)
+    consumed = {"chunks": 0, "bytes": 0}
+    stream_resp = _FakeStreamResponse(
+        200,
+        {"content-type": "image/jpeg", "content-length": "999999"},
+        [b"\xff\xd8\xff" + b"A" * 4096] * 100,
+        consumed,
+    )
+    _install_stream_mock(monkeypatch, head_response=head, stream_response=stream_resp)
+
+    svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0, max_bytes=4096)
+    svc.run_once()
+
+    check = check_repo.get_by_camera_id("dgtcam:161041")
+    assert check is not None
+    assert check.status == "unavailable"
+    assert check.checkMethod == "range_get"
+    assert check.httpStatus == 200
+    assert check.errorCode == "range_not_honored"
+    assert consumed["chunks"] == 0
+    assert consumed["bytes"] == 0
+    assert stream_resp.closed is True
+
+
+def test_probe_range_fallback_206_invalid_signature(monkeypatch):
+    camera_repo = InMemoryCameraRepository()
+    check_repo = InMemoryCameraImageCheckRepository()
+    camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041")])
+
+    head = httpx.Response(405)
+    consumed = {"chunks": 0, "bytes": 0}
+    stream_resp = _FakeStreamResponse(206, {"content-type": "image/jpeg", "content-range": "bytes 0-2/100"}, [b"GIF89a"], consumed)
+    _install_stream_mock(monkeypatch, head_response=head, stream_response=stream_resp)
+
+    svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0)
+    svc.run_once()
+    check = check_repo.get_by_camera_id("dgtcam:161041")
+    assert check.status == "unavailable"
+    assert check.errorCode == "invalid_signature"
+
+
+def test_probe_range_fallback_206_missing_content_range(monkeypatch):
+    camera_repo = InMemoryCameraRepository()
+    check_repo = InMemoryCameraImageCheckRepository()
+    camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041")])
+
+    head = httpx.Response(405)
+    consumed = {"chunks": 0, "bytes": 0}
+    stream_resp = _FakeStreamResponse(206, {"content-type": "image/jpeg"}, [b"\xff\xd8\xff"], consumed)
+    _install_stream_mock(monkeypatch, head_response=head, stream_response=stream_resp)
+
+    svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0)
+    svc.run_once()
+    check = check_repo.get_by_camera_id("dgtcam:161041")
+    assert check.status == "unavailable"
+    assert check.errorCode == "invalid_content_range"
+    assert consumed["bytes"] == 0
+
+
+def test_probe_range_fallback_206_invalid_content_type(monkeypatch):
+    camera_repo = InMemoryCameraRepository()
+    check_repo = InMemoryCameraImageCheckRepository()
+    camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041")])
+
+    head = httpx.Response(405)
+    consumed = {"chunks": 0, "bytes": 0}
+    stream_resp = _FakeStreamResponse(206, {"content-type": "text/html", "content-range": "bytes 0-2/100"}, [b"\xff\xd8\xff"], consumed)
+    _install_stream_mock(monkeypatch, head_response=head, stream_response=stream_resp)
+
+    svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0)
+    svc.run_once()
+    check = check_repo.get_by_camera_id("dgtcam:161041")
+    assert check.status == "unavailable"
+    assert check.errorCode == "invalid_content_type"
+
+
+def test_probe_range_fallback_respects_max_bytes_consumed(monkeypatch):
+    camera_repo = InMemoryCameraRepository()
+    check_repo = InMemoryCameraImageCheckRepository()
+    camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041")])
+
+    head = httpx.Response(405)
+    consumed = {"chunks": 0, "bytes": 0}
+    # No JPEG signature; service reads only what's needed to decide (3 bytes for signature) and stops.
+    stream_resp = _FakeStreamResponse(
+        206,
+        {"content-type": "image/jpeg", "content-range": "bytes 0-2/999999"},
+        [b"a"] * 20,  # 20 one-byte chunks available
+        consumed,
+    )
+    _install_stream_mock(monkeypatch, head_response=head, stream_response=stream_resp)
+
+    svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0, max_bytes=5)
+    svc.run_once()
+    check = check_repo.get_by_camera_id("dgtcam:161041")
+    assert check.status == "unavailable"
+    assert check.errorCode == "invalid_signature"
+    # App consumed only 3 bytes (enough to evaluate JPEG signature), never the full body.
+    assert svc.last_probe_bytes_read == 3
+    assert consumed["chunks"] == 3
+    assert stream_resp.closed is True
+
+
+def test_probe_range_fallback_hard_cap_when_signature_never_completes(monkeypatch):
+    camera_repo = InMemoryCameraRepository()
+    check_repo = InMemoryCameraImageCheckRepository()
+    camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041")])
+
+    head = httpx.Response(405)
+    consumed = {"chunks": 0, "bytes": 0}
+    stream_resp = _FakeStreamResponse(
+        206,
+        {"content-type": "image/jpeg", "content-range": "bytes 0-1/999999"},
+        [b"a"] * 20,
+        consumed,
+    )
+    _install_stream_mock(monkeypatch, head_response=head, stream_response=stream_resp)
+
+    # max_bytes smaller than signature length forces cap path.
+    svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0, max_bytes=2)
+    svc.run_once()
+    check = check_repo.get_by_camera_id("dgtcam:161041")
+    assert check.status == "unavailable"
+    assert check.errorCode == "range_too_large"
+    assert svc.last_probe_bytes_read == 2
+    assert consumed["chunks"] == 3  # 2 accepted + 1 that hit cap
+    assert stream_resp.closed is True
+
+
+def test_probe_skips_non_allowlisted_url(monkeypatch):
     camera_repo = InMemoryCameraRepository()
     check_repo = InMemoryCameraImageCheckRepository()
     camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041", image_url="https://evil.example/x.jpg")])
 
     called = {"n": 0}
-    def handler(request: httpx.Request) -> httpx.Response:
-        called["n"] += 1
-        return httpx.Response(200)
 
-    svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0)
-    real_client = httpx.Client
     class _Client:
         def __init__(self, *a, **k):
-            self._c = real_client(transport=httpx.MockTransport(handler), **{**k, "follow_redirects": False})
-        def __enter__(self): return self._c.__enter__()
-        def __exit__(self, *a): return self._c.__exit__(*a)
-    orig = httpx.Client
-    httpx.Client = _Client  # type: ignore[assignment]
-    try:
-        svc.run_once()
-    finally:
-        httpx.Client = orig  # type: ignore[assignment]
+            called["n"] += 1
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def request(self, *a, **k):
+            called["n"] += 100
+            raise AssertionError("should not be called")
+        @contextmanager
+        def stream(self, *a, **k):
+            called["n"] += 100
+            raise AssertionError("should not be called")
+            yield
 
-    assert called["n"] == 0
+    monkeypatch.setattr(httpx, "Client", _Client)
+    svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0)
+    svc.run_once()
+
+    assert called["n"] == 1  # client constructed but no request made
     check = check_repo.get_by_camera_id("dgtcam:161041")
     assert check is not None
     assert check.status == "unavailable"
     assert check.errorCode == "url_not_allowed"
+
+
+def test_probe_range_fallback_timeout_during_read(monkeypatch):
+    camera_repo = InMemoryCameraRepository()
+    check_repo = InMemoryCameraImageCheckRepository()
+    camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041")])
+
+    head = httpx.Response(405)
+    consumed = {"chunks": 0, "bytes": 0}
+    stream_resp = _FakeStreamResponse(
+        206,
+        {"content-type": "image/jpeg", "content-range": "bytes 0-2/100"},
+        [b"\xff"],
+        consumed,
+        fail_after=0,
+    )
+    _install_stream_mock(monkeypatch, head_response=head, stream_response=stream_resp)
+
+    svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0)
+    svc.run_once()
+    check = check_repo.get_by_camera_id("dgtcam:161041")
+    assert check.status == "unavailable"
+    assert check.checkMethod == "range_get"
+    assert check.errorCode == "ReadTimeout"
+
+
+def test_probe_range_fallback_empty_body_invalid_signature(monkeypatch):
+    camera_repo = InMemoryCameraRepository()
+    check_repo = InMemoryCameraImageCheckRepository()
+    camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041")])
+
+    head = httpx.Response(405)
+    consumed = {"chunks": 0, "bytes": 0}
+    stream_resp = _FakeStreamResponse(206, {"content-type": "image/jpeg", "content-range": "bytes 0-2/0"}, [], consumed)
+    _install_stream_mock(monkeypatch, head_response=head, stream_response=stream_resp)
+
+    svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0)
+    svc.run_once()
+    check = check_repo.get_by_camera_id("dgtcam:161041")
+    assert check.status == "unavailable"
+    assert check.errorCode == "invalid_signature"
+
+
+def test_distributed_lock_prevents_concurrent_run(monkeypatch):
+    camera_repo = InMemoryCameraRepository()
+    check_repo = InMemoryCameraImageCheckRepository()
+    camera_repo.upsert_cameras("dgt_cameras_v37", [_cam("161041")])
+
+    head = httpx.Response(200, headers={"content-type": "image/jpeg"})
+    consumed = {"chunks": 0, "bytes": 0}
+    stream_resp = _FakeStreamResponse(206, {}, [], consumed)
+    _install_stream_mock(monkeypatch, head_response=head, stream_response=stream_resp)
+
+    class _Lock:
+        def __init__(self): self.acquired = 0
+        def acquire(self, *, owner: str, ttl_seconds: int) -> bool:
+            self.acquired += 1
+            return False
+        def release(self, *, owner: str) -> None:
+            raise AssertionError("should not release")
+
+    lock = _Lock()
+    svc = CameraImageProbeService(camera_repo=camera_repo, check_repo=check_repo, source_ids=["161041"], pause_ms=0, execution_lock=lock)
+    out = svc.run_once()
+    assert out["reason_already_running"] == 1
+    assert out["checked"] == 0
+    assert check_repo.get_by_camera_id("dgtcam:161041") is None
+
+
+def test_mongo_probe_execution_lock_acquire_release_and_ttl(monkeypatch):
+    from mongomock import MongoClient
+    from nomecontroles_api.repositories.mongo import MongoProbeExecutionLock
+
+    db = MongoClient().db
+    lock = MongoProbeExecutionLock(db, name="camera_image_probe")
+    lock.ensure_indexes()
+
+    assert lock.acquire(owner="a", ttl_seconds=60) is True
+    # same owner can refresh
+    assert lock.acquire(owner="a", ttl_seconds=60) is True
+    # different owner blocked while lease active
+    assert lock.acquire(owner="b", ttl_seconds=60) is False
+
+    lock.release(owner="a")
+    assert lock.acquire(owner="b", ttl_seconds=60) is True

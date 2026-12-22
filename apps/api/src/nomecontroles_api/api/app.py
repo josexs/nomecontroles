@@ -236,6 +236,7 @@ def build_services(app_settings: Settings) -> Services:
     if app_settings.mongodb_uri:
         from nomecontroles_api.repositories.mongo import (
             MongoCameraImageCheckRepository,
+    MongoProbeExecutionLock,
     MongoCameraRepository,
             MongoIncidentRepository,
             MongoIngestionRunRepository,
@@ -320,8 +321,11 @@ def build_services(app_settings: Settings) -> Services:
         if mongo_client is not None:
             camera_image_check_repo = MongoCameraImageCheckRepository(db)
             camera_image_check_repo.ensure_indexes()
+            probe_execution_lock = MongoProbeExecutionLock(db)
+            probe_execution_lock.ensure_indexes()
         else:
             camera_image_check_repo = InMemoryCameraImageCheckRepository()
+            probe_execution_lock = None
         camera_image_probe = CameraImageProbeService(
             camera_repo=camera_repo,
             check_repo=camera_image_check_repo,
@@ -330,6 +334,7 @@ def build_services(app_settings: Settings) -> Services:
             pause_ms=app_settings.dgt_camera_image_probe_pause_ms,
             stale_after_seconds=app_settings.dgt_camera_image_probe_stale_after_seconds,
             source_ids=[s.strip() for s in app_settings.dgt_camera_image_probe_source_ids.split(",") if s.strip()],
+            execution_lock=probe_execution_lock,
         )
         radar_adapter = DGTRadarAdapter(
             url=app_settings.dgt_radars_url,

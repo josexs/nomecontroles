@@ -4,8 +4,9 @@ import asyncio
 import logging
 import threading
 import time
+import uuid
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Optional, Protocol
 from urllib.parse import urlparse
 
 import httpx
@@ -17,6 +18,34 @@ from nomecontroles_api.repositories.base import CameraImageCheckRepository, Came
 logger = logging.getLogger(__name__)
 
 SOURCE_KEY = "dgt_cameras_v37"
+JPEG_SOI = b"\xff\xd8\xff"
+
+
+class ProbeExecutionLock(Protocol):
+    def acquire(self, *, owner: str, ttl_seconds: int) -> bool: ...
+    def release(self, *, owner: str) -> None: ...
+
+
+class InMemoryProbeExecutionLock:
+    """Process-local lock (used for in-memory backend / tests)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._owner: str | None = None
+
+    def acquire(self, *, owner: str, ttl_seconds: int) -> bool:
+        if not self._lock.acquire(blocking=False):
+            return False
+        self._owner = owner
+        return True
+
+    def release(self, *, owner: str) -> None:
+        if self._owner == owner:
+            self._owner = None
+            try:
+                self._lock.release()
+            except RuntimeError:
+                pass
 
 
 def _safe_error(exc: Exception) -> str:
@@ -48,23 +77,6 @@ def is_allowed_dgt_image_url(value: str | None) -> bool:
     return True
 
 
-def classify_probe(status_code: int | None, content_type: str | None, *, error: str | None = None) -> str:
-    if error:
-        return "unavailable"
-    if status_code is None:
-        return "unavailable"
-    if 200 <= status_code < 300:
-        ct = (content_type or "").split(";", 1)[0].strip().lower()
-        if ct.startswith("image/"):
-            return "available"
-        return "unavailable"
-    if status_code == 404 or status_code == 410:
-        return "unavailable"
-    if 400 <= status_code < 600:
-        return "unavailable"
-    return "unknown"
-
-
 def parse_content_length(value: str | None) -> int | None:
     if not value:
         return None
@@ -75,12 +87,48 @@ def parse_content_length(value: str | None) -> int | None:
     return n if n >= 0 else None
 
 
+def parse_content_range_start(value: str | None) -> int | None:
+    """Return start offset for a Content-Range like 'bytes 0-2/12345'."""
+    if not value:
+        return None
+    raw = value.strip().lower()
+    if not raw.startswith("bytes "):
+        return None
+    try:
+        spec = raw[len("bytes ") :].strip()
+        range_part, _total = spec.split("/", 1)
+        start_s, _end_s = range_part.split("-", 1)
+        start = int(start_s.strip())
+    except Exception:
+        return None
+    return start if start >= 0 else None
+
+
+def classify_probe(status_code: int | None, content_type: str | None, *, error: str | None = None) -> str:
+    if error:
+        return "unavailable"
+    if status_code is None:
+        return "unavailable"
+    if 200 <= status_code < 300:
+        ct = (content_type or "").split(";", 1)[0].strip().lower()
+        if ct.startswith("image/"):
+            return "available"
+        return "unavailable"
+    if status_code in {404, 410}:
+        return "unavailable"
+    if 400 <= status_code < 600:
+        return "unavailable"
+    return "unknown"
+
+
 class CameraImageProbeService:
     """Lightweight remote availability probe for a curated sample of camera images.
 
     Safety: allowlisted DGT host only, no redirects, HEAD first, optional tiny
-    Range GET fallback with hard byte cap, no full image body reads, no storage
-    of image bytes. Independent from ingestion and from user requests.
+    Range GET fallback with hard byte cap. For Range fallback the service reads
+    only a small prefix (up to max_bytes) to validate a JPEG signature and then
+    stops iterating/closes the response. It does NOT download/store full images.
+    Independent from ingestion and from user requests.
     """
 
     def __init__(
@@ -93,19 +141,20 @@ class CameraImageProbeService:
         pause_ms: int = 300,
         stale_after_seconds: int = 3600,
         source_ids: list[str] | None = None,
+        execution_lock: ProbeExecutionLock | None = None,
     ) -> None:
         self.camera_repo = camera_repo
         self.check_repo = check_repo
         self.timeout_seconds = timeout_seconds
-        self.max_bytes = max(256, min(int(max_bytes), 64 * 1024))
+        self.max_bytes = max(1, min(int(max_bytes), 64 * 1024))
         self.pause_ms = max(0, int(pause_ms))
         self.stale_after_seconds = max(60, int(stale_after_seconds))
         self.source_ids = [s.strip() for s in (source_ids or []) if s and s.strip()]
-        self._lock = threading.Lock()
+        self._local_lock = threading.Lock()
+        self._execution_lock = execution_lock or InMemoryProbeExecutionLock()
+        self._owner = f"camera-image-probe:{uuid.uuid4()}"
         self.last_run_at: datetime | None = None
-
-    def _build_check(self, *, camera_id: str, source_id: str, image_url: str) -> CameraImageCheck:
-        return CameraImageCheck(cameraId=camera_id, sourceId=source_id, imageUrl=image_url)
+        self.last_probe_bytes_read: int = 0
 
     def _probe_url(self, client: httpx.Client, url: str) -> CameraImageCheck:
         started = time.monotonic()
@@ -127,31 +176,62 @@ class CameraImageProbeService:
                 content_length = parse_content_length(resp.headers.get("content-length"))
                 last_modified = resp.headers.get("last-modified")
                 if status_code in {405, 501}:
-                    # Fallback: tiny ranged GET, streamed with hard cap.
+                    # Fallback: tiny ranged GET. We only validate a small prefix.
                     method = "range_get"
                     with client.stream("GET", url, headers={"Range": "bytes=0-2"}) as g:
                         status_code = g.status_code
+                        content_type = g.headers.get("content-type")
+                        content_length = parse_content_length(g.headers.get("content-length"))
+                        last_modified = g.headers.get("last-modified") or last_modified
                         if 300 <= status_code < 400:
                             error_code = "redirect"
-                            content_type = None
-                            content_length = None
+                        elif status_code == 200:
+                            # Server ignored Range; do NOT consume full body.
+                            error_code = "range_not_honored"
+                            self.last_probe_bytes_read = 0
+                        elif status_code != 206:
+                            error_code = f"http_{status_code}"
                         else:
-                            content_type = g.headers.get("content-type")
-                            content_length = parse_content_length(g.headers.get("content-length"))
-                            last_modified = g.headers.get("last-modified") or last_modified
-                            read = 0
-                            for chunk in g.iter_bytes(chunk_size=256):
-                                read += len(chunk)
-                                if read > self.max_bytes:
-                                    # Safety cap: stop reading immediately.
-                                    break
+                            content_range_start = parse_content_range_start(g.headers.get("content-range"))
+                            ct = (content_type or "").split(";", 1)[0].strip().lower()
+                            if content_range_start != 0:
+                                error_code = "invalid_content_range"
+                            elif not ct.startswith("image/"):
+                                error_code = "invalid_content_type"
+                            else:
+                                # Read only up to max_bytes to confirm JPEG signature.
+                                read = 0
+                                prefix = bytearray()
+                                for chunk in g.iter_bytes(chunk_size=256):
+                                    if not chunk:
+                                        continue
+                                    # Hard cap on bytes consumed by application.
+                                    remaining = self.max_bytes - read
+                                    if remaining <= 0:
+                                        error_code = "range_too_large"
+                                        break
+                                    take = chunk[:remaining]
+                                    prefix.extend(take)
+                                    read += len(take)
+                                    if len(prefix) >= len(JPEG_SOI):
+                                        break
+                                    if len(chunk) > remaining:
+                                        error_code = "range_too_large"
+                                        break
+                                if error_code is None:
+                                    if bytes(prefix[:3]) != JPEG_SOI:
+                                        error_code = "invalid_signature"
+                                self.last_probe_bytes_read = read
+                        # Exiting context closes the response without draining body.
         except Exception as exc:
             error_code = _safe_error(exc)
 
         latency_ms = int((time.monotonic() - started) * 1000)
         result = classify_probe(status_code, content_type, error=error_code)
-        # A redirect is never considered available.
         if error_code == "redirect":
+            result = "unavailable"
+        # Range fallback is only "available" when we positively validated a 206 + signature.
+        if method == "range_get" and error_code is not None:
             result = "unavailable"
         return CameraImageCheck(
             cameraId="",
@@ -169,14 +249,20 @@ class CameraImageProbeService:
         )
 
     def run_once(self) -> dict[str, int]:
-        if not self._lock.acquire(blocking=False):
-            logger.info("camera_image_probe.skip reason=already_running")
+        if not self._local_lock.acquire(blocking=False):
+            logger.info("camera_image_probe.skip reason=already_running_local")
             return {"checked": 0, "skipped": 0, "reason_already_running": 1}
 
+        got_lock = False
         checked = 0
         skipped = 0
         errors = 0
         try:
+            got_lock = self._execution_lock.acquire(owner=self._owner, ttl_seconds=max(60, self.stale_after_seconds))
+            if not got_lock:
+                logger.info("camera_image_probe.skip reason=already_running_distributed")
+                return {"checked": 0, "skipped": 0, "reason_already_running": 1}
+
             with httpx.Client(
                 timeout=self.timeout_seconds,
                 follow_redirects=False,
@@ -218,7 +304,12 @@ class CameraImageProbeService:
             logger.info("camera_image_probe.done checked=%s skipped=%s errors=%s", checked, skipped, errors)
             return {"checked": checked, "skipped": skipped, "errors": errors}
         finally:
-            self._lock.release()
+            if got_lock:
+                try:
+                    self._execution_lock.release(owner=self._owner)
+                except Exception:
+                    logger.warning("camera_image_probe.lock_release_failed")
+            self._local_lock.release()
 
     async def run_periodic(self, interval_seconds: int, stop_event: Optional[asyncio.Event] = None) -> None:
         interval = max(60, int(interval_seconds))
