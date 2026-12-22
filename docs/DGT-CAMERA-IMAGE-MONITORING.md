@@ -49,7 +49,9 @@
 ### Separación D2 / D3a (invariante)
 
 - D2 y D3a se mantienen separados en persistencia y significado: D2 refleja disponibilidad/validación de respuesta de imagen; D3a refleja identidad de bytes (fingerprint) cuando puede calcularse.
-- `content_too_large`: si la respuesta ha validado correctamente la firma JPEG, D2 puede permanecer `available`; el límite de fingerprint no invalida por sí solo la disponibilidad. D3a no guarda fingerprint nuevo (`content_too_large`) y se preserva el anterior.
+- `content_too_large` (dos rutas, según `_probe_url_d3a`):
+  - **Ruta A — `Content-Length` conocido > límite:** se detecta por `Content-Length`, no se consume/itera el body y no se valida firma JPEG. Con HTTP 200 y `Content-Type: image/*`, D2 puede permanecer `available`; D3a registra `content_too_large`; se preserva el fingerprint anterior.
+  - **Ruta B — límite superado durante streaming:** se lee hasta detectar el exceso (sin hashear/guardar bytes sobre el límite) y se valida el prefijo JPEG mínimo cuando está disponible. Si la firma es válida, D2 puede permanecer `available` y D3a registra `content_too_large`. Si la firma es inválida, D2 queda `unavailable` (y D3a no guarda fingerprint). En ambos casos se preserva el fingerprint anterior.
 - Truncado, cuerpo incompleto, firma inválida, timeout o error de lectura en el modo D3a (GET): pueden producir D2 `unavailable` porque no se ha podido validar correctamente una respuesta completa/usable para ese check. En esos casos tampoco se persiste fingerprint nuevo y se preservan los campos D3a previos.
 - Con D3a desactivado, el comportamiento D2 se mantiene (ruta D2 original).
 
