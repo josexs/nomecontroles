@@ -222,43 +222,122 @@ def _normalise_endpoint_token(value: object) -> str:
     return normalised[:200] or "unmatched_endpoint"
 
 
+class CameraImageProbeRuntime:
+    """Minimal runtime for the D2 one-shot probe (no FastAPI, no ingestion/purge)."""
+
+    def __init__(self, *, camera_image_probe: CameraImageProbeService, mongo_client=None) -> None:
+        self.camera_image_probe = camera_image_probe
+        self.mongo_client = mongo_client
+
+
+def _require_mongodb_uri_in_production(app_settings: Settings) -> None:
+    if app_settings.app_env == "production" and not app_settings.mongodb_uri:
+        raise RuntimeError(
+            "MONGODB_URI is required when APP_ENV=production: refusing to run "
+            "with the in-memory repository in production."
+        )
+
+
+def _open_mongo_db(app_settings: Settings):
+    from nomecontroles_api.repositories.mongo import create_mongo_client
+
+    client = create_mongo_client(app_settings.mongodb_uri)
+    try:
+        client.admin.command("ping")
+    except Exception as exc:
+        # Connection itself failed: close the just-created client and fail
+        # with a sanitized error (host only, never URI or credentials).
+        _close_quietly(client)
+        host = _mongo_host_for_log(app_settings.mongodb_uri)
+        raise RuntimeError(
+            f"Cannot reach MongoDB at {host}: check MONGODB_URI, network "
+            "access and credentials. Refusing to fall back to memory."
+        ) from exc
+    try:
+        db = client[app_settings.mongodb_db]
+        return client, db
+    except Exception:
+        _close_quietly(client)
+        raise
+
+
+def _camera_image_probe_source_ids(app_settings: Settings) -> list[str]:
+    return [s.strip() for s in app_settings.dgt_camera_image_probe_source_ids.split(",") if s.strip()]
+
+
+def build_camera_image_probe_services(app_settings: Settings) -> CameraImageProbeRuntime:
+    """Build the minimal runtime needed for the D2 camera image probe CLI.
+
+    Unlike ``build_services()``, this does NOT initialize incident/radar/camera
+    ingestion repos/services, purge, or unrelated indexes. It only wires the
+    camera catalog reader, probe result repository and distributed lease lock.
+    """
+    _require_mongodb_uri_in_production(app_settings)
+    if app_settings.mongodb_uri:
+        from nomecontroles_api.repositories.mongo import (
+            MongoCameraImageCheckRepository,
+            MongoCameraRepository,
+            MongoProbeExecutionLock,
+        )
+
+        client, db = _open_mongo_db(app_settings)
+        try:
+            camera_repo = MongoCameraRepository(db)
+            camera_image_check_repo = MongoCameraImageCheckRepository(db)
+            camera_image_check_repo.ensure_indexes()
+            probe_execution_lock = MongoProbeExecutionLock(db)
+            probe_execution_lock.ensure_indexes()
+            logger.info("storage.backend=mongodb db=%s scope=camera_image_probe", app_settings.mongodb_db)
+            mongo_client = client
+        except Exception:
+            _close_quietly(client)
+            raise
+    else:
+        camera_repo = InMemoryCameraRepository()
+        camera_image_check_repo = InMemoryCameraImageCheckRepository()
+        probe_execution_lock = None
+        logger.info("storage.backend=memory scope=camera_image_probe")
+        mongo_client = None
+
+    try:
+        camera_image_probe = CameraImageProbeService(
+            camera_repo=camera_repo,
+            check_repo=camera_image_check_repo,
+            timeout_seconds=app_settings.dgt_camera_image_probe_timeout_seconds,
+            max_bytes=app_settings.dgt_camera_image_probe_max_bytes,
+            pause_ms=app_settings.dgt_camera_image_probe_pause_ms,
+            stale_after_seconds=app_settings.dgt_camera_image_probe_stale_after_seconds,
+            source_ids=_camera_image_probe_source_ids(app_settings),
+            execution_lock=probe_execution_lock,
+            fingerprint_enabled=app_settings.dgt_camera_image_fingerprint_enabled,
+            fingerprint_max_bytes=app_settings.dgt_camera_image_fingerprint_max_bytes,
+        )
+        return CameraImageProbeRuntime(camera_image_probe=camera_image_probe, mongo_client=mongo_client)
+    except Exception:
+        _close_quietly(mongo_client)
+        raise
+
+
 def build_services(app_settings: Settings) -> Services:
     # Repositories: Mongo if configured, otherwise in-memory for local dev/tests.
     # There is intentionally NO silent fallback: if MongoDB is configured but
     # unreachable, startup fails explicitly instead of serving an empty
     # in-memory store. Production additionally requires MONGODB_URI so a
     # deploy can never look healthy while persisting nothing.
-    if app_settings.app_env == "production" and not app_settings.mongodb_uri:
-        raise RuntimeError(
-            "MONGODB_URI is required when APP_ENV=production: refusing to run "
-            "with the in-memory repository in production."
-        )
+    _require_mongodb_uri_in_production(app_settings)
     if app_settings.mongodb_uri:
         from nomecontroles_api.repositories.mongo import (
             MongoCameraImageCheckRepository,
-    MongoProbeExecutionLock,
-    MongoCameraRepository,
+            MongoCameraRepository,
             MongoIncidentRepository,
             MongoIngestionRunRepository,
+            MongoProbeExecutionLock,
             MongoSourceStatusRepository,
             MongoSpeedControlRepository,
-            create_mongo_client,
         )
 
-        client = create_mongo_client(app_settings.mongodb_uri)
+        client, db = _open_mongo_db(app_settings)
         try:
-            client.admin.command("ping")
-        except Exception as exc:
-            # Connection itself failed: close the just-created client and fail
-            # with a sanitized error (host only, never URI or credentials).
-            _close_quietly(client)
-            host = _mongo_host_for_log(app_settings.mongodb_uri)
-            raise RuntimeError(
-                f"Cannot reach MongoDB at {host}: check MONGODB_URI, network "
-                "access and credentials. Refusing to fall back to memory."
-            ) from exc
-        try:
-            db = client[app_settings.mongodb_db]
             incident_repo = MongoIncidentRepository(db)
             camera_repo = MongoCameraRepository(db)
             speed_control_repo = MongoSpeedControlRepository(db)
@@ -333,7 +412,7 @@ def build_services(app_settings: Settings) -> Services:
             max_bytes=app_settings.dgt_camera_image_probe_max_bytes,
             pause_ms=app_settings.dgt_camera_image_probe_pause_ms,
             stale_after_seconds=app_settings.dgt_camera_image_probe_stale_after_seconds,
-            source_ids=[s.strip() for s in app_settings.dgt_camera_image_probe_source_ids.split(",") if s.strip()],
+            source_ids=_camera_image_probe_source_ids(app_settings),
             execution_lock=probe_execution_lock,
             fingerprint_enabled=app_settings.dgt_camera_image_fingerprint_enabled,
             fingerprint_max_bytes=app_settings.dgt_camera_image_fingerprint_max_bytes,

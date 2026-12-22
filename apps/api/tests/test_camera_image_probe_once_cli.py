@@ -49,10 +49,10 @@ def test_once_runs_single_probe_and_closes_mongo(monkeypatch, capsys):
     mongo = _FakeMongoClient()
     services = _FakeServices(probe=probe, mongo_client=mongo)
 
-    def fake_build_services(_settings):
+    def fake_build_probe_runtime(_settings):
         return services
 
-    monkeypatch.setattr(cli, "build_services", fake_build_services)
+    monkeypatch.setattr(cli, "build_camera_image_probe_services", fake_build_probe_runtime)
     monkeypatch.setattr(cli, "create_app", lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("FastAPI must not be initialized")), raising=False)
 
     code = cli.main(["--once"])
@@ -68,10 +68,10 @@ def test_once_runs_single_probe_and_closes_mongo(monkeypatch, capsys):
 def test_once_disabled_flag_skips_without_building_services(monkeypatch, capsys):
     _set_flags(monkeypatch, probe_enabled=False, fingerprint_enabled=False)
 
-    def fake_build_services(_settings):
-        raise AssertionError("build_services must not be called when probe is disabled")
+    def fake_build_probe_runtime(_settings):
+        raise AssertionError("probe runtime builder must not be called when probe is disabled")
 
-    monkeypatch.setattr(cli, "build_services", fake_build_services)
+    monkeypatch.setattr(cli, "build_camera_image_probe_services", fake_build_probe_runtime)
 
     code = cli.main(["--once"])
     out = json.loads(capsys.readouterr().out.strip())
@@ -83,10 +83,10 @@ def test_once_disabled_flag_skips_without_building_services(monkeypatch, capsys)
 def test_once_d3a_enabled_is_config_error(monkeypatch, capsys):
     _set_flags(monkeypatch, probe_enabled=True, fingerprint_enabled=True)
 
-    def fake_build_services(_settings):
-        raise AssertionError("build_services must not be called when D3a is enabled")
+    def fake_build_probe_runtime(_settings):
+        raise AssertionError("probe runtime builder must not be called when D3a is enabled")
 
-    monkeypatch.setattr(cli, "build_services", fake_build_services)
+    monkeypatch.setattr(cli, "build_camera_image_probe_services", fake_build_probe_runtime)
 
     code = cli.main(["--once"])
     out = json.loads(capsys.readouterr().out.strip())
@@ -99,7 +99,7 @@ def test_once_lock_busy_returns_controlled_skip(monkeypatch, capsys):
     _set_flags(monkeypatch, probe_enabled=True, fingerprint_enabled=False)
     probe = _FakeProbe(result={"checked": 0, "skipped": 0, "reason_already_running": 1})
     mongo = _FakeMongoClient()
-    monkeypatch.setattr(cli, "build_services", lambda _settings: _FakeServices(probe=probe, mongo_client=mongo))
+    monkeypatch.setattr(cli, "build_camera_image_probe_services", lambda _settings: _FakeServices(probe=probe, mongo_client=mongo))
 
     code = cli.main(["--once"])
     out = json.loads(capsys.readouterr().out.strip())
@@ -112,10 +112,10 @@ def test_once_lock_busy_returns_controlled_skip(monkeypatch, capsys):
 def test_once_build_services_error_returns_nonzero_and_closes_nothing(monkeypatch, capsys):
     _set_flags(monkeypatch, probe_enabled=True, fingerprint_enabled=False)
 
-    def fake_build_services(_settings):
+    def fake_build_probe_runtime(_settings):
         raise RuntimeError("mongo down")
 
-    monkeypatch.setattr(cli, "build_services", fake_build_services)
+    monkeypatch.setattr(cli, "build_camera_image_probe_services", fake_build_probe_runtime)
 
     code = cli.main(["--once"])
     _ = capsys.readouterr()
@@ -126,7 +126,7 @@ def test_once_run_error_returns_nonzero_and_closes_mongo(monkeypatch, capsys):
     _set_flags(monkeypatch, probe_enabled=True, fingerprint_enabled=False)
     probe = _FakeProbe(exc=RuntimeError("boom"))
     mongo = _FakeMongoClient()
-    monkeypatch.setattr(cli, "build_services", lambda _settings: _FakeServices(probe=probe, mongo_client=mongo))
+    monkeypatch.setattr(cli, "build_camera_image_probe_services", lambda _settings: _FakeServices(probe=probe, mongo_client=mongo))
 
     code = cli.main(["--once"])
     _ = capsys.readouterr()

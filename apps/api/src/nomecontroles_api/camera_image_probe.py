@@ -3,9 +3,8 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import sys
 
-from nomecontroles_api.api.app import build_services
+from nomecontroles_api.api.app import build_camera_image_probe_services
 from nomecontroles_api.core.config import settings
 from nomecontroles_api.core.logging import setup_logging
 
@@ -52,10 +51,10 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
-    services = None
+    runtime = None
     try:
-        services = build_services(settings)
-        probe = services.camera_image_probe
+        runtime = build_camera_image_probe_services(settings)
+        probe = runtime.camera_image_probe
         if probe is None:  # pragma: no cover - wiring guarantees it
             raise RuntimeError("Camera image probe is not configured")
 
@@ -76,7 +75,7 @@ def main(argv: list[str] | None = None) -> int:
         logger.exception("camera_image_probe.once.error")
         return 1
     finally:
-        client = getattr(services, "mongo_client", None) if services is not None else None
+        client = getattr(runtime, "mongo_client", None) if runtime is not None else None
         if client is not None:
             try:
                 client.close()
