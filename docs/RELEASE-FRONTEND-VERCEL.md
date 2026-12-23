@@ -1,6 +1,6 @@
 # Release frontend (Vercel) — CI/CD por GitHub Actions (CLI)
 
-> Estado: **implementado en worktree para revisión; NO ejecutado**. No activa despliegues ni configura recursos externos.
+> Estado: **integrado en `master`**. El CI general valida `apps/web` y sirve como gate de SHA para los workflows manuales de Vercel; la orquestación automática de producción se documenta por separado.
 
 ## Objetivo
 
@@ -10,18 +10,19 @@ Publicar el frontend `apps/web` (`nomecontroles-web`) en Vercel de forma **traza
 
 | Workflow | Archivo | Disparador | Secretos Vercel | Publica en prod |
 |---|---|---|---:|---:|
-| Web CI | `.github/workflows/web-ci.yml` | `pull_request` a `master` (paths web) y **`push` a `master` (siempre)** | No | No |
+| CI general | `.github/workflows/ci.yml` | `pull_request`, `push` a `master` y `workflow_dispatch` | No | No |
 | Web Stage Production | `.github/workflows/web-stage-production.yml` | `workflow_dispatch` manual | Sí (`staged-production`) | No (sin dominio) |
 | Web Promote Production | `.github/workflows/web-promote-production.yml` | `workflow_dispatch` manual | Sí (`production`) | Sí (promote) |
 
-### 1) Web CI (validación)
-- **B2 fix:** cada `push` a `master` genera ejecución (sin filtro `paths` en push). Para PRs se mantiene filtro por paths web.
-- Si el push no toca archivos web/workflows relevantes, ejecuta gate ligero y termina en success (registra explícitamente que no se ejecutaron typecheck/lint/test/build). Si toca web, ejecuta validación completa: Node 22.22.2 + `npm ci` + typecheck/lint/test/build.
-- Permisos mínimos (`contents: read`). Sin secretos Vercel.
+### 1) CI general (validación y gate)
+- `.github/workflows/ci.yml` se ejecuta en cada `pull_request`, en cada `push` a `master` y manualmente mediante `workflow_dispatch`.
+- Ejecuta las comprobaciones completas de `apps/web` (test/typecheck/lint/build), `apps/admin` (test/typecheck/lint/build) y `apps/api` (pytest).
+- Los workflows manuales de stage/promote consultan este CI y exigen un run `push` a `master`, completado con éxito y asociado al SHA exacto. La consulta es paginada y fail-closed.
+- No requiere secretos de Vercel; permisos mínimos para validar.
 
 ### 2) Web Stage Production (preparación)
 - Input: `expected_sha` (SHA completo).
-- Solo desde rama `master`. Valida SHA en `origin/master` y gate CI: `web-ci.yml` en `event=push`, `head_branch=master`, `head_sha` exacto, `status=completed`, `conclusion=success` (consulta paginada, fail-closed).
+- Solo desde rama `master`. Valida SHA en `origin/master` y gate CI: `ci.yml` en `event=push`, `head_branch=master`, `head_sha` exacto, `status=completed`, `conclusion=success` (consulta paginada, fail-closed).
 - `vercel pull --environment=production` + verificación silenciosa de proyecto/org y de `NEXT_PUBLIC_API_BASE_URL=https://nomecontroles-api.onrender.com` (sin imprimir valores).
 - `vercel build --prod` → `vercel deploy --prebuilt --prod --skip-domain --yes` con meta `releaseSha/releaseRunId/releaseWorkflow`.
 - **B1:** verificación autoritativa por Vercel REST API `GET /v13/deployments/{idOrUrl}?teamId=...` (Bearer token por env). Confirma `id,url,readyState,target,name,projectId,team.id,meta.releaseSha`. `deploymentUrl` se normaliza a hostname canónico bare `*.vercel.app` (sin esquema/ruta/query/credenciales/puerto). Falla cerrado.
@@ -39,12 +40,12 @@ Publicar el frontend `apps/web` (`nomecontroles-web`) en Vercel de forma **traza
 
 - Vercel API: `GET https://api.vercel.com/v13/deployments/{idOrUrl}` (Bearer por env, `teamId=<VERCEL_ORG_ID>`). Campos usados: `id`, `url`, `name`, `readyState`, `target`, `projectId`, `team.id`, `meta.releaseSha`. No se imprime respuesta completa.
 - `deploymentUrl`: hostname canónico **sin esquema** `*.vercel.app` (normalizado desde API/manifest). Se permite normalizar `https://<host>.vercel.app` (sin ruta) a hostname bare; se rechazan `http://`, doble esquema, cualquier `/` (incluido trailing slash), query, fragment, credenciales, puerto y host externo. Promote construye `https://` una sola vez.
-- Gate CI: run válido solo si `workflow=web-ci.yml`, `event=push`, `head_branch=master`, `head_sha=expected_sha`, `status=completed`, `conclusion=success`; consulta paginada (`per_page=100`, cap páginas) fail-closed.
+- Gate CI: run válido solo si `workflow=ci.yml`, `event=push`, `head_branch=master`, `head_sha=expected_sha`, `status=completed`, `conclusion=success`; consulta paginada (`per_page=100`, cap páginas) fail-closed.
 - `vercel promote --scope`: se pasa `VERCEL_ORG_ID` (enmascarado). Limitación: contrato exacto CLI 69.8.0 no verificado en entorno; no se inventa slug. La identidad se valida por API (team.id/projectId).
 
 ## Orden de ejecución
 
-1. Merge/push a `master` → Web CI verde para el SHA (incluye commits docs-only).
+1. Merge/push a `master` → CI verde para el SHA (incluye commits docs-only).
 2. `workflow_dispatch` **Web Stage Production** con `expected_sha`.
 3. Revisar manifiesto/URL staged (GET read-only).
 4. `workflow_dispatch` **Web Promote Production** con `stage_run_id` + `expected_sha`.
@@ -84,5 +85,5 @@ Publicar el frontend `apps/web` (`nomecontroles-web`) en Vercel de forma **traza
 
 - Estado: **ACTIVO** (fail-closed) en workflows de deploy/promote/stage prod y test Vercel, y en `release-production.yml`.
 - Guard: `PRODUCTION_DEPLOYMENTS_ENABLED="false"` (env a nivel workflow) + paso inicial "Deployment guard" que aborta.
-- Efecto: CI/web-ci pueden ejecutarse; `release-production.yml` puede evaluar CI/SHA pero fuerza `deploy_api=false`/`deploy_web=false` y reporta BLOCKED; ningún workflow puede llamar Render Deploy API ni ejecutar Vercel deploy/promote mientras el guard esté activo.
+- Efecto: CI puede ejecutarse; `release-production.yml` puede evaluar CI/SHA pero fuerza `deploy_api=false`/`deploy_web=false` y reporta BLOCKED; ningún workflow puede llamar Render Deploy API ni ejecutar Vercel deploy/promote mientras el guard esté activo.
 - Retirada (solo con autorización explícita): PR revisada que cambie `PRODUCTION_DEPLOYMENTS_ENABLED` a `"true"` en los workflows afectados (`release-production.yml`, `api-deploy-production.yml`, `web-deploy-production.yml`, `web-stage-production.yml`, `web-promote-production.yml`, y test workflows si aplica), con evidencia y ventana controlada.
