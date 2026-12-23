@@ -60,6 +60,8 @@ class IncidentOut(BaseModel):
     severity: str
     status: str
     category: str
+    #: Normalized DATEX2 subtype (HU-011). Optional; null when no evidence.
+    subtype: Optional[str] = None
     reportedAt: Optional[datetime] = None
     updatedAt: Optional[datetime] = None
     startAt: Optional[datetime] = None
@@ -91,6 +93,7 @@ def incident_to_out(incident: Incident, *, lifecycle: Optional[str] = None) -> I
         severity=incident.severity,
         status=incident.status,
         category=incident.category,
+        subtype=incident.subtype,
         reportedAt=incident.reportedAt,
         updatedAt=incident.updatedAt,
         startAt=incident.startAt,
