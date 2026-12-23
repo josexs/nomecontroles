@@ -195,10 +195,22 @@ No reactivar Render Auto-Deploy ni Vercel Git Integration como sustituto.
 - Render autoDeploy OFF debe confirmarse en vivo antes de activar.
 - Sin actionlint en repo toolchain; se validó con binario aislado en `/tmp` durante revisión.
 
-## 11) Bloqueo temporal de despliegue (activo)
+## 11) Estado de activación y bloqueo temporal de despliegue (activo)
 
-- Integración Fase 8: workflows integrados en `master` con bloqueo de despliegue activo.
+- PR integración: https://github.com/josexs/nomecontroles/pull/52 (merged, squash)
+- SHA integrado en `master`: `e5c53cc060ab657d8ec7ffadfccd5a88d24cd000`
+- CI post-merge: `CI` success + `Web CI` success para ese SHA.
+- `Release Production` (workflow_run de CI, push master): ejecutado y completado en modo **BLOCKED** (`deployment_blocked=true`, `deploy_api=false`, `deploy_web=false`, jobs de deploy skipped). Sin llamadas a Render/Vercel.
 - Guard fail-closed: `PRODUCTION_DEPLOYMENTS_ENABLED="false"` + paso "Deployment guard" en workflows de deploy/promote/stage (prod y test) y bloqueo lógico en `release-production.yml`.
-- CI/validación: permitidos. Despliegues Render/Vercel: bloqueados.
-- Para autorizar primer despliegue (fase posterior, autorización explícita): PR revisada que ponga el guard en `"true"`, verificación de CI verde en SHA HEAD, confirmación Render Auto-Deploy OFF / Vercel Git disconnected / secrets presentes, luego merge y observación controlada.
-- Rollback: revertir PR del guard o deshabilitar `Release Production` en GitHub Actions (sin activar autoDeploy Render ni Git Integration Vercel).
+- Confirmado post-merge (lectura): no nuevos deploys Render/Vercel; Render Auto-Deploy OFF; Vercel Git Integration desconectada.
+
+### Procedimiento para autorizar el primer despliegue (fase posterior, autorización explícita)
+1. Confirmar: master HEAD con CI verde, Render Auto-Deploy OFF, Vercel Git disconnected, 5 secrets + `APP_PUBLIC_BASE_URL` presentes.
+2. PR revisada que cambie `PRODUCTION_DEPLOYMENTS_ENABLED` de `"false"` a `"true"` en: `release-production.yml`, `api-deploy-production.yml`, `web-deploy-production.yml`, `web-stage-production.yml`, `web-promote-production.yml` (y test workflows solo si se desea habilitar test).
+3. Merge con CI verde. Observar `Release Production` para el SHA mergeado: debe planificar/deployar solo componentes afectados, con verificación SHA/LIVE/smokes.
+4. Si falla: no reintentar ciegamente; usar manifiestos/logs y rollback manual autorizado.
+
+### Rollback / desactivación
+- Revertir PR del guard o deshabilitar `Release Production` en GitHub Actions.
+- No activar Render Auto-Deploy ni Vercel Git Integration como sustituto.
+- Recuperación manual disponible: `API Deploy Production` / `Web Stage Production` + `Web Promote Production` (requieren guard desbloqueado o ejecución manual controlada según política).
