@@ -27,7 +27,7 @@ Los workflows de producción (`web-stage-production.yml`, `web-promote-productio
 
 ## Garantías preservadas (igual que prod)
 
-- Gate CI paginado fail-closed (push/master/SHA/completed/success/web-ci.yml).
+- Gate CI paginado fail-closed (push/master/SHA/completed/success/ci.yml).
 - SHA debe pertenecer a `origin/master`.
 - Procedencia: stage run + manifiesto + verificación API Vercel.
 - Contrato `deploymentUrl` canónico bare `*.vercel.app` (B1/L4), rechazo estricto de rutas/trailing slash/query/fragment/userinfo/puerto/http/host externo.

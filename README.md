@@ -128,7 +128,7 @@ Antes de publicar/actualizar una PR, ejecutar localmente las comprobaciones apli
 
 Si un cambio afecta a varias capas o contratos compartidos, ejecutar validación completa de web + API.
 
-**GitHub Actions:** el workflow `.github/workflows/ci.yml` conserva las validaciones de Web y API, pero **no se ejecuta automáticamente** en `push` ni en `pull_request` (para minimizar consumo). Se lanza solo manualmente con `workflow_dispatch` (pestaña Actions en GitHub, workflow "CI", botón "Run workflow") cuando se solicite una validación final/remota.
+**GitHub Actions:** `.github/workflows/ci.yml` se ejecuta automáticamente en cada `pull_request` y en cada `push` a `master` (también admite `workflow_dispatch`). Valida `apps/web`, `apps/admin` y `apps/api`; el mismo CI es el gate de SHA para la orquestación de producción y los workflows manuales de Vercel. No hay un segundo workflow que repita las comprobaciones de la web.
 
 ## Decisiones técnicas
 

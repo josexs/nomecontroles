@@ -93,8 +93,9 @@ jobs:
           else
             CHANGED="$(git diff --name-only "${BASE_SHA}" "${EXPECTED_SHA}")"
             if echo "${CHANGED}" | grep -Eq '^apps/api/'; then deploy_api=true; fi
-            # Web deploy also when shared/release config affecting frontend build/release may change.
-            if echo "${CHANGED}" | grep -Eq '^(apps/web/|\.github/workflows/web-deploy-production\.yml|\.github/workflows/web-stage-production\.yml|\.github/workflows/web-promote-production\.yml|\.github/workflows/release-production\.yml|package\.json|package-lock\.json)'; then
+            # Deploy the frontend only when its source or root shared package manifests change.
+            # Workflow/docs-only changes are validated by CI but do not require a production redeploy.
+            if echo "${CHANGED}" | grep -Eq '^(apps/web/|package\.json|package-lock\.json)'; then
               deploy_web=true
             fi
           fi

@@ -9,8 +9,7 @@ Workflows definitivos (código real en `.github/workflows/`):
 
 | Workflow | Archivo | Disparador | Uso |
 |---|---|---|---|
-| CI | `ci.yml` | `pull_request`, `push` a `master`, `workflow_dispatch` | Validación general (web/api/admin/docs). Gate para release automático. |
-| Web CI | `web-ci.yml` | `pull_request` a `master` (paths web), `push` a `master` | Validación web + gate usado por workflows manuales web stage/promote. |
+| CI | `ci.yml` | `pull_request`, `push` a `master`, `workflow_dispatch` | Validación general (web/admin/api). Gate para release automático y stage/promote Vercel manuales. |
 | Release Production | `release-production.yml` | `workflow_run` de `CI` (`completed`) | Orquestador automático; solo actúa en `push` a `master` con CI `success` y SHA exacto. |
 | API Deploy Production | `api-deploy-production.yml` | `workflow_call` + `workflow_dispatch` manual | Deploy Render por SHA exacto (Render API). |
 | Web Deploy Production | `web-deploy-production.yml` | `workflow_call` | Stage + promote Vercel automático (sin aprobación). |
@@ -62,8 +61,7 @@ Recomendación de política (manual): configurar required reviewers en `producti
 ### 2.4 Required checks para proteger `master`
 
 Checks observados por nombre de workflow/job:
-- `CI` / `Validate` (workflow `ci.yml`) — **recomendado como required check principal**.
-- `Web CI` / `Validate web (apps/web)` (workflow `web-ci.yml`) — opcional/recomendado si se quiere gate explícito web.
+- `CI` / `Validate` (workflow `ci.yml`) — **required check principal** y gate compartido para release automático y workflows manuales Vercel.
 
 Nota: el auto-release se dispara por `workflow_run` de `CI` con éxito en push a master. No usar como required check los workflows de deploy/release (son consecuencia, no gate de PR).
 
@@ -199,7 +197,7 @@ No reactivar Render Auto-Deploy ni Vercel Git Integration como sustituto.
 
 - PR integración: https://github.com/josexs/nomecontroles/pull/52 (merged, squash)
 - SHA integrado en `master`: `e5c53cc060ab657d8ec7ffadfccd5a88d24cd000`
-- CI post-merge: `CI` success + `Web CI` success para ese SHA.
+- CI post-merge: `CI` success + `Web CI` success para ese SHA (arquitectura anterior; Web CI se retiró en la consolidación posterior).
 - `Release Production` (workflow_run de CI, push master): ejecutado y completado en modo **BLOCKED** (`deployment_blocked=true`, `deploy_api=false`, `deploy_web=false`, jobs de deploy skipped). Sin llamadas a Render/Vercel.
 - Guard fail-closed: `PRODUCTION_DEPLOYMENTS_ENABLED="false"` + paso "Deployment guard" en workflows de deploy/promote/stage (prod y test) y bloqueo lógico en `release-production.yml`.
 - Confirmado post-merge (lectura): no nuevos deploys Render/Vercel; Render Auto-Deploy OFF; Vercel Git Integration desconectada.
