@@ -9,10 +9,9 @@ permissions:
   contents: read
 
 env:
-  # TEMPORARY ACTIVATION GUARD (fail-closed).
-  # Production deploys are intentionally blocked until explicit authorization.
-  # To unblock a future authorized deployment phase: set to "true" in a reviewed PR.
-  PRODUCTION_DEPLOYMENTS_ENABLED: "false"
+  # Production deployment guard (explicitly enabled by reviewed PR).
+  # Set to "false" to fail-closed block Render/Vercel production deploys.
+  PRODUCTION_DEPLOYMENTS_ENABLED: "true"
 
 concurrency:
   group: nomecontroles-production-release

@@ -32,9 +32,9 @@ permissions:
   contents: read
 
 env:
-  # TEMPORARY ACTIVATION GUARD (fail-closed). Remove only in reviewed PR when authorized.
-  PRODUCTION_DEPLOYMENTS_ENABLED: "false"
-  actions: read
+  # Production deployment guard (explicitly enabled by reviewed PR).
+  # Set to "false" to fail-closed block Render/Vercel production deploys.
+  PRODUCTION_DEPLOYMENTS_ENABLED: "true"
 
 concurrency:
   group: nomecontroles-web-release
