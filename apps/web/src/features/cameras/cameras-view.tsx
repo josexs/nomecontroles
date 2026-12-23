@@ -11,7 +11,7 @@ import { describeSourceFreshness, formatFreshnessDate } from "@/lib/freshness";
 import type { Camera as CameraType } from "@/types/traffic";
 import type { DataMode, SourceStatus } from "@/lib/api";
 import { matchesCameraQuery } from "@/lib/cameras";
-import { CAMERA_ZONES, cameraBelongsToZone, isCameraZoneId } from "@/lib/camera-zones";
+import { CAMERA_ZONES, cameraBelongsToZone, getCameraZone, isCameraZoneId } from "@/lib/camera-zones";
 import { useCameraFavorites } from "@/lib/use-camera-favorites";
 
 type CamerasViewProps = {
@@ -76,6 +76,14 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
   const provinces = Array.from(new Set(cameras.map((c) => c.province).filter(Boolean))).sort((a,b)=>a.localeCompare(b,'es'));
   const statuses = ["available", "unavailable", "unknown"] as const;
   const activeZone = isCameraZoneId(zone) ? zone : "";
+  const activeZoneDef = getCameraZone(activeZone);
+  const zoneKindLabel = activeZoneDef?.kind === "puerto"
+    ? "Puerto"
+    : activeZoneDef?.kind === "acceso"
+      ? "Acceso / vertiente"
+      : activeZoneDef?.kind === "conjunto"
+        ? "Conjunto (puertos y accesos)"
+        : null;
   const { isFavorite, toggleFavorite } = useCameraFavorites();
 
   const filtered = useMemo(() => cameras.filter((camera) => {
@@ -389,6 +397,21 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
                     <option value="">Todas las cámaras</option>
                     {CAMERA_ZONES.map((z) => (<option key={z.id} value={z.id}>{z.label}</option>))}
                   </select>
+                  <p className="mt-2 text-[11px] leading-relaxed text-text-secondary/80">
+                    Valdesquí: sin cámara dedicada confirmada en el catálogo DGT consultado. No se asignan cámaras por proximidad.
+                  </p>
+                  {activeZoneDef && (
+                    <details className="mt-2 rounded-xl border border-white/[0.07] bg-black/15 px-3 py-2.5 text-[11px] leading-relaxed text-text-secondary">
+                      <summary className="cursor-pointer font-medium text-text-primary/90">Contexto de zona</summary>
+                      <div className="mt-1 space-y-0.5">
+                        <p><span className="text-text-secondary/70">Tipo:</span> {zoneKindLabel}.</p>
+                        <p><span className="text-text-secondary/70">Cámaras incluidas:</span> {activeZoneDef.sourceIds.length}.</p>
+                        <p><span className="text-text-secondary/70">POV/orientación:</span> no verificada.</p>
+                        <p><span className="text-text-secondary/70">Hora de captura DGT:</span> no confirmada.</p>
+                        <p><span className="text-text-secondary/70">Monitorización D2:</span> {hasD2Data ? "hay datos de disponibilidad (no confirma captura reciente)." : "sin datos/comprobaciones activas."}</p>
+                      </div>
+                    </details>
+                  )}
                 </div>
                 <div>
                   <label htmlFor="favoritas" className="mb-1.5 block text-sm text-text-secondary">Favoritas</label>
@@ -589,6 +612,11 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
                           <span>{selected.km ? `${selected.km} · ` : ""}{formatCameraDirection(selected.direction)}</span>
                         </p>
                         {(selected.province || selected.region) && <p className="mt-1 pl-6 text-xs text-text-secondary">{[selected.province, selected.region].filter(Boolean).join(" · ")}</p>}
+                        {String((selected as { sourceId?: string }).sourceId ?? "").trim() === "163995" && (
+                          <p className="mt-2 rounded-lg border border-white/[0.07] bg-black/15 px-3 py-2 text-[11px] leading-relaxed text-text-secondary">
+                            Acceso segoviano (CL-601), no es una cámara del puerto de Navacerrada.
+                          </p>
+                        )}
                       </div>
                       <div className="flex flex-wrap gap-x-6 gap-y-3">
                         <div>

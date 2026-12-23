@@ -553,6 +553,78 @@ describe("CamerasView mountain zones (PR B semantics)", () => {
   });
 });
 
+describe("CamerasView mountain coverage context (Fase C)", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.useFakeTimers();
+    setupIO();
+    setVisibility("visible");
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  function zcam(sourceId: string, name: string, road = "M-601", province = "MADRID"): Camera {
+    return {
+      ...cam(Number(sourceId.replace(/\D/g, "").slice(-3)) || 1),
+      id: `dgtcam:${sourceId}`,
+      sourceId,
+      name,
+      road,
+      province,
+      roadDestination: "MADRID",
+    } as unknown as Camera;
+  }
+
+  const cams = [
+    zcam("163996", "Puerto Navacerrada CL-601", "CL-601", "SEGOVIA"),
+    zcam("161041", "Puerto Navacerrada M-601"),
+    zcam("161042", "Cotos SG-615", "SG-615", "SEGOVIA"),
+    zcam("163994", "Acceso Madrid M-601"),
+    zcam("163995", "Acceso Segovia CL-601", "CL-601", "SEGOVIA"),
+  ];
+
+  it("shows context for selected zone with type and camera count", () => {
+    render(<CamerasView {...baseProps} view="grid" zone="navacerrada-accesos" cameras={cams} total={cams.length} selectedId="dgtcam:163994" />);
+    expect(screen.getByText("Contexto de zona")).toBeInTheDocument();
+    expect(screen.getByText(/Acceso \/ vertiente/)).toBeInTheDocument();
+    expect(screen.getByText(/Cámaras incluidas:/)).toBeInTheDocument();
+    expect(screen.getByText((_, el) => el?.tagName.toLowerCase() === "p" && (el.textContent || "").includes("Cámaras incluidas:") && (el.textContent || "").includes("5"))).toBeInTheDocument();
+    expect(screen.getByText(/POV\/orientación:/)).toBeInTheDocument();
+    expect(screen.getByText(/no verificada/)).toBeInTheDocument();
+    expect(screen.getByText(/Hora de captura DGT:/)).toBeInTheDocument();
+    expect(screen.getAllByText(/no confirmada/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/sin datos\/comprobaciones activas/)).toBeInTheDocument();
+  });
+
+  it("shows Valdesqui informational note and does not offer Valdesqui as selectable zone", () => {
+    render(<CamerasView {...baseProps} view="grid" zone="navacerrada-puerto" cameras={cams} total={cams.length} selectedId="dgtcam:163996" />);
+    expect(screen.getByText(/Valdesquí: sin cámara dedicada confirmada en el catálogo DGT consultado/)).toBeInTheDocument();
+    expect(screen.getByText(/No se asignan cámaras por proximidad/)).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Valdesquí/i })).not.toBeInTheDocument();
+  });
+
+  it("shows 163995 as Segovia access (not port) in detail and keeps URL/favorite compatibility", async () => {
+    localStorage.setItem("nomecontroles:favorites:cameras:v1", JSON.stringify({ v: 1, ids: ["163995"] }));
+    render(<CamerasView {...baseProps} view="grid" zone="accesos-segovia-cl601" favoritesOnly cameras={cams} total={cams.length} selectedId="dgtcam:163995" />);
+    await act(async () => {});
+    expect(screen.getAllByText("Acceso Segovia CL-601").length).toBeGreaterThan(0);
+    expect(screen.getByText("Acceso segoviano (CL-601), no es una cámara del puerto de Navacerrada.")).toBeInTheDocument();
+    expect(screen.queryByText(/cámara del puerto de Navacerrada\./i)).not.toBeNull();
+    // no port claim
+    expect(screen.queryByText(/Puerto de Navacerrada \(puerto\)/)).not.toBeInTheDocument();
+    const links = screen.getAllByRole("link", { name: /Acceso Segovia CL-601/ }) as HTMLAnchorElement[];
+    expect(links.some((a) => a.href.includes("zona=accesos-segovia-cl601"))).toBe(true);
+    expect(links.some((a) => a.href.includes("favoritas=1"))).toBe(true);
+  });
+
+  it("does not claim recent capture or confirmed weather conditions", () => {
+    render(<CamerasView {...baseProps} view="grid" zone="cotos-puerto" cameras={cams} total={cams.length} selectedId="dgtcam:161042" />);
+    expect(screen.queryByText(/captura reciente confirmada/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/meteorología confirmada/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/condiciones confirmadas/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/nieve confirmada/i)).not.toBeInTheDocument();
+  });
+});
+
 describe("CamerasView D2 availability semantics", () => {
   beforeEach(() => {
     vi.useFakeTimers();
