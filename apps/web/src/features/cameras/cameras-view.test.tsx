@@ -583,7 +583,7 @@ describe("CamerasView D2 availability semantics", () => {
     ];
     render(<CamerasView {...baseProps} cameras={cams} total={cams.length} selectedId="dgtcam:1001" />);
     expect(screen.getByText("Disponibles (D2)")).toBeInTheDocument();
-    expect(screen.getByText(/Monitorización D2 \(4 comprobadas\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Monitorización D2 \(4 con resultado\)/)).toBeInTheDocument();
     // only 1 is available by D2; the 5 catalog-available must NOT be used as D2 available count
     const card = screen.getByText("Disponibles (D2)").closest("div");
     expect(card).not.toBeNull();
@@ -627,5 +627,35 @@ describe("CamerasView D2 availability semantics", () => {
     render(<CamerasView {...baseProps} view="grid" cameras={cams} total={cams.length} selectedId="dgtcam:5001" />);
     expect(screen.getByText(/Disponibilidad monitorizada \(D2\): disponible/)).toBeInTheDocument();
     expect(screen.getByText(/No confirma captura reciente/)).toBeInTheDocument();
+  });
+
+  it("treats imageAvailability object as D2 data even without checkedAt (edge case)", () => {
+    const cams: Camera[] = [
+      camWithAvail(1, "6001", "unknown", { status: "available", checkedAt: null }),
+      camWithAvail(2, "6002", "unknown", { status: "unknown" }),
+      camWithAvail(3, "6003", "available", null),
+      camWithAvail(4, "6004", "available", undefined),
+    ];
+    render(<CamerasView {...baseProps} view="grid" cameras={cams} total={cams.length} selectedId="dgtcam:6001" />);
+    // Counter: 2 D2 results exist (6001,6002), only 6001 is available; null/undefined do not count as data or available.
+    expect(screen.getByText("Disponibles (D2)")).toBeInTheDocument();
+    expect(screen.getByText(/Monitorización D2 \(2 con resultado\)/)).toBeInTheDocument();
+    const card = screen.getByText("Disponibles (D2)").closest("div");
+    expect(card?.textContent).toContain("1");
+    expect(card?.textContent).not.toContain("4");
+    // Detail for selected 6001 (available, no checkedAt): shows D2 status, no fake date, no "sin datos".
+    expect(screen.getByText(/Disponibilidad monitorizada \(D2\): disponible/)).toBeInTheDocument();
+    expect(screen.queryByText(/Sin comprobación monitorizada D2/)).not.toBeInTheDocument();
+    expect(screen.getByText(/No confirma captura reciente/)).toBeInTheDocument();
+  });
+
+  it("shows D2 unknown status in detail when result exists without checkedAt", () => {
+    const cams: Camera[] = [camWithAvail(1, "7001", "available", { status: "unknown" })];
+    render(<CamerasView {...baseProps} view="grid" cameras={cams} total={cams.length} selectedId="dgtcam:7001" />);
+    expect(screen.getByText(/Monitorización D2 \(1 con resultado\)/)).toBeInTheDocument();
+    const card = screen.getByText("Disponibles (D2)").closest("div");
+    expect(card?.textContent).toContain("0");
+    expect(screen.getByText(/Disponibilidad monitorizada \(D2\): desconocida/)).toBeInTheDocument();
+    expect(screen.queryByText(/Sin comprobación monitorizada D2/)).not.toBeInTheDocument();
   });
 });
