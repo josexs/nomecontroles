@@ -38,11 +38,11 @@ Campos observados por cámara: `sourceId` (`device@id`), carretera (`roadName`),
 | 169708 | M-614 · (sin destino) | M-614 | 0.68 | MADRID | 40.733288 | -4.0240026 | — | positive | presente | 6.36 km | 11.33 km | 7.87 km | navacerrada-accesos, navacerrada-cotos |
 | 169709 | M-614 · (sin destino) | M-614 | 1.25 | MADRID | 40.7315 | -4.03265 | — | positive | presente | 6.78 km | 11.86 km | 8.13 km | navacerrada-accesos, navacerrada-cotos |
 
-### 5 IDs excluidos (revisados)
+### IDs excluidos y clasificados fuera de los puertos (revisados)
 
 | sourceId | Nombre normalizado (código) | Carretera | PK | Provincia | Lat | Lon | Destino | Dirección | URL imagen (metadato) | Dist. Navacerrada | Dist. Cotos | Dist. Valdesquí | Estado en allowlist |
 |---:|---|---|---:|---|---:|---:|---|---|---|---:|---:|---:|---|
-| 163995 | CL-601 · MADRID | CL-601 | 10.8 | SEGOVIA | 40.873413 | -4.021394 | MADRID | positive | presente | 9.59 km | 7.48 km | 7.72 km | excluida (no en ninguna zona) |
+| 163995 | CL-601 · MADRID | CL-601 | 10.8 | SEGOVIA | 40.873413 | -4.021394 | MADRID | positive | presente | 9.59 km | 7.48 km | 7.72 km | `accesos-segovia-cl601` (acceso segoviano; no puerto; fuera de `navacerrada-cotos`) |
 | 169710 | M-966 · (sin destino) | M-966 | 0.0 | MADRID | 40.7389 | -4.067 | — | negative | presente | 7.68 km | 12.93 km | 8.25 km | excluida |
 | 1016 | M-607 · NAVACERRADA | M-607 | 50.4 | MADRID | 40.704487 | -3.946767 | NAVACERRADA | positive | presente | 10.47 km | 13.30 km | 12.67 km | excluida |
 | 1014 | M-607 · (sin destino) | M-607 | 48.9 | MADRID | 40.69939 | -3.931462 | — | both | presente | 11.59 km | 14.04 km | 13.82 km | excluida |
@@ -78,3 +78,47 @@ Campos observados por cámara: `sourceId` (`device@id`), carretera (`roadName`),
 - La URL de imagen es solo metadato (presencia/host esperado); no se comprobó carga ni disponibilidad real.
 - La representatividad meteorológica (nieve/hielo/visibilidad) no puede inferirse solo por pertenencia geográfica.
 - Este documento no activa D2/D3a ni modifica la allowlist de `camera-zones.ts`.
+
+De los cinco IDs revisados, cuatro permanecen excluidos y `163995` está clasificado en `accesos-segovia-cl601`, como acceso segoviano independiente y fuera de `navacerrada-cotos`.
+
+## Cierre Fase C (PR #49 / #50) — auditoría post-merge
+
+> Cierre documental. No implica activación D2/D3a, no implica cobertura visual confirmada y no modifica código/configuración.
+
+### Alcance
+- PR #49 mergeada en `master`: `41a5aeaf34dd20c0775118110a9eaa2de9dc86fb` (zonas/semántica D2).
+- PR #50 mergeada en `master`: `183fe777405eb5d7cd732c144872107bc8ba6be4` (contexto de cobertura/confianza en `/camaras`, Fase C).
+- Auditoría post-merge de Fase C (READ-ONLY) sobre `/camaras`.
+
+### Metodología
+- Inspección de `origin/master` + revisión SSR/DOM de rutas de `/camaras` (home, zonas puerto/accesos madrileños/acceso segoviano/cotos/paraguas, mosaico, favoritos, ficha con `camara=`).
+- Entorno de auditoría: worktree preexistente `/tmp/opencode/nc-cam-zones-c`, commit `f7e22a5`, con contenido web equivalente al merge de PR #50. No se afirma que los tests se ejecutaran directamente sobre el checkout de `origin/master`.
+- API: se utilizó la API pública alojada en Render exclusivamente para metadatos SSR. No hubo acceso al panel ni modificación de servicios de Render.
+- **Limitación:** no se realizaron capturas visuales en navegador real ni screenshots para evitar hotlink/cargas de imágenes DGT (`etraffic.dgt.es`). No se hicieron peticiones a imágenes DGT.
+- Validación automatizada: tests frontend, typecheck y lint.
+
+### Matriz de resultados (resumen)
+| Área | Resultado | Evidencia |
+|---|---|---|
+| 5 zonas presentes; IDs/miembros coherentes (2/1/5/1/8) | PASS | SSR/DOM + tests |
+| Sin zona Valdesquí seleccionable; nota informativa (sin proximidad) | PASS | SSR/DOM + tests |
+| Contexto por zona (tipo, nº cámaras, POV no verificado, captura DGT no confirmada, D2 sin datos/comprobaciones activas) | PASS | SSR/DOM |
+| 163995 = acceso segoviano CL-601, no puerto; nota en ficha | PASS | SSR/DOM + tests |
+| D2: distingue ausencia de datos vs disponibilidad monitorizada; no afirma captura reciente | PASS | SSR/DOM + tests |
+| Sin afirmaciones de captura reciente/meteorología/condiciones confirmadas | PASS | SSR/DOM |
+| URLs preservan `zona`, `status`, `favoritas`, `camara`, `vista` | PASS | SSR/DOM + tests |
+
+### Tests ejecutados
+- `npm run test` (apps/web): **34 archivos / 334 tests PASS**.
+- `npm run typecheck`: **PASS**.
+- `npm run lint`: **PASS** (warnings preexistentes no relacionados).
+
+### Conclusión
+- **Resultado: PASS WITH NITS.** Sin defectos funcionales detectados.
+- Observaciones LOW (no defectos; no bloquean merge/cierre):
+  1. **Validación visual real pendiente** (limitación deliberada de la auditoría: sin screenshots/navegador para evitar hotlink DGT).
+  2. **Nota de 163995 no visible en vista mosaico** (solo en ficha/detalle grid); no engañosa porque la zona ya se etiqueta como acceso segoviano CL-601.
+
+### Nota de estado (trazabilidad)
+- PR #49 movió `163995` de “excluida” a zona explícita `accesos-segovia-cl601` (acceso segoviano, no puerto, fuera de `navacerrada-cotos`). La tabla de IDs se actualiza arriba para reflejar este estado real.
+
