@@ -275,12 +275,14 @@ jobs:
           vercel --version
 
       - name: Pull Vercel production environment/settings
+        working-directory: .
         shell: bash
         run: |
           set -euo pipefail
           vercel pull --yes --environment=production
 
       - name: Verify pulled project matches expected project (no values printed)
+        working-directory: .
         shell: bash
         run: |
           set -euo pipefail
@@ -330,12 +332,14 @@ jobs:
           PY
 
       - name: Build (production)
+        working-directory: .
         shell: bash
         run: |
           set -euo pipefail
           vercel build --prod
 
       - name: Deploy prebuilt staged production (no domain assignment)
+        working-directory: .
         id: deploy
         shell: bash
         run: |
