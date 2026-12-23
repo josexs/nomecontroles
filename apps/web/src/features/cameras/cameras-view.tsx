@@ -268,7 +268,9 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
 
   const selectedLastConsulted = selected ? lastConsultedById[selected.id] : undefined;
   const selectedStatus = selected ? statusById[selected.id] : undefined;
-  const availableCount = cameras.filter((c) => c.status === "available").length;
+  const d2ResultCount = cameras.filter((c) => c.imageAvailability != null).length;
+  const d2AvailableCount = cameras.filter((c) => c.imageAvailability?.status === "available").length;
+  const hasD2Data = d2ResultCount > 0;
   const withImageCount = cameras.filter((c) => !!c.imageUrl).length;
   const hasFilters = !!(query || road || province || status || activeZone || favoritesOnly);
 
@@ -319,9 +321,10 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
               <p className="mt-1 text-[11px] text-text-secondary">{hasFilters ? "Con filtros aplicados" : "Resultado actual"}</p>
             </div>
             <div className="rounded-2xl border border-white/[0.08] bg-black/20 p-4 backdrop-blur-sm">
-              <p className="text-[10px] uppercase tracking-[0.16em] text-text-secondary">Disponibles</p>
-              <p className="mt-2 font-display text-3xl font-semibold tracking-tight text-success">{isDemo ? "—" : availableCount}</p>
-              <p className="mt-1 text-[11px] text-text-secondary">Según catálogo</p>
+              <p className="text-[10px] uppercase tracking-[0.16em] text-text-secondary">Disponibles (D2)</p>
+              <p className={cn("mt-2 font-display font-semibold tracking-tight", hasD2Data ? "text-3xl text-success" : "text-xl text-text-secondary")}>{isDemo ? "—" : hasD2Data ? d2AvailableCount : "Sin datos D2"}</p>
+              <p className="mt-1 text-[11px] text-text-secondary">{hasD2Data ? `Monitorización D2 (${d2ResultCount} con resultado)` : "Sin comprobaciones monitorizadas"}</p>
+              <p className="mt-1 text-[10px] text-text-secondary/70">Disponibilidad de imagen; no confirma captura reciente.</p>
             </div>
             <div className="rounded-2xl border border-white/[0.08] bg-black/20 p-4 backdrop-blur-sm">
               <p className="text-[10px] uppercase tracking-[0.16em] text-text-secondary">Con imagen</p>
@@ -411,7 +414,7 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
                   </div>
                 </div>
                 <div>
-                  <label htmlFor="status" className="mb-1.5 block text-sm text-text-secondary">Disponibilidad</label>
+                  <label htmlFor="status" className="mb-1.5 block text-sm text-text-secondary">Estado del catálogo (DGT)</label>
                   <select id="status" name="status" defaultValue={status} className="h-10 w-full rounded-xl border border-white/[0.08] bg-black/20 px-3 text-sm text-text-primary focus:border-information/50 focus:outline-none">
                     <option value="">Cualquier estado</option>
                     {statuses.map((st) => (<option key={st} value={st}>{formatCameraStatus(st)}</option>))}
@@ -589,19 +592,22 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
                       </div>
                       <div className="flex flex-wrap gap-x-6 gap-y-3">
                         <div>
-                          <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-text-secondary">Estado</p>
+                          <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-text-secondary">Estado (catálogo)</p>
                           <div className="mt-1.5"><CameraStatusBadge status={selected.status} /></div>
+                          <p className="mt-1 text-[10px] text-text-secondary/70">Catálogo DGT; no es disponibilidad HTTP.</p>
                         </div>
                         <div>
                           <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-text-secondary">Carga de imagen</p>
                           <p className="mt-1.5 text-sm text-text-primary">{statusLabel(selectedStatus)}</p>
                           <p className="mt-1 text-xs text-text-secondary/80">{selectedStatus === "ready" ? "La imagen se ha podido cargar en el navegador." : selectedStatus === "error" ? "La imagen no se ha podido cargar ahora mismo." : selectedStatus === "no-image" ? "No hay imagen publicada para esta cámara." : "Comprobando la carga de la imagen."}</p>
-                          {selected.imageAvailability?.checkedAt ? (
+                          {selected.imageAvailability ? (
                             <p className="mt-1 text-xs text-text-secondary/80">
-                              Disponibilidad monitorizada: {selected.imageAvailability.status === "available" ? "disponible" : selected.imageAvailability.status === "unavailable" ? "no disponible" : selected.imageAvailability.status === "stale_check" ? "comprobación antigua" : "desconocida"}
-                              {selected.imageAvailability.checkedAt ? ` (${new Date(selected.imageAvailability.checkedAt).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" })})` : ""}.
+                              Disponibilidad monitorizada (D2): {selected.imageAvailability.status === "available" ? "disponible" : selected.imageAvailability.status === "unavailable" ? "no disponible" : selected.imageAvailability.status === "stale_check" ? "comprobación antigua" : "desconocida"}
+                              {selected.imageAvailability.checkedAt ? ` (${new Date(selected.imageAvailability.checkedAt).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" })})` : ""}. No confirma captura reciente.
                             </p>
-                          ) : null}
+                          ) : (
+                            <p className="mt-1 text-xs text-text-secondary/80">Sin comprobación monitorizada D2 (D2 desactivado o sin datos).</p>
+                          )}
                         </div>
                       </div>
                       <div>
