@@ -142,9 +142,11 @@ jobs:
           vercel --version
 
       - name: Pull Vercel production environment/settings
+        working-directory: .
         run: vercel pull --yes --environment=production
 
       - name: Verify pulled project matches expected project (no values printed)
+        working-directory: .
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -202,6 +204,7 @@ jobs:
           PY
 
       - name: Build (production)
+        working-directory: .
         run: |
           set -euo pipefail
           APP_PUBLIC_BASE_URL="$(cat /tmp/app_public_base_url)"
@@ -209,6 +212,7 @@ jobs:
           vercel build --prod
 
       - name: Deploy prebuilt staged production (no domain assignment)
+        working-directory: .
         id: deploy
         run: |
           set -euo pipefail
