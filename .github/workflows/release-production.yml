@@ -1,0 +1,177 @@
+name: Release Production
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+env:
+  # TEMPORARY ACTIVATION GUARD (fail-closed).
+  # Production deploys are intentionally blocked until explicit authorization.
+  # To unblock a future authorized deployment phase: set to "true" in a reviewed PR.
+  PRODUCTION_DEPLOYMENTS_ENABLED: "false"
+
+concurrency:
+  group: nomecontroles-production-release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Plan production deploy (exact SHA)
+    if: >-
+      ${{
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'master'
+      }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      expected_sha: ${{ steps.plan.outputs.expected_sha }}
+      deploy_api: ${{ steps.plan.outputs.deploy_api }}
+      deploy_web: ${{ steps.plan.outputs.deploy_web }}
+      deployment_blocked: ${{ steps.plan.outputs.deployment_blocked }}
+    steps:
+      - name: Capture expected SHA
+        id: meta
+        shell: bash
+        env:
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          EVENT_NAME: ${{ github.event.workflow_run.event }}
+        run: |
+          set -euo pipefail
+          if [[ "${EVENT_NAME}" != "push" || "${HEAD_BRANCH}" != "master" ]]; then
+            echo "Refusing: workflow_run is not a push to master"
+            exit 1
+          fi
+          if [[ ! "${HEAD_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Refusing: workflow_run head_sha is invalid"
+            exit 1
+          fi
+          echo "expected_sha=${HEAD_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout expected SHA
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ steps.meta.outputs.expected_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify SHA is on origin/master and compute affected components
+        id: plan
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ steps.meta.outputs.expected_sha }}
+          BEFORE_SHA: ${{ github.event.workflow_run.head_commit.id && github.event.workflow_run.before || '' }}
+          PRODUCTION_DEPLOYMENTS_ENABLED: ${{ env.PRODUCTION_DEPLOYMENTS_ENABLED }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin master
+          if ! git merge-base --is-ancestor "${EXPECTED_SHA}" "origin/master"; then
+            echo "Refusing: expected SHA is not contained in origin/master."
+            exit 1
+          fi
+
+          # Determine diff range safely.
+          if git rev-parse --verify "${EXPECTED_SHA}^" >/dev/null 2>&1; then
+            BASE_SHA="$(git rev-parse "${EXPECTED_SHA}^")"
+          else
+            BASE_SHA=""
+          fi
+
+          deploy_api=false
+          deploy_web=false
+
+          if [[ -z "${BASE_SHA}" ]]; then
+            # First/unknown parent case: be conservative.
+            deploy_api=true
+            deploy_web=true
+            echo "No parent commit detected; conservative deploy plan (api+web)."
+          else
+            CHANGED="$(git diff --name-only "${BASE_SHA}" "${EXPECTED_SHA}")"
+            if echo "${CHANGED}" | grep -Eq '^apps/api/'; then deploy_api=true; fi
+            # Web deploy also when shared/release config affecting frontend build/release may change.
+            if echo "${CHANGED}" | grep -Eq '^(apps/web/|\.github/workflows/web-deploy-production\.yml|\.github/workflows/web-stage-production\.yml|\.github/workflows/web-promote-production\.yml|\.github/workflows/release-production\.yml|package\.json|package-lock\.json)'; then
+              deploy_web=true
+            fi
+          fi
+
+          blocked_reason=""
+          if [[ "${PRODUCTION_DEPLOYMENTS_ENABLED}" != "true" ]]; then
+            blocked_reason="PRODUCTION_DEPLOYMENTS_ENABLED is not true (temporary activation guard)"
+            echo "DEPLOYMENT BLOCKED: ${blocked_reason}"
+            echo "Planned components before block: deploy_api=${deploy_api} deploy_web=${deploy_web}"
+            deploy_api=false
+            deploy_web=false
+          fi
+
+          echo "expected_sha=${EXPECTED_SHA}" >> "$GITHUB_OUTPUT"
+          echo "deploy_api=${deploy_api}" >> "$GITHUB_OUTPUT"
+          echo "deploy_web=${deploy_web}" >> "$GITHUB_OUTPUT"
+          echo "deployment_blocked=$([[ -n "${blocked_reason}" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "Plan: expected_sha=${EXPECTED_SHA} deploy_api=${deploy_api} deploy_web=${deploy_web} blocked=$([[ -n "${blocked_reason}" ]] && echo true || echo false)"
+
+  deploy-api:
+    name: Deploy API (Render)
+    needs: plan
+    if: ${{ needs.plan.outputs.deploy_api == 'true' }}
+    uses: ./.github/workflows/api-deploy-production.yml
+    with:
+      expected_sha: ${{ needs.plan.outputs.expected_sha }}
+    secrets:
+      RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+      RENDER_SERVICE_ID: ${{ secrets.RENDER_SERVICE_ID }}
+
+  deploy-web:
+    name: Deploy Web (Vercel)
+    needs: [plan, deploy-api]
+    if: ${{ !cancelled() && needs.plan.outputs.deploy_web == 'true' && (needs.plan.outputs.deploy_api != 'true' || needs.deploy-api.result == 'success') }}
+    uses: ./.github/workflows/web-deploy-production.yml
+    with:
+      expected_sha: ${{ needs.plan.outputs.expected_sha }}
+    secrets:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+
+  summary:
+    name: Release summary
+    needs: [plan, deploy-api, deploy-web]
+    if: ${{ always() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Report result
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ needs.plan.outputs.expected_sha }}
+          PLAN_API: ${{ needs.plan.outputs.deploy_api }}
+          PLAN_WEB: ${{ needs.plan.outputs.deploy_web }}
+          API_RESULT: ${{ needs.deploy-api.result }}
+          WEB_RESULT: ${{ needs.deploy-web.result }}
+          DEPLOYMENT_BLOCKED: ${{ needs.plan.outputs.deployment_blocked }}
+        run: |
+          set -euo pipefail
+          echo "expected_sha=${EXPECTED_SHA}"
+          echo "plan.deploy_api=${PLAN_API}"
+          echo "plan.deploy_web=${PLAN_WEB}"
+          echo "deploy_api.result=${API_RESULT}"
+          echo "deploy_web.result=${WEB_RESULT}"
+          echo "deployment_blocked=${DEPLOYMENT_BLOCKED}"
+          if [[ "${DEPLOYMENT_BLOCKED}" == "true" ]]; then
+            echo "Release orchestration completed in BLOCKED mode: CI evaluated, production deploys intentionally skipped."
+            exit 0
+          fi
+          if [[ "${PLAN_API}" == "true" && "${API_RESULT}" != "success" ]]; then
+            echo "Release failed: API deploy required but not successful."
+            exit 1
+          fi
+          if [[ "${PLAN_WEB}" == "true" && "${WEB_RESULT}" != "success" ]]; then
+            echo "Release failed: Web deploy required but not successful."
+            exit 1
+          fi
+          echo "Release completed for required components."

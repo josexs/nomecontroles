@@ -1,8 +1,8 @@
 name: D2 Camera Image Probe
 
 on:
-  schedule:
-    - cron: "*/30 * * * *" # UTC
+  # Automatic schedule suspended until D2 activation is explicitly authorized.
+  # Manual execution remains available for controlled/diagnostic runs.
   workflow_dispatch:
 
 permissions:
