@@ -408,7 +408,7 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
                         <p><span className="text-text-secondary/70">Cámaras incluidas:</span> {activeZoneDef.sourceIds.length}.</p>
                         <p><span className="text-text-secondary/70">POV/orientación:</span> no verificada.</p>
                         <p><span className="text-text-secondary/70">Hora de captura DGT:</span> no confirmada.</p>
-                        <p><span className="text-text-secondary/70">Monitorización D2:</span> {hasD2Data ? "hay datos de disponibilidad (no captura reciente)." : "sin datos/comprobaciones activas."}</p>
+                        <p><span className="text-text-secondary/70">Monitorización D2:</span> {hasD2Data ? "hay datos de disponibilidad (no confirma captura reciente)." : "sin datos/comprobaciones activas."}</p>
                       </div>
                     </details>
                   )}
