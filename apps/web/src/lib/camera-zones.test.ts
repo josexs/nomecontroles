@@ -64,6 +64,14 @@ describe("camera-zones catalog", () => {
     expect(isCameraZoneId("valdesqui-entorno")).toBe(false);
     expect(getCameraZone("valdesqui")).toBeUndefined();
   });
+
+  it("exposes zone kind metadata (puerto/acceso/conjunto)", () => {
+    expect(getCameraZone("navacerrada-puerto")?.kind).toBe("puerto");
+    expect(getCameraZone("cotos-puerto")?.kind).toBe("puerto");
+    expect(getCameraZone("navacerrada-accesos")?.kind).toBe("acceso");
+    expect(getCameraZone("accesos-segovia-cl601")?.kind).toBe("acceso");
+    expect(getCameraZone("navacerrada-cotos")?.kind).toBe("conjunto");
+  });
 });
 
 describe("cameraBelongsToZone", () => {
