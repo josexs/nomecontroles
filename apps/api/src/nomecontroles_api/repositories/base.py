@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional, Protocol
 
-from nomecontroles_api.domain.models import Camera, Incident, IngestionRun, SourceStatus, SpeedControl
+from nomecontroles_api.domain.models import Camera, Incident, IngestionRun, SourceStatus, SpeedControl, TrafficPoint
 
 
 class IncidentRepository(Protocol):
@@ -107,6 +107,31 @@ class SpeedControlRepository(Protocol):
 
     def count(self) -> int:
         """Total records in the collection (no filter)."""
+        ...
+
+
+class TrafficPointRepository(Protocol):
+    def upsert_traffic_points(self, source_key: str, points: list[TrafficPoint]) -> dict[str, int]:
+        ...
+
+    def list_traffic_points(
+        self,
+        *,
+        q: Optional[str] = None,
+        reliability: Optional[str] = None,
+        level_min: Optional[int] = None,
+        level_max: Optional[int] = None,
+        has_error: Optional[bool] = None,
+        bbox: Optional[tuple[float, float, float, float]] = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[list[TrafficPoint], int]:
+        ...
+
+    def get_traffic_point(self, point_id: str) -> Optional[TrafficPoint]:
+        ...
+
+    def count(self) -> int:
         ...
 
 

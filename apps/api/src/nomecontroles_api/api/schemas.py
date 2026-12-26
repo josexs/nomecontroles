@@ -5,7 +5,7 @@ from typing import Any, Generic, Optional, TypeVar
 
 from pydantic import BaseModel, Field
 
-from nomecontroles_api.domain.models import Camera, Freshness, Incident, IngestionRun, Place, RoutePath, SourceStatus, SpeedControl
+from nomecontroles_api.domain.models import Camera, Freshness, Incident, IngestionRun, Place, RoutePath, SourceStatus, SpeedControl, TrafficPoint
 
 T = TypeVar("T")
 
@@ -279,6 +279,7 @@ class AdminCountsData(BaseModel):
     incidents: int
     cameras: int
     speedControls: int
+    trafficPoints: int = 0
 
 
 class IngestionRunOut(BaseModel):
@@ -312,6 +313,60 @@ def ingestion_run_to_out(run: IngestionRun) -> IngestionRunOut:
         recordsInserted=run.recordsInserted,
         recordsUpdated=run.recordsUpdated,
         error=run.error,
+    )
+
+
+class TrafficPointOut(BaseModel):
+    """API response model for a Madrid traffic intensity measurement point."""
+
+    id: str
+    sourceId: str
+    name: str
+    roadLabel: Optional[str] = None
+    direction: Optional[str] = None
+    pointType: str
+    intensity: Optional[int] = None
+    occupancy: Optional[float] = None
+    load: Optional[int] = None
+    serviceLevel: Optional[int] = None
+    saturationIntensity: Optional[int] = None
+    error: bool = False
+    reliability: str
+    subarea: Optional[str] = None
+    accessId: Optional[str] = None
+    originalX: Optional[float] = None
+    originalY: Optional[float] = None
+    geometry: Optional[dict[str, Any]] = None
+    source: dict[str, Any]
+    observedAt: Optional[datetime] = None
+    feedTimestamp: Optional[datetime] = None
+    freshness: Freshness
+
+
+def traffic_point_to_out(point: TrafficPoint) -> TrafficPointOut:
+    return TrafficPointOut(
+        id=point.id,
+        sourceId=point.sourceId,
+        name=point.name,
+        roadLabel=point.roadLabel,
+        direction=point.direction,
+        pointType=point.pointType,
+        intensity=point.intensity,
+        occupancy=point.occupancy,
+        load=point.load,
+        serviceLevel=point.serviceLevel,
+        saturationIntensity=point.saturationIntensity,
+        error=point.error,
+        reliability=point.reliability,
+        subarea=point.subarea,
+        accessId=point.accessId,
+        originalX=point.originalX,
+        originalY=point.originalY,
+        geometry=point.geometry.model_dump() if point.geometry else None,
+        source=point.source.model_dump(),
+        observedAt=point.observedAt,
+        feedTimestamp=point.feedTimestamp,
+        freshness=point.freshness,
     )
 
 

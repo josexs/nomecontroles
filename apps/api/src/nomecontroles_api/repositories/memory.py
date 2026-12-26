@@ -11,6 +11,7 @@ from nomecontroles_api.domain.models import (
     IngestionRun,
     SourceStatus,
     SpeedControl,
+    TrafficPoint,
     compute_lifecycle,
 )
 from nomecontroles_api.repositories.merge import merge_incident_docs
@@ -355,3 +356,72 @@ class InMemoryIngestionRunRepository:
         items.sort(key=lambda r: r.startedAt, reverse=True)
         total = len(items)
         return [deepcopy(r) for r in items[offset : offset + limit]], total
+
+
+class InMemoryTrafficPointRepository:
+    def __init__(self) -> None:
+        self._items: dict[str, TrafficPoint] = {}  # key: source|sourceId
+
+    def _key(self, source_name: str, source_id: str) -> str:
+        return f"{source_name}|{source_id}"
+
+    def upsert_traffic_points(self, source_key: str, points: list[TrafficPoint]) -> dict[str, int]:
+        inserted = 0
+        updated = 0
+        for point in points:
+            k = self._key(point.source.name, point.sourceId)
+            if k in self._items:
+                updated += 1
+            else:
+                inserted += 1
+            self._items[k] = point
+        return {"inserted": inserted, "updated": updated, "total": len(points)}
+
+    def list_traffic_points(
+        self,
+        *,
+        q: Optional[str] = None,
+        reliability: Optional[str] = None,
+        level_min: Optional[int] = None,
+        level_max: Optional[int] = None,
+        has_error: Optional[bool] = None,
+        bbox: Optional[tuple[float, float, float, float]] = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[list[TrafficPoint], int]:
+        items = list(self._items.values())
+        if q:
+            needle = q.lower()
+            items = [i for i in items if needle in (i.name or "").lower() or needle in (i.roadLabel or "").lower() or needle in str(i.sourceId or "").lower()]
+        if reliability:
+            items = [i for i in items if i.reliability == reliability]
+        if has_error is not None:
+            items = [i for i in items if i.error is has_error]
+        if level_min is not None:
+            items = [i for i in items if i.serviceLevel is not None and i.serviceLevel >= level_min]
+        if level_max is not None:
+            items = [i for i in items if i.serviceLevel is not None and i.serviceLevel <= level_max]
+        if bbox is not None:
+            min_lon, min_lat, max_lon, max_lat = bbox
+            filtered = []
+            for i in items:
+                geom = i.geometry
+                if not geom or geom.type != "Point" or not isinstance(geom.coordinates, list) or len(geom.coordinates) != 2:
+                    continue
+                lon, lat = geom.coordinates
+                if isinstance(lon, (int, float)) and isinstance(lat, (int, float)) and min_lon <= float(lon) <= max_lon and min_lat <= float(lat) <= max_lat:
+                    filtered.append(i)
+            items = filtered
+        items.sort(key=lambda i: i.id)
+        items.sort(key=lambda i: (_as_aware_or_min(i.observedAt), _as_aware_or_min(i.feedTimestamp)), reverse=True)
+        total = len(items)
+        return [deepcopy(i) for i in items[offset: offset + limit]], total
+
+    def get_traffic_point(self, point_id: str) -> Optional[TrafficPoint]:
+        for item in self._items.values():
+            if item.id == point_id:
+                return deepcopy(item)
+        return None
+
+    def count(self) -> int:
+        return len(self._items)

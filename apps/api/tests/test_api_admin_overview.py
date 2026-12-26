@@ -140,10 +140,10 @@ def test_overview_reports_real_counts_and_source_states():
         # Memory backend in tests: explicit, never presented as MongoDB.
         assert data["mongo"] == {"backend": "memory", "connected": False, "latencyMs": None}
 
-        assert data["counts"] == {"incidents": 2, "cameras": 1, "speedControls": 3}
+        assert data["counts"] == {"incidents": 2, "cameras": 1, "speedControls": 3, "trafficPoints": 0}
 
         by_key = {s["sourceKey"]: s for s in data["sources"]}
-        assert set(by_key) == {"dgt_incidents_v37", "dgt_cameras_v37", "dgt_radars_v1"}
+        assert set(by_key) == {"dgt_incidents_v37", "dgt_cameras_v37", "dgt_radars_v1", "madrid_traffic_intensity"}
 
         incidents = by_key["dgt_incidents_v37"]
         assert incidents["freshness"] == "live"
@@ -171,6 +171,7 @@ def test_overview_counts_follow_the_real_collections():
             "incidents": 0,
             "cameras": 0,
             "speedControls": 0,
+            "trafficPoints": 0,
         }
         services = client.app.state.services
         services.incident_repo.upsert_incidents("dgt_incidents_v37", [_incident(9)])

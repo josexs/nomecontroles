@@ -14,6 +14,7 @@ from nomecontroles_api.domain.models import (
     IngestionRun,
     SourceStatus,
     SpeedControl,
+    TrafficPoint,
 )
 from nomecontroles_api.repositories.merge import merge_incident_docs
 
@@ -508,3 +509,109 @@ def _apply_text_query(query: dict[str, Any], q: Optional[str], fields: list[str]
 def create_mongo_client(uri: str) -> MongoClient:
     # Short server selection timeout so misconfig fails fast.
     return MongoClient(uri, serverSelectionTimeoutMS=5000, connectTimeoutMS=5000)
+
+
+def _traffic_point_doc(point: TrafficPoint) -> dict[str, Any]:
+    return point.model_dump(mode="python")
+
+
+def _traffic_point_from_doc(doc: dict[str, Any]) -> TrafficPoint:
+    doc = dict(doc)
+    doc.pop("_id", None)
+    for key in ["observedAt", "feedTimestamp"]:
+        doc[key] = _dt(doc.get(key))
+    return TrafficPoint.model_validate(doc)
+
+
+class MongoTrafficPointRepository:
+    def __init__(self, db):
+        self.col: Collection = db["traffic_points"]
+
+    def ensure_indexes(self) -> None:
+        self.col.create_index([("source.name", ASCENDING), ("sourceId", ASCENDING)], unique=True)
+        self.col.create_index([("observedAt", DESCENDING)])
+        self.col.create_index([("serviceLevel", ASCENDING)])
+        self.col.create_index([("reliability", ASCENDING)])
+        self.col.create_index([("geometry", GEOSPHERE)], sparse=True)
+
+    def upsert_traffic_points(self, source_key: str, points: list[TrafficPoint]) -> dict[str, int]:
+        inserted = 0
+        updated = 0
+        for point in points:
+            doc = _traffic_point_doc(point)
+            existing = self.col.find_one({"source.name": point.source.name, "sourceId": point.sourceId})
+            if existing is None:
+                try:
+                    self.col.insert_one(doc)
+                    inserted += 1
+                except DuplicateKeyError:
+                    self.col.update_one(
+                        {"source.name": point.source.name, "sourceId": point.sourceId},
+                        {"$set": _updatable_doc(doc)},
+                    )
+                    updated += 1
+            else:
+                self.col.update_one(
+                    {"source.name": point.source.name, "sourceId": point.sourceId},
+                    {"$set": _updatable_doc(doc)},
+                )
+                updated += 1
+        return {"inserted": inserted, "updated": updated, "total": len(points)}
+
+    def list_traffic_points(
+        self,
+        *,
+        q: Optional[str] = None,
+        reliability: Optional[str] = None,
+        level_min: Optional[int] = None,
+        level_max: Optional[int] = None,
+        has_error: Optional[bool] = None,
+        bbox: Optional[tuple[float, float, float, float]] = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[list[TrafficPoint], int]:
+        query: dict[str, Any] = {}
+        _apply_text_query(query, q, ["name", "roadLabel", "sourceId"])
+        if reliability:
+            query["reliability"] = reliability
+        if has_error is not None:
+            query["error"] = has_error
+        if level_min is not None or level_max is not None:
+            rng: dict[str, Any] = {}
+            if level_min is not None:
+                rng["$gte"] = level_min
+            if level_max is not None:
+                rng["$lte"] = level_max
+            query["serviceLevel"] = rng
+        if bbox is not None:
+            min_lon, min_lat, max_lon, max_lat = bbox
+            # Use GeoJSON polygon for 2dsphere index compatibility.
+            query["geometry"] = {
+                "$geoWithin": {
+                    "$geometry": {
+                        "type": "Polygon",
+                        "coordinates": [[
+                            [min_lon, min_lat],
+                            [max_lon, min_lat],
+                            [max_lon, max_lat],
+                            [min_lon, max_lat],
+                            [min_lon, min_lat],
+                        ]],
+                    }
+                }
+            }
+        total = self.col.count_documents(query)
+        cursor = (
+            self.col.find(query)
+            .sort([("observedAt", DESCENDING), ("feedTimestamp", DESCENDING), ("id", ASCENDING)])
+            .skip(offset)
+            .limit(limit)
+        )
+        return [_traffic_point_from_doc(doc) for doc in cursor], total
+
+    def get_traffic_point(self, point_id: str) -> Optional[TrafficPoint]:
+        doc = self.col.find_one({"id": point_id})
+        return _traffic_point_from_doc(doc) if doc else None
+
+    def count(self) -> int:
+        return self.col.count_documents({})

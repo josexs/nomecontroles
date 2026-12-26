@@ -91,6 +91,30 @@ class Settings(BaseSettings):
     dgt_radars_stale_after_seconds: int = Field(default=172800, alias="DGT_RADARS_STALE_AFTER_SECONDS")
     dgt_radars_max_bytes: int = Field(default=15 * 1024 * 1024, alias="DGT_RADARS_MAX_BYTES")
 
+    # Madrid municipal traffic intensity (Ayto. Madrid, datos.madrid.es 202087).
+    # Disabled by default: no automatic polling, no activation without explicit config.
+    madrid_traffic_enabled: bool = Field(default=False, alias="MADRID_TRAFFIC_ENABLED")
+    madrid_traffic_url: str = Field(
+        default="https://datos.madrid.es/egob/catalogo/202087-0-trafico-intensidad.xml",
+        alias="MADRID_TRAFFIC_URL",
+    )
+    madrid_traffic_timeout_seconds: float = Field(default=20.0, alias="MADRID_TRAFFIC_TIMEOUT_SECONDS")
+    madrid_traffic_poll_interval_seconds: int = Field(default=0, alias="MADRID_TRAFFIC_POLL_INTERVAL_SECONDS")
+    madrid_traffic_stale_after_seconds: int = Field(default=900, alias="MADRID_TRAFFIC_STALE_AFTER_SECONDS")
+    madrid_traffic_max_bytes: int = Field(default=10 * 1024 * 1024, alias="MADRID_TRAFFIC_MAX_BYTES")
+    # Source CRS for st_x/st_y. Evidence (see docs/MADRID-TRAFFIC-INTENSITY.md):
+    # projected meters in Madrid range consistent with ETRS89 / UTM zone 30N
+    # (EPSG:25830), which is Madrid's standard projected CRS. Configurable to
+    # allow explicit override if official documentation confirms a different CRS.
+    madrid_traffic_source_crs: str = Field(default="EPSG:25830", alias="MADRID_TRAFFIC_SOURCE_CRS")
+    # Safety guard: reject catalog updates that are implausibly smaller than a
+    # known-good baseline (protects against partial/truncated snapshots).
+    madrid_traffic_min_records: int = Field(default=500, alias="MADRID_TRAFFIC_MIN_RECORDS")
+    # Relative guard vs previous successful catalog size (0.0 disables).
+    madrid_traffic_min_ratio_vs_previous: float = Field(default=0.7, alias="MADRID_TRAFFIC_MIN_RATIO_VS_PREVIOUS")
+    # Explicit CRS confirmation gate. Keep false until CRS is confirmed by official evidence.
+    madrid_traffic_crs_confirmed: bool = Field(default=False, alias="MADRID_TRAFFIC_CRS_CONFIRMED")
+
     # Routing/geocoding providers (keyless public instances for low-volume
     # dev use; self-host for anything heavier — see docs/DATA-SOURCES.md).
     # No secrets involved; plain base URLs safe to commit as defaults.
