@@ -15,6 +15,7 @@ from starlette.datastructures import MutableHeaders
 from nomecontroles_api.adapters.dgt_cameras import DGTCameraAdapter, SOURCE_KEY as CAMERAS_SOURCE_KEY
 from nomecontroles_api.adapters.dgt_datex2 import DGTDatex2IncidentAdapter, SOURCE_KEY as INCIDENTS_SOURCE_KEY
 from nomecontroles_api.adapters.dgt_radars import DGTRadarAdapter, SOURCE_KEY as RADARS_SOURCE_KEY
+from nomecontroles_api.adapters.madrid_traffic import MadridTrafficAdapter, SOURCE_KEY as MADRID_TRAFFIC_SOURCE_KEY
 from nomecontroles_api.api.schemas import (
     AdminCountsData,
     AdminLoginIn,
@@ -34,12 +35,14 @@ from nomecontroles_api.api.schemas import (
     RouteOut,
     SpeedControlOut,
     StatusData,
+    TrafficPointOut,
     camera_to_out,
     incident_to_out,
     ingestion_run_to_out,
     place_to_out,
     route_to_out,
     speed_control_to_out,
+    traffic_point_to_out,
 )
 from nomecontroles_api.core.admin_auth import (
     PROXY_ORIGIN_SECRET_HEADER,
@@ -60,6 +63,7 @@ from nomecontroles_api.repositories.base import (
     IngestionRunRepository,
     SourceStatusRepository,
     SpeedControlRepository,
+    TrafficPointRepository,
 )
 from nomecontroles_api.repositories.memory import (
     InMemoryCameraImageCheckRepository,
@@ -68,10 +72,12 @@ from nomecontroles_api.repositories.memory import (
     InMemoryIngestionRunRepository,
     InMemorySourceStatusRepository,
     InMemorySpeedControlRepository,
+    InMemoryTrafficPointRepository,
 )
 from nomecontroles_api.services.camera_ingestion import CameraIngestionService
 from nomecontroles_api.services.camera_image_probe import CameraImageProbeService
 from nomecontroles_api.services.ingestion import AlreadyRunningError, IngestionService, _safe_error
+from nomecontroles_api.services.madrid_traffic_ingestion import MadridTrafficIngestionService
 from nomecontroles_api.services.radar_ingestion import RadarIngestionService
 from nomecontroles_api.services.purge import IncidentPurgeService
 
@@ -157,6 +163,8 @@ class Services:
         run_repo: IngestionRunRepository | None = None,
         speed_control_repo: SpeedControlRepository | None = None,
         radar_ingestion: RadarIngestionService | None = None,
+        traffic_point_repo: TrafficPointRepository | None = None,
+        madrid_traffic_ingestion: MadridTrafficIngestionService | None = None,
         camera_image_probe: CameraImageProbeService | None = None,
         camera_image_check_repo=None,
         purge: IncidentPurgeService | None = None,
@@ -165,11 +173,13 @@ class Services:
         self.incident_repo = incident_repo
         self.camera_repo = camera_repo
         self.speed_control_repo = speed_control_repo
+        self.traffic_point_repo = traffic_point_repo
         self.source_status_repo = source_status_repo
         self.run_repo = run_repo
         self.ingestion = ingestion
         self.camera_ingestion = camera_ingestion
         self.radar_ingestion = radar_ingestion
+        self.madrid_traffic_ingestion = madrid_traffic_ingestion
         self.camera_image_probe = camera_image_probe
         self.camera_image_check_repo = camera_image_check_repo
         self.purge = purge
@@ -334,6 +344,7 @@ def build_services(app_settings: Settings) -> Services:
             MongoProbeExecutionLock,
             MongoSourceStatusRepository,
             MongoSpeedControlRepository,
+            MongoTrafficPointRepository,
         )
 
         client, db = _open_mongo_db(app_settings)
@@ -341,11 +352,13 @@ def build_services(app_settings: Settings) -> Services:
             incident_repo = MongoIncidentRepository(db)
             camera_repo = MongoCameraRepository(db)
             speed_control_repo = MongoSpeedControlRepository(db)
+            traffic_point_repo = MongoTrafficPointRepository(db)
             source_status_repo = MongoSourceStatusRepository(db)
             run_repo = MongoIngestionRunRepository(db)
             incident_repo.ensure_indexes()
             camera_repo.ensure_indexes()
             speed_control_repo.ensure_indexes()
+            traffic_point_repo.ensure_indexes()
             source_status_repo.ensure_indexes()
             run_repo.ensure_indexes()
             logger.info("storage.backend=mongodb db=%s", app_settings.mongodb_db)
@@ -360,6 +373,7 @@ def build_services(app_settings: Settings) -> Services:
         incident_repo = InMemoryIncidentRepository()
         camera_repo = InMemoryCameraRepository()
         speed_control_repo = InMemorySpeedControlRepository()
+        traffic_point_repo = InMemoryTrafficPointRepository()
         source_status_repo = InMemorySourceStatusRepository()
         run_repo = InMemoryIngestionRunRepository()
         logger.info("storage.backend=memory")
@@ -429,6 +443,22 @@ def build_services(app_settings: Settings) -> Services:
             stale_after_seconds=app_settings.dgt_radars_stale_after_seconds,
             run_repo=run_repo,
         )
+        madrid_traffic_adapter = MadridTrafficAdapter(
+            url=app_settings.madrid_traffic_url,
+            timeout_seconds=app_settings.madrid_traffic_timeout_seconds,
+            max_bytes=app_settings.madrid_traffic_max_bytes,
+            source_crs=app_settings.madrid_traffic_source_crs,
+            min_records=app_settings.madrid_traffic_min_records,
+        )
+        madrid_traffic_ingestion = MadridTrafficIngestionService(
+            traffic_repo=traffic_point_repo,
+            source_status_repo=source_status_repo,
+            adapter=madrid_traffic_adapter,
+            stale_after_seconds=app_settings.madrid_traffic_stale_after_seconds,
+            run_repo=run_repo,
+            min_ratio_vs_previous=app_settings.madrid_traffic_min_ratio_vs_previous,
+            crs_confirmed=app_settings.madrid_traffic_crs_confirmed,
+        )
         purge = IncidentPurgeService(
             incident_repo=incident_repo,
             source_status_repo=source_status_repo,
@@ -443,11 +473,13 @@ def build_services(app_settings: Settings) -> Services:
             incident_repo=incident_repo,
             camera_repo=camera_repo,
             speed_control_repo=speed_control_repo,
+            traffic_point_repo=traffic_point_repo,
             source_status_repo=source_status_repo,
             run_repo=run_repo,
             ingestion=ingestion,
             camera_ingestion=camera_ingestion,
             radar_ingestion=radar_ingestion,
+            madrid_traffic_ingestion=madrid_traffic_ingestion,
             camera_image_probe=camera_image_probe,
             camera_image_check_repo=camera_image_check_repo,
             purge=purge,
@@ -518,6 +550,16 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
                 )
             else:
                 logger.info("ingestion.loop.disabled source=%s", RADARS_SOURCE_KEY)
+            if app_settings.madrid_traffic_enabled and app_settings.madrid_traffic_poll_interval_seconds > 0:
+                tasks.append(
+                    asyncio.create_task(
+                        services.madrid_traffic_ingestion.run_periodic(
+                            app_settings.madrid_traffic_poll_interval_seconds, stop_event=stop_event
+                        )
+                    )
+                )
+            else:
+                logger.info("ingestion.loop.disabled source=%s", MADRID_TRAFFIC_SOURCE_KEY)
             if app_settings.dgt_camera_image_probe_enabled and services.camera_image_probe is not None:
                 tasks.append(
                     asyncio.create_task(
@@ -831,6 +873,82 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
             meta=Meta(generatedAt=now),
         )
 
+    def _parse_bbox(value: Optional[str]) -> Optional[tuple[float, float, float, float]]:
+        if value is None or not value.strip():
+            return None
+        parts = [p.strip() for p in value.split(",")]
+        if len(parts) != 4:
+            raise HTTPException(status_code=422, detail="Invalid bbox (expected minLon,minLat,maxLon,maxLat)")
+        try:
+            min_lon, min_lat, max_lon, max_lat = (float(p) for p in parts)
+        except ValueError:
+            raise HTTPException(status_code=422, detail="Invalid bbox (expected numeric minLon,minLat,maxLon,maxLat)")
+        if not (-180 <= min_lon <= 180 and -180 <= max_lon <= 180 and -90 <= min_lat <= 90 and -90 <= max_lat <= 90):
+            raise HTTPException(status_code=422, detail="Invalid bbox (out of range)")
+        if min_lon > max_lon or min_lat > max_lat:
+            raise HTTPException(status_code=422, detail="Invalid bbox (min must be <= max)")
+        return (min_lon, min_lat, max_lon, max_lat)
+
+    @app.get("/api/v1/traffic/points", response_model=Envelope[list[TrafficPointOut]], tags=["traffic"])
+    def list_traffic_points(
+        request: Request,
+        q: Optional[str] = Query(default=None, max_length=100, description="Text search over name/roadLabel/sourceId"),
+        reliability: Optional[str] = Query(default=None, description="Filter by reliability: reliable | unreliable | unknown"),
+        service_level: Optional[int] = Query(default=None, ge=0, le=10, description="Filter by exact service level"),
+        level_min: Optional[int] = Query(default=None, ge=0, le=10, description="Minimum service level"),
+        level_max: Optional[int] = Query(default=None, ge=0, le=10, description="Maximum service level"),
+        has_error: Optional[bool] = Query(default=None, description="Filter by source error flag"),
+        bbox: Optional[str] = Query(default=None, description="Geographic filter as minLon,minLat,maxLon,maxLat"),
+        limit: int = Query(default=100, ge=1, le=500),
+        offset: int = Query(default=0, ge=0),
+    ) -> Envelope[list[TrafficPointOut]]:
+        services = _services(request)
+        if services.traffic_point_repo is None:
+            raise HTTPException(status_code=503, detail="Traffic repository not initialized")
+        if reliability is not None and reliability not in {"reliable", "unreliable", "unknown"}:
+            raise HTTPException(status_code=422, detail="Invalid reliability (expected reliable | unreliable | unknown)")
+        if service_level is not None:
+            level_min = service_level
+            level_max = service_level
+        bbox_parsed = _parse_bbox(bbox)
+        items, total = services.traffic_point_repo.list_traffic_points(
+            q=q,
+            reliability=reliability,
+            level_min=level_min,
+            level_max=level_max,
+            has_error=has_error,
+            bbox=bbox_parsed,
+            limit=limit,
+            offset=offset,
+        )
+        now = _now()
+        stale_after = app_settings.madrid_traffic_stale_after_seconds
+        src = services.source_status_repo.get("madrid_traffic_intensity")
+        if src and src.staleAfterSeconds:
+            stale_after = src.staleAfterSeconds
+        for item in items:
+            item.freshness = compute_freshness(last_success_at=item.observedAt, stale_after_seconds=stale_after, now=now)
+        return Envelope(
+            data=[traffic_point_to_out(i) for i in items],
+            meta=Meta(generatedAt=now, total=total, limit=limit, offset=offset),
+        )
+
+    @app.get("/api/v1/traffic/points/{point_id}", response_model=Envelope[TrafficPointOut], tags=["traffic"])
+    def get_traffic_point(point_id: str, request: Request) -> Envelope[TrafficPointOut]:
+        services = _services(request)
+        if services.traffic_point_repo is None:
+            raise HTTPException(status_code=503, detail="Traffic repository not initialized")
+        item = services.traffic_point_repo.get_traffic_point(point_id)
+        if not item:
+            raise HTTPException(status_code=404, detail="Traffic point not found")
+        now = _now()
+        stale_after = app_settings.madrid_traffic_stale_after_seconds
+        src = services.source_status_repo.get("madrid_traffic_intensity")
+        if src and src.staleAfterSeconds:
+            stale_after = src.staleAfterSeconds
+        item.freshness = compute_freshness(last_success_at=item.observedAt, stale_after_seconds=stale_after, now=now)
+        return Envelope(data=traffic_point_to_out(item), meta=Meta(generatedAt=now))
+
     @app.get("/api/v1/speed-controls", response_model=Envelope[list[SpeedControlOut]], tags=["speed-controls"])
     def list_speed_controls(
         request: Request,
@@ -1080,6 +1198,7 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
             (INCIDENTS_SOURCE_KEY, "DGT (NAP DATEX2 v3.7 incidents)", app_settings.dgt_incidents_stale_after_seconds),
             (CAMERAS_SOURCE_KEY, "DGT (NAP DATEX2 v3.7 cameras)", app_settings.dgt_cameras_stale_after_seconds),
             (RADARS_SOURCE_KEY, "DGT (NAP DATEX2 radares fijos y tramos)", app_settings.dgt_radars_stale_after_seconds),
+            (MADRID_TRAFFIC_SOURCE_KEY, "Ayuntamiento de Madrid (tráfico intensidad)", app_settings.madrid_traffic_stale_after_seconds),
         )
         sources: list[AdminSourceData] = []
         for key, fallback_name, stale_after in known_sources:
@@ -1121,6 +1240,7 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
             incidents=services.incident_repo.count(),
             cameras=services.camera_repo.count(),
             speedControls=services.speed_control_repo.count() if services.speed_control_repo else 0,
+            trafficPoints=services.traffic_point_repo.count() if services.traffic_point_repo else 0,
         )
 
         return Envelope(
@@ -1166,7 +1286,7 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
     # existing ingestion service guarded by the same in-process exclusive
     # lock as the periodic loops. No new execution path is invented and
     # nothing outside the allowlist can be dispatched dynamically.
-    _MANUAL_TRIGGER_ALLOWLIST = {INCIDENTS_SOURCE_KEY, CAMERAS_SOURCE_KEY, RADARS_SOURCE_KEY}
+    _MANUAL_TRIGGER_ALLOWLIST = {INCIDENTS_SOURCE_KEY, CAMERAS_SOURCE_KEY, RADARS_SOURCE_KEY, MADRID_TRAFFIC_SOURCE_KEY}
 
     @app.post("/api/v1/admin/ingest/{source_key}", response_model=Envelope[IngestionRunOut], tags=["admin"])
     def admin_trigger_ingestion(source_key: str, request: Request) -> Envelope[IngestionRunOut]:
@@ -1175,6 +1295,8 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
             raise HTTPException(status_code=403, detail="Forbidden")
         if not app_settings.admin_ingest_enabled:
             raise HTTPException(status_code=403, detail="Manual ingestion is disabled")
+        if source_key == MADRID_TRAFFIC_SOURCE_KEY and not app_settings.madrid_traffic_enabled:
+            raise HTTPException(status_code=403, detail="Madrid traffic source is disabled")
         if source_key not in _MANUAL_TRIGGER_ALLOWLIST:
             raise HTTPException(status_code=404, detail="Unknown source")
         services = _services(request)
@@ -1182,6 +1304,7 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
             INCIDENTS_SOURCE_KEY: services.ingestion.run_dgt_incidents_once,
             CAMERAS_SOURCE_KEY: services.camera_ingestion.run_dgt_cameras_once,
             RADARS_SOURCE_KEY: services.radar_ingestion.run_dgt_radars_once if services.radar_ingestion else None,
+            MADRID_TRAFFIC_SOURCE_KEY: services.madrid_traffic_ingestion.run_madrid_traffic_once if services.madrid_traffic_ingestion else None,
         }
         runner = runners[source_key]
         if runner is None:  # pragma: no cover - wiring guarantees it

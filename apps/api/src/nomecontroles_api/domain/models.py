@@ -223,6 +223,46 @@ class RoutePath(BaseModel):
     source: SourceRef
 
 
+TrafficReliability = Literal["reliable", "unreliable", "unknown"]
+
+
+class TrafficPoint(BaseModel):
+    """Normalized traffic intensity measurement point (Madrid municipal feed).
+
+    sourceId is the stable PM identifier (idelem). feedTimestamp is the
+    snapshot timestamp published by the feed (Europe/Madrid local time
+    parsed to UTC); observedAt is Nomecontroles' own observation time.
+    originalX/originalY preserve source projected coordinates; geometry is
+    the converted WGS84 Point (lon,lat) when conversion is possible.
+    When error is True (source reports error=S) the measurement is
+    unreliable and must not be presented as valid traffic state.
+    """
+
+    id: str
+    sourceId: str
+    name: str
+    roadLabel: Optional[str] = None
+    direction: Optional[str] = None
+    pointType: str = "unknown"
+    intensity: Optional[int] = None
+    occupancy: Optional[float] = None
+    load: Optional[int] = None
+    serviceLevel: Optional[int] = None
+    saturationIntensity: Optional[int] = None
+    error: bool = False
+    reliability: TrafficReliability = "unknown"
+    subarea: Optional[str] = None
+    accessId: Optional[str] = None
+    originalX: Optional[float] = None
+    originalY: Optional[float] = None
+    geometry: Optional[GeoJSONGeometry] = None
+    source: SourceRef
+    observedAt: Optional[datetime] = None
+    feedTimestamp: Optional[datetime] = None
+    freshness: Freshness = "unavailable"
+    raw: dict[str, Any] = Field(default_factory=dict)
+
+
 class SourceStatus(BaseModel):
     sourceKey: str
     name: str
