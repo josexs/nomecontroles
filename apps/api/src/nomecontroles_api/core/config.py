@@ -115,7 +115,10 @@ class Settings(BaseSettings):
         default="https://datos.madrid.es/egob/catalogo/202087-0-trafico-intensidad.xml",
         alias="MADRID_TRAFFIC_URL",
     )
-    madrid_traffic_timeout_seconds: float = Field(default=20.0, alias="MADRID_TRAFFIC_TIMEOUT_SECONDS")
+    # The datos.madrid.es portal is slow (observed ReadTimeout at 20s during
+    # the first supervised ingestion attempt); 60s remains bounded and
+    # configurable per environment.
+    madrid_traffic_timeout_seconds: float = Field(default=60.0, alias="MADRID_TRAFFIC_TIMEOUT_SECONDS")
     madrid_traffic_poll_interval_seconds: int = Field(default=0, alias="MADRID_TRAFFIC_POLL_INTERVAL_SECONDS")
     madrid_traffic_stale_after_seconds: int = Field(default=900, alias="MADRID_TRAFFIC_STALE_AFTER_SECONDS")
     madrid_traffic_max_bytes: int = Field(default=10 * 1024 * 1024, alias="MADRID_TRAFFIC_MAX_BYTES")

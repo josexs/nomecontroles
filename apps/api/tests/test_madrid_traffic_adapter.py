@@ -227,3 +227,130 @@ def test_fetch_rejects_oversize_body(monkeypatch):
     adapter = MadridTrafficAdapter(url="https://datos.madrid.es/egob/catalogo/202087-0-trafico-intensidad.xml", max_bytes=100)
     with pytest.raises(ValueError):
         adapter.fetch_xml()
+
+
+# --- Fase 22: allowlist informo.madrid.es + SSRF regressions ----------
+
+class _SeqResp:
+    def __init__(self, *, redirect_to=None, body=b"", headers=None, iter_error=None):
+        self.is_redirect = redirect_to is not None
+        self.headers = {"location": redirect_to} if redirect_to else (headers or {})
+        self._body = body
+        self._iter_error = iter_error
+
+    def raise_for_status(self):
+        return None
+
+    def iter_bytes(self, chunk_size=65536):
+        if self._iter_error is not None:
+            raise self._iter_error
+        yield self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def _seq_client(monkeypatch, responses):
+    import httpx
+
+    queue = list(responses)
+
+    class FakeClient:
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def stream(self, *a, **k):
+            return queue.pop(0)
+
+    monkeypatch.setattr(httpx, "Client", FakeClient)
+
+
+def test_fetch_follows_legit_redirect_datos_to_informo_final_200(monkeypatch):
+    _seq_client(monkeypatch, [
+        _SeqResp(redirect_to="https://datos.madrid.es/dataset/202087-0-trafico-intensidad/resource/202087-0-trafico-intensidad/download/202087-0-trafico-intensidad"),
+        _SeqResp(redirect_to="https://informo.madrid.es/informo/tmadrid/pm.xml"),
+        _SeqResp(body=SAMPLE_XML),
+    ])
+    adapter = MadridTrafficAdapter(
+        url="https://datos.madrid.es/egob/catalogo/202087-0-trafico-intensidad.xml",
+        min_records=1,
+    )
+    payload = adapter.fetch_xml()
+    assert payload == SAMPLE_XML
+    points = adapter.parse(payload)
+    assert len(points) == 2
+
+
+def test_fetch_allows_direct_informo_url(monkeypatch):
+    _seq_client(monkeypatch, [_SeqResp(body=SAMPLE_XML)])
+    adapter = MadridTrafficAdapter(url="https://informo.madrid.es/informo/tmadrid/pm.xml", min_records=1)
+    assert adapter.fetch_xml() == SAMPLE_XML
+
+
+def test_fetch_rejects_redirect_to_http(monkeypatch):
+    _seq_client(monkeypatch, [_SeqResp(redirect_to="http://informo.madrid.es/informo/tmadrid/pm.xml")])
+    adapter = MadridTrafficAdapter(url="https://datos.madrid.es/egob/catalogo/202087-0-trafico-intensidad.xml")
+    with pytest.raises(ValueError):
+        adapter.fetch_xml()
+
+
+def test_fetch_rejects_private_loopback_and_lookalike_hosts():
+    for url in (
+        "https://127.0.0.1/feed.xml",
+        "https://192.168.1.1/feed.xml",
+        "https://10.0.0.5/feed.xml",
+        "https://[::1]/feed.xml",
+        "https://datos.madrid.es.evil.example/feed.xml",
+        "https://sub.datos.madrid.es/feed.xml",
+        "https://informo.madrid.es.evil.example/feed.xml",
+        "https://datos.madrid.es:8443/feed.xml",
+        "https://user:pass@datos.madrid.es/feed.xml",
+    ):
+        adapter = MadridTrafficAdapter(url=url)
+        with pytest.raises(ValueError):
+            adapter.fetch_xml()
+
+
+def test_fetch_rejects_too_many_redirects(monkeypatch):
+    hop = "https://datos.madrid.es/dataset/202087-0-trafico-intensidad/resource/202087-0-trafico-intensidad/download/202087-0-trafico-intensidad"
+    _seq_client(monkeypatch, [_SeqResp(redirect_to=hop) for _ in range(6)])
+    adapter = MadridTrafficAdapter(url="https://datos.madrid.es/egob/catalogo/202087-0-trafico-intensidad.xml")
+    with pytest.raises(ValueError, match="Too many redirects"):
+        adapter.fetch_xml()
+
+
+def test_fetch_timeout_propagates_without_retry(monkeypatch):
+    _seq_client(monkeypatch, [_SeqResp(body=b"", iter_error=TimeoutError("read timed out"))])
+    adapter = MadridTrafficAdapter(url="https://informo.madrid.es/informo/tmadrid/pm.xml")
+    with pytest.raises(TimeoutError):
+        adapter.fetch_xml()
+
+
+def test_fetch_then_parse_invalid_xml_after_redirect(monkeypatch):
+    _seq_client(monkeypatch, [
+        _SeqResp(redirect_to="https://informo.madrid.es/informo/tmadrid/pm.xml"),
+        _SeqResp(body=b"<pms><pm>broken"),
+    ])
+    adapter = MadridTrafficAdapter(
+        url="https://datos.madrid.es/egob/catalogo/202087-0-trafico-intensidad.xml",
+        min_records=1,
+    )
+    with pytest.raises(ValueError):
+        adapter.fetch_and_parse()
+
+
+def test_madrid_timeout_default_is_60():
+    from nomecontroles_api.core.config import Settings
+
+    settings = Settings(_env_file=None)
+    assert settings.madrid_traffic_timeout_seconds == 60.0
+    assert MadridTrafficAdapter().timeout_seconds == 60.0
