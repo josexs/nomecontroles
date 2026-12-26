@@ -9,13 +9,11 @@ import {
   Route as RouteIcon,
   MapPin,
   AlertTriangle,
-  Camera as CameraIcon,
-  Gauge,
   X,
   Info,
   RefreshCw,
 } from "lucide-react";
-import { Panel, PanelHeader, EmptyState } from "@/components/ui/panel";
+import { EmptyState } from "@/components/ui/panel";
 import { SeverityBadge, CameraStatusBadge, FreshnessLabel } from "@/components/ui/status";
 import { formatCategory } from "@/lib/utils";
 import { formatDistance } from "@/lib/geo";
@@ -131,7 +129,7 @@ function PlaceField({
       {open && (searching || error || options.length > 0) && !place && (
         <ul className="absolute inset-x-0 top-full z-20 mt-1 max-h-56 overflow-y-auto rounded-lg border border-border bg-surface p-1 shadow-xl scrollbar-thin" role="listbox" aria-label={`Sugerencias para ${label}`}>
           {searching && <li className="px-3 py-2 text-xs text-text-secondary">Buscando localidades…</li>}
-          {error && !searching && <li className="px-3 py-2 text-xs text-warning">{error}</li>}
+          {error && !searching && <li className="px-3 py-2 text-xs text-warning">No se pudieron cargar sugerencias ahora mismo.</li>}
           {!searching && !error && options.map((opt) => (
             <li key={opt.id} role="option" aria-selected="false">
               <button
@@ -176,6 +174,7 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
   const controllerRef = useRef<RouteMapController | null>(null);
   if (!controllerRef.current) controllerRef.current = new RouteMapController();
   const [, setMapReady] = useState(false);
+  const [mapError, setMapError] = useState<string | null>(null);
   const calcCtrlRef = useRef<AbortController | null>(null);
 
   const styleUrl = process.env.NEXT_PUBLIC_MAP_STYLE_URL || DEFAULT_STYLE;
@@ -189,33 +188,42 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
     const node = containerRef.current;
     const controller = controllerRef.current;
     if (!node || !controller) return;
-    controller.attach(
-      node,
-      styleUrl,
-      (container, style) => {
-        const map = new maplibregl.Map({
-          container,
-          style,
-          center: [-3.7, 40.2],
-          zoom: 5,
-          attributionControl: false,
-        });
-        map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
-        map.addControl(
-          new maplibregl.AttributionControl({
-            compact: true,
-            customAttribution:
-              '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors · Trazado: <a href="https://router.project-osrm.org/" target="_blank" rel="noopener">OSRM</a> · Lugares: <a href="https://photon.komoot.io/" target="_blank" rel="noopener">Photon</a>',
-          }),
-          "bottom-right",
-        );
-        return map;
-      },
-      {
-        onSelect: (kind, id) => setSelected({ kind, id }),
-        onReady: setMapReady,
-      },
-    );
+    setMapError(null);
+    try {
+      controller.attach(
+        node,
+        styleUrl,
+        (container, style) => {
+          const map = new maplibregl.Map({
+            container,
+            style,
+            center: [-3.7, 40.2],
+            zoom: 5,
+            attributionControl: false,
+          });
+          map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+          map.addControl(
+            new maplibregl.AttributionControl({
+              compact: true,
+              customAttribution:
+                '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors · Trazado: <a href="https://router.project-osrm.org/" target="_blank" rel="noopener">OSRM</a> · Lugares: <a href="https://photon.komoot.io/" target="_blank" rel="noopener">Photon</a>',
+            }),
+            "bottom-right",
+          );
+          return map;
+        },
+        {
+          onSelect: (kind, id) => setSelected({ kind, id }),
+          onReady: setMapReady,
+        },
+      );
+    } catch {
+      // WebGL/context creation can fail (headless, no GPU, unsupported browser).
+      // Keep the rest of the page usable; show a non-fake fallback.
+      controller.dispose();
+      setMapReady(false);
+      setMapError("El mapa no está disponible en este navegador o entorno. Puedes seguir consultando la ruta y el contexto del trayecto en los paneles inferiores.");
+    }
     return () => controller.dispose();
   }, [styleUrl]);
 
@@ -378,22 +386,54 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
   }, [corridor]);
 
   return (
-    <div className="mx-auto max-w-[1600px] space-y-5 px-4 py-5 sm:px-6 sm:py-6">
-      <div>
-        <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-brand">Planificación</p>
-        <h1 className="mt-2 font-display text-2xl font-semibold tracking-tight text-text-primary sm:text-3xl">
-          Rutas por carretera
-        </h1>
-        <p className="mt-2 max-w-2xl text-sm leading-relaxed text-text-secondary sm:text-[15px]">
-          Elige dos localidades, calcula el trazado real por carretera y consulta las incidencias, cámaras y
-          controles oficiales próximos al recorrido. Trazado y distancias los calcula un proveedor de rutas;
-          el contexto del trayecto procede de los datos oficiales de Nomecontroles.
-        </p>
-      </div>
+    <div className="mx-auto max-w-[1600px] space-y-6 px-4 py-5 sm:px-6 sm:py-6">
+      {/* HERO */}
+      <section className="relative overflow-hidden rounded-[28px] border border-white/[0.08] bg-[#0A1017]">
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_60%_70%_at_85%_0%,rgba(34,197,94,0.10),transparent_55%),radial-gradient(ellipse_45%_55%_at_0%_80%,rgba(255,107,53,0.10),transparent_55%)]" aria-hidden />
+        <div className="pointer-events-none absolute inset-0 opacity-[0.08]" style={{backgroundImage:'linear-gradient(rgba(255,255,255,0.04) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.04) 1px, transparent 1px)', backgroundSize:'48px 48px'}} aria-hidden />
+        <div className="relative grid gap-6 px-5 py-7 sm:px-7 lg:grid-cols-[1.1fr_0.9fr] lg:items-end">
+          <div>
+            <p className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.2em] text-success">
+              <span className="h-px w-5 bg-success/70" aria-hidden />
+              Exploración de rutas
+            </p>
+            <h1 className="mt-3 font-display text-3xl font-semibold tracking-tight text-text-primary sm:text-5xl">
+              Cada recorrido tiene <span className="text-text-secondary">su camino</span>
+            </h1>
+            <p className="mt-3 max-w-2xl text-sm leading-relaxed text-text-secondary sm:text-[15px]">
+              Calcula un trazado real por carretera entre dos localidades y consulta incidencias, cámaras y controles oficiales publicados cerca del recorrido. No es navegación en tiempo real.
+            </p>
+          </div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-3">
+            <div className="rounded-2xl border border-white/[0.08] bg-black/20 p-4 backdrop-blur-sm">
+              <p className="text-[10px] uppercase tracking-[0.16em] text-text-secondary">Trazado</p>
+              <p className="mt-2 font-display text-2xl font-semibold tracking-tight text-text-primary">{route ? formatRouteDistance(route.distanceM) : "—"}</p>
+              <p className="mt-1 text-[11px] text-text-secondary">{route ? `≈ ${formatRouteDuration(route.durationS)}` : "Distancia estimada"}</p>
+            </div>
+            <div className="rounded-2xl border border-white/[0.08] bg-black/20 p-4 backdrop-blur-sm">
+              <p className="text-[10px] uppercase tracking-[0.16em] text-text-secondary">Contexto</p>
+              <p className="mt-2 font-display text-2xl font-semibold tracking-tight text-text-primary">{corridor ? String(corridorCount) : "—"}</p>
+              <p className="mt-1 text-[11px] text-text-secondary">Elementos cerca del trazado</p>
+            </div>
+            <div className="rounded-2xl border border-white/[0.08] bg-black/20 p-4 backdrop-blur-sm col-span-2 sm:col-span-1">
+              <p className="text-[10px] uppercase tracking-[0.16em] text-text-secondary">Radio</p>
+              <p className="mt-2 font-display text-2xl font-semibold tracking-tight text-text-primary">{(ROUTE_CORRIDOR_M / 1000).toLocaleString("es-ES")} km</p>
+              <p className="mt-1 text-[11px] text-text-secondary">Corredor de proximidad</p>
+            </div>
+          </div>
+        </div>
+      </section>
 
-      <Panel>
-        <PanelHeader title="Origen y destino" description="Busca localidades y selecciónalas de la lista. Sin geocodificación no hay cálculo." />
-        <div className="space-y-4 p-4 sm:p-5">
+      {/* PLANNER */}
+      <div className="rounded-3xl border border-white/[0.07] bg-surface/60 backdrop-blur-sm">
+        <div className="border-b border-white/[0.06] px-5 py-4">
+          <div className="flex items-center gap-2">
+            <RouteIcon className="h-4 w-4 text-brand" aria-hidden="true" />
+            <h2 className="font-display text-base font-semibold text-text-primary">Planificar recorrido</h2>
+          </div>
+          <p className="mt-1 text-sm text-text-secondary">Busca localidades y selecciónalas de la lista. El cálculo usa un proveedor externo de rutas por carretera.</p>
+        </div>
+        <div className="space-y-4 p-5">
           <div className="grid gap-4 md:grid-cols-[1fr_auto_1fr] md:items-start">
             <PlaceField label="Origen" text={originText} onText={setOriginText} place={originPlace} onPick={setOriginPlace} />
             <button
@@ -401,7 +441,7 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
               onClick={swap}
               aria-label="Intercambiar origen y destino"
               title="Intercambiar origen y destino"
-              className="mt-6 inline-flex h-10 w-10 items-center justify-center rounded-lg border border-border text-text-secondary transition-colors hover:bg-surface-raised hover:text-text-primary"
+              className="mt-6 inline-flex h-10 w-10 items-center justify-center self-start rounded-xl border border-white/[0.10] bg-white/[0.03] text-text-secondary transition-colors hover:bg-white/[0.06] hover:text-text-primary"
             >
               <ArrowLeftRight className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -412,7 +452,7 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
               type="button"
               onClick={calculate}
               disabled={!originPlace || !destPlace || calculating}
-              className="inline-flex h-10 items-center gap-2 rounded-lg bg-brand px-5 text-sm font-semibold text-[#11161C] transition-colors hover:bg-brand-soft disabled:opacity-50"
+              className="inline-flex h-10 items-center gap-2 rounded-xl bg-brand px-5 text-sm font-semibold text-[#14110F] transition-colors hover:bg-brand-soft disabled:cursor-not-allowed disabled:opacity-50"
             >
               {calculating ? <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RouteIcon className="h-4 w-4" aria-hidden="true" />}
               {calculating ? "Calculando…" : "Calcular ruta"}
@@ -420,213 +460,272 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
             {(!originPlace || !destPlace) && (
               <p className="text-xs text-text-secondary">Selecciona una localidad de la lista en origen y destino.</p>
             )}
+            {route && originPlace && destPlace && !calculating && (
+              <p className="text-xs text-text-secondary">
+                <span className="text-text-primary/80">{originPlace.name}</span> → <span className="text-text-primary/80">{destPlace.name}</span>
+              </p>
+            )}
           </div>
           {routeError && (
-            <div className="flex items-start gap-3 rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary" role="alert">
+            <div className="flex items-start gap-3 rounded-2xl border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary" role="alert">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
-              <span>No se pudo calcular la ruta: {routeError}</span>
+              <span><span className="font-medium text-text-primary">No se pudo calcular la ruta.</span> Comprueba la conexión o inténtalo de nuevo en unos minutos.</span>
             </div>
           )}
         </div>
-      </Panel>
+      </div>
 
-      <Panel>
-        <div className="border-b border-border px-4 py-4 sm:px-5">
-          {route ? (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-text-secondary">Trazado calculado</p>
-                  <h2 className="mt-1 font-display text-xl font-semibold tracking-tight text-text-primary">
-                    {originPlace?.name} → {destPlace?.name}
-                  </h2>
-                </div>
-                <div className="flex items-center gap-4 text-sm">
-                  <span className="font-display text-2xl font-semibold text-brand">{formatRouteDistance(route.distanceM)}</span>
+      {/* MAP + SUMMARY */}
+      <div className="grid gap-6 xl:grid-cols-12">
+        <div className="xl:col-span-8">
+          <div className="overflow-hidden rounded-3xl border border-white/[0.07] bg-surface/40 backdrop-blur-sm">
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/[0.06] px-5 py-4">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-text-secondary">Mapa del trayecto</p>
+                <h2 className="mt-1 font-display text-xl font-semibold tracking-tight text-text-primary">
+                  {route && originPlace && destPlace ? <>{originPlace.name} <span className="text-text-secondary">→</span> {destPlace.name}</> : "Visualización geográfica"}
+                </h2>
+                <p className="mt-1 text-sm text-text-secondary">
+                  {route ? "Trazado calculado y elementos oficiales próximos al corredor." : "El trazado y los elementos próximos aparecerán aquí al calcular una ruta."}
+                </p>
+              </div>
+              {route && (
+                <div className="flex flex-wrap items-center gap-3 text-sm">
+                  <span className="rounded-full border border-brand/20 bg-brand/[0.08] px-3 py-1.5 font-display text-lg font-semibold text-brand">{formatRouteDistance(route.distanceM)}</span>
                   <span className="text-text-secondary">≈ {formatRouteDuration(route.durationS)} en coche</span>
                 </div>
+              )}
+            </div>
+            <div className="p-4 sm:p-5">
+              <div className="relative">
+                <div ref={containerRef} className="h-[420px] w-full overflow-hidden rounded-2xl border border-white/[0.07] bg-[#0A1017] md:h-[560px]" role="application" aria-label="Mapa del trayecto calculado" />
+                {mapError && (
+                  <div className="absolute inset-0 flex items-center justify-center rounded-2xl border border-white/[0.08] bg-[#0A1017]/92 p-6">
+                    <div className="max-w-md text-center">
+                      <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-warning/[0.12] text-warning">
+                        <AlertTriangle className="h-5 w-5" aria-hidden="true" />
+                      </div>
+                      <p className="font-display text-base font-semibold text-text-primary">Mapa no disponible</p>
+                      <p className="mt-2 text-sm leading-relaxed text-text-secondary">{mapError}</p>
+                    </div>
+                  </div>
+                )}
               </div>
-              <p className="mt-2 text-xs leading-relaxed text-text-secondary">
-                Distancia y duración estimadas por el proveedor de rutas para este trazado (no son mediciones oficiales).
-                Fuente del trazado: {route.source.name}.
-              </p>
-            </>
-          ) : (
-            <>
-              <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-text-secondary">Mapa del trayecto</p>
-              <p className="mt-1 text-sm text-text-secondary">El trazado y los elementos próximos aparecerán aquí al calcular una ruta.</p>
-            </>
-          )}
+              {route && (
+                <p className="mt-3 text-xs leading-relaxed text-text-secondary">
+                  Distancia y duración estimadas por el proveedor de rutas (no mediciones oficiales). Fuente del trazado: {route.source.name}. La proximidad al trazado no implica afección a la circulación.
+                </p>
+              )}
+            </div>
+          </div>
         </div>
-        <div className="p-4 sm:p-5">
-          <div ref={containerRef} className="h-[380px] w-full overflow-hidden rounded-lg border border-border-subtle md:h-[480px]" role="application" aria-label="Mapa del trayecto calculado" />
-        </div>
-      </Panel>
 
-      {(corridorLoading || corridor) && (
-        <div className="space-y-5">
-          <div className="flex items-start gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm text-text-secondary">
-            <Info className="mt-0.5 h-4 w-4 shrink-0 text-information" aria-hidden="true" />
-            <span>
-              Contexto a menos de {(ROUTE_CORRIDOR_M / 1000).toLocaleString("es-ES")} km del trazado, calculado espacialmente por Nomecontroles.
-              Proximidad no significa que el elemento esté en tu calzada ni que bloquee la ruta.
-              {corridorNotice && <> <span className="text-warning">Atención: {corridorNotice}.</span></>}
-            </span>
+        <div className="space-y-5 xl:col-span-4">
+          <div className="rounded-3xl border border-white/[0.07] bg-surface/50 backdrop-blur-sm p-5">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-text-secondary">Resumen del recorrido</p>
+            {!route ? (
+              <p className="mt-3 text-sm leading-relaxed text-text-secondary">Calcula una ruta para ver distancia, duración estimada y contexto oficial cercano.</p>
+            ) : (
+              <div className="mt-4 space-y-4">
+                <div>
+                  <p className="text-sm text-text-secondary">Origen</p>
+                  <p className="mt-1 text-sm font-medium text-text-primary">{originPlace?.name ?? (originText || "—")}</p>
+                </div>
+                <div>
+                  <p className="text-sm text-text-secondary">Destino</p>
+                  <p className="mt-1 text-sm font-medium text-text-primary">{destPlace?.name ?? (destText || "—")}</p>
+                </div>
+                <div className="grid grid-cols-2 gap-3 border-t border-white/[0.06] pt-4">
+                  <div>
+                    <p className="text-[11px] uppercase tracking-[0.12em] text-text-secondary">Distancia</p>
+                    <p className="mt-1 font-display text-2xl font-semibold text-text-primary">{formatRouteDistance(route.distanceM)}</p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] uppercase tracking-[0.12em] text-text-secondary">Duración estimada</p>
+                    <p className="mt-1 font-display text-2xl font-semibold text-text-primary">{formatRouteDuration(route.durationS)}</p>
+                  </div>
+                </div>
+                <p className="text-xs text-text-secondary">Estimación del proveedor de rutas para este trazado. No es medición oficial ni navegación en tiempo real.</p>
+              </div>
+            )}
           </div>
 
-          {corridorLoading && !corridor && (
-            <Panel>
-              <div className="space-y-3 p-4 sm:p-5" role="status" aria-label="Cargando contexto del trayecto">
-                {[0, 1, 2].map((i) => <div key={i} className="h-12 animate-pulse rounded-lg bg-surface-raised/60" />)}
-                <p className="text-xs text-text-secondary">Buscando incidencias, cámaras y controles próximos al trazado…</p>
+          {selectedDetail && (
+            <div className="rounded-3xl border border-brand/20 bg-brand/[0.04] p-5">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-brand">Elemento seleccionado</p>
+                  <p className="mt-2 text-sm font-medium text-text-primary">{selectedDetail.title}</p>
+                  <p className="mt-1 text-xs text-text-secondary">{selectedDetail.sub}</p>
+                  <p className="mt-2 text-xs text-text-secondary">A {formatDistance(selectedDetail.distanceM)} del trazado (proximidad, no afección confirmada).</p>
+                </div>
+                <button type="button" onClick={() => setSelected(null)} aria-label="Cerrar detalle" className="rounded-lg p-1.5 text-text-secondary hover:bg-white/[0.06] hover:text-text-primary">
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
               </div>
-            </Panel>
+            </div>
+          )}
+
+          <div className="rounded-3xl border border-white/[0.07] bg-surface/40 p-5">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-text-secondary">Cómo leer este contexto</p>
+            <ul className="mt-3 space-y-2 text-sm leading-relaxed text-text-secondary">
+              <li>El corredor usa un radio de {(ROUTE_CORRIDOR_M / 1000).toLocaleString("es-ES")} km alrededor del trazado.</li>
+              <li>La proximidad es espacial: no confirma corte, afección ni presencia en tu carril.</li>
+              <li>Incidencias, cámaras y controles proceden de catálogos oficiales DGT cargados por Nomecontroles.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      {/* CORRIDOR RESULTS */}
+      {(corridorLoading || corridor) && (
+        <div className="space-y-5">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <p className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.2em] text-brand"><span className="h-px w-5 bg-brand/70" aria-hidden />Contexto del trayecto</p>
+              <h2 className="mt-3 font-display text-2xl font-semibold tracking-tight text-text-primary">Elementos próximos al recorrido</h2>
+              <p className="mt-2 text-sm text-text-secondary">Contexto oficial dentro de {(ROUTE_CORRIDOR_M / 1000).toLocaleString("es-ES")} km del trazado. Proximidad no implica afección.</p>
+            </div>
+            {corridor && (
+              <p className="text-xs text-text-secondary" role="status">
+                {![corridor.incidents, corridor.cameras, corridor.controls].every((c) => c.availability.available)
+                  ? "Contexto incompleto: algún catálogo no está disponible."
+                  : corridorCount === 0
+                    ? "Ningún elemento oficial cercano en los catálogos cargados."
+                    : `${corridorCount} elemento${corridorCount === 1 ? "" : "s"} próximos.`}
+              </p>
+            )}
+          </div>
+
+          {corridorNotice && (
+            <div className="flex items-start gap-3 rounded-2xl border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary" role="status">
+              <Info className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+              <span><span className="font-medium text-text-primary">Aviso:</span> {corridorNotice}.</span>
+            </div>
+          )}
+
+          {corridorLoading && !corridor && (
+            <div className="rounded-3xl border border-white/[0.07] bg-surface/40 p-5" role="status" aria-label="Cargando contexto del trayecto">
+              <div className="space-y-3">
+                {[0, 1, 2].map((i) => <div key={i} className="h-12 animate-pulse rounded-xl bg-white/[0.04]" />)}
+              </div>
+              <p className="mt-3 text-xs text-text-secondary">Buscando incidencias, cámaras y controles próximos al trazado…</p>
+            </div>
           )}
 
           {corridor && (
-            <>
-              <p className="text-xs text-text-secondary" role="status">
-                {![corridor.incidents, corridor.cameras, corridor.controls].every((c) => c.availability.available)
-                  ? "No se puede concluir el contexto del trayecto: algún catálogo no está disponible (ver avisos)."
-                  : corridorCount === 0
-                    ? "Ningún elemento oficial a menos de 5 km del trazado en los catálogos cargados."
-                    : `${corridorCount} elemento${corridorCount === 1 ? "" : "s"} próximos al trazado.`}</p>
-
-              {selectedDetail && (
-                <Panel className="border-brand/25">
-                  <div className="p-4 sm:p-5">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="text-sm font-medium text-text-primary">{selectedDetail.title}</p>
-                        <p className="mt-0.5 text-xs text-text-secondary">{selectedDetail.sub} · a {formatDistance(selectedDetail.distanceM)} del trazado</p>
-                      </div>
-                      <button type="button" onClick={() => setSelected(null)} aria-label="Cerrar detalle" className="rounded p-1 text-text-secondary hover:text-text-primary">
-                        <X className="h-4 w-4" aria-hidden="true" />
-                      </button>
-                    </div>
-                  </div>
-                </Panel>
-              )}
-
-              <div className="grid gap-5 lg:grid-cols-3">
-                <Panel>
-                  <PanelHeader
-                    title={corridor.incidents.availability.available ? `Incidencias próximas (${corridor.incidents.matches.length})` : "Incidencias: no disponibles"}
-                    description="Oficiales DGT. Cercanía ≠ corte de tu ruta."
-                  />
-                  {!corridor.incidents.availability.available ? (
-                    <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Catálogo de incidencias no disponible{corridor.incidents.availability.error ? `: ${corridor.incidents.availability.error}` : ""}. No se puede concluir si hay elementos próximos.</p>
-                  ) : corridor.incidents.availability.partial ? (
-                    <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Carga incompleta ({corridor.incidents.matches.length} de {corridor.incidents.availability.total} cargadas): puede haber más elementos próximos.</p>
-                  ) : corridor.incidents.matches.length === 0 ? (
-                    <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Sin incidencias próximas al trazado.</p>
-                  ) : (
-                    <ul className="divide-y divide-border">
-                      {corridor.incidents.matches.slice(0, 20).map(({ item: incident, distanceM, point }) => (
-                        <li key={incident.id} className="px-4 py-3 sm:px-5">
-                          <div className="flex items-start justify-between gap-2">
-                            <button type="button" onClick={() => { setSelected({ kind: "incident", id: incident.id }); flyTo(point.lng, point.lat); }} className="text-left text-sm font-medium text-text-primary hover:text-brand">
-                              {incident.title}
-                            </button>
-                            <SeverityBadge severity={incident.severity} />
-                          </div>
-                          <p className="mt-0.5 text-xs text-text-secondary">{incident.road} · {incident.province || incident.location || "—"} · a {formatDistance(distanceM)} del trazado</p>
-                          <div className="mt-1.5 flex items-center gap-3 text-xs">
-                            <Link href={`/incidencias/${encodeURIComponent(incident.id)}`} className="font-medium text-brand hover:text-brand-soft">Detalle</Link>
-                            <FreshnessLabel freshness={incident.freshness} updatedAt={incident.observedAt ?? ""} sourceName={incident.source.name} />
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </Panel>
-
-                <Panel>
-                  <PanelHeader
-                    title={corridor.cameras.availability.available ? `Cámaras próximas (${corridor.cameras.matches.length})` : "Cámaras: no disponibles"}
-                    description="Catálogo DGT. Estado operativo desconocido."
-                  />
-                  {!corridor.cameras.availability.available ? (
-                    <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Catálogo de cámaras no disponible{corridor.cameras.availability.error ? `: ${corridor.cameras.availability.error}` : ""}. No se puede concluir si hay elementos próximos.</p>
-                  ) : corridor.cameras.availability.partial ? (
-                    <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Carga incompleta ({corridor.cameras.matches.length} de {corridor.cameras.availability.total} cargadas): puede haber más elementos próximos.</p>
-                  ) : corridor.cameras.matches.length === 0 ? (
-                    <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Sin cámaras próximas al trazado.</p>
-                  ) : (
-                    <ul className="divide-y divide-border">
-                      {corridor.cameras.matches.slice(0, 20).map(({ item: camera, distanceM, point }) => (
-                        <li key={camera.id} className="px-4 py-3 sm:px-5">
-                          <div className="flex items-start justify-between gap-2">
-                            <button type="button" onClick={() => { setSelected({ kind: "camera", id: camera.id }); flyTo(point.lng, point.lat); }} className="text-left text-sm font-medium text-text-primary hover:text-brand">
-                              {camera.name}
-                            </button>
-                            <CameraStatusBadge status={camera.status} />
-                          </div>
-                          <p className="mt-0.5 text-xs text-text-secondary">{camera.road} · {camera.province || "—"} · a {formatDistance(distanceM)} del trazado</p>
-                          <div className="mt-1.5 text-xs">
-                            <Link href={`/camaras?camara=${encodeURIComponent(camera.id)}`} className="font-medium text-brand hover:text-brand-soft">Ver cámara</Link>
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </Panel>
-
-                <Panel>
-                  <PanelHeader
-                    title={corridor.controls.availability.available ? `Controles próximos (${corridor.controls.matches.length})` : "Controles: no disponibles"}
-                    description="Radares fijos y tramos de velocidad media publicados por la DGT."
-                  />
-                  {!corridor.controls.availability.available ? (
-                    <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Catálogo de controles no disponible{corridor.controls.availability.error ? `: ${corridor.controls.availability.error}` : ""}. No se puede concluir si hay elementos próximos.</p>
-                  ) : corridor.controls.availability.partial ? (
-                    <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Carga incompleta ({corridor.controls.matches.length} de {corridor.controls.availability.total} cargadas): puede haber más elementos próximos.</p>
-                  ) : corridor.controls.matches.length === 0 ? (
-                    <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Sin radares ni tramos de velocidad media próximos al trazado.</p>
-                  ) : (
-                    <ul className="divide-y divide-border">
-                      {corridor.controls.matches.slice(0, 20).map(({ item: control, distanceM, point }) => (
-                        <li key={control.id} className="px-4 py-3 sm:px-5">
-                          <div className="flex items-start justify-between gap-2">
-                            <button type="button" onClick={() => { setSelected({ kind: "control", id: control.id }); flyTo(point.lng, point.lat); }} className="text-left text-sm font-medium text-text-primary hover:text-brand">
-                              {control.name}
-                            </button>
-                            <span className="shrink-0 rounded-md border border-border bg-surface-raised px-2 py-1 text-[11px] text-text-secondary">{formatSpeedControlKind(control.kind)}</span>
-                          </div>
-                          <p className="mt-0.5 text-xs text-text-secondary">{control.road} · {control.province || "—"} · a {formatDistance(distanceM)} del trazado</p>
-                          <div className="mt-1.5 text-xs">
-                            <Link href={`/controles?control=${encodeURIComponent(control.id)}`} className="font-medium text-brand hover:text-brand-soft">Ver ficha</Link>
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </Panel>
+            <div className="grid gap-5 lg:grid-cols-3">
+              <div className="overflow-hidden rounded-3xl border border-white/[0.07] bg-surface/40">
+                <div className="border-b border-white/[0.06] px-5 py-4">
+                  <p className="font-display text-base font-semibold text-text-primary">{corridor.incidents.availability.available ? `Incidencias próximas (${corridor.incidents.matches.length})` : "Incidencias: no disponibles"}</p>
+                  <p className="mt-1 text-xs text-text-secondary">Oficiales DGT. Cercanía no implica corte.</p>
+                </div>
+                {!corridor.incidents.availability.available ? (
+                  <p className="px-5 py-4 text-sm text-text-secondary">Catálogo de incidencias no disponible{corridor.incidents.availability.error ? `: ${corridor.incidents.availability.error}` : ""}. No se puede concluir si hay elementos próximos.</p>
+                ) : corridor.incidents.availability.partial ? (
+                  <p className="px-5 py-4 text-sm text-text-secondary">Carga incompleta ({corridor.incidents.matches.length} de {corridor.incidents.availability.total} cargadas): puede haber más elementos próximos.</p>
+                ) : corridor.incidents.matches.length === 0 ? (
+                  <p className="px-5 py-4 text-sm text-text-secondary">Sin incidencias próximas al trazado.</p>
+                ) : (
+                  <ul className="divide-y divide-white/[0.06]">
+                    {corridor.incidents.matches.slice(0, 20).map(({ item: incident, distanceM, point }) => (
+                      <li key={incident.id} className="px-5 py-3.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <button type="button" onClick={() => { setSelected({ kind: "incident", id: incident.id }); flyTo(point.lng, point.lat); }} className="text-left text-sm font-medium text-text-primary hover:text-brand">
+                            {incident.title}
+                          </button>
+                          <SeverityBadge severity={incident.severity} />
+                        </div>
+                        <p className="mt-1 text-xs text-text-secondary">{incident.road} · {incident.province || incident.location || "—"} · a {formatDistance(distanceM)}</p>
+                        <div className="mt-2 flex items-center gap-3 text-xs">
+                          <Link href={`/incidencias/${encodeURIComponent(incident.id)}`} className="font-medium text-brand hover:text-brand-soft">Detalle</Link>
+                          <FreshnessLabel freshness={incident.freshness} updatedAt={incident.observedAt ?? ""} sourceName={incident.source.name} />
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
-            </>
+
+              <div className="overflow-hidden rounded-3xl border border-white/[0.07] bg-surface/40">
+                <div className="border-b border-white/[0.06] px-5 py-4">
+                  <p className="font-display text-base font-semibold text-text-primary">{corridor.cameras.availability.available ? `Cámaras próximas (${corridor.cameras.matches.length})` : "Cámaras: no disponibles"}</p>
+                  <p className="mt-1 text-xs text-text-secondary">Catálogo DGT. Estado operativo desconocido.</p>
+                </div>
+                {!corridor.cameras.availability.available ? (
+                  <p className="px-5 py-4 text-sm text-text-secondary">Catálogo de cámaras no disponible{corridor.cameras.availability.error ? `: ${corridor.cameras.availability.error}` : ""}. No se puede concluir si hay elementos próximos.</p>
+                ) : corridor.cameras.availability.partial ? (
+                  <p className="px-5 py-4 text-sm text-text-secondary">Carga incompleta ({corridor.cameras.matches.length} de {corridor.cameras.availability.total} cargadas): puede haber más elementos próximos.</p>
+                ) : corridor.cameras.matches.length === 0 ? (
+                  <p className="px-5 py-4 text-sm text-text-secondary">Sin cámaras próximas al trazado.</p>
+                ) : (
+                  <ul className="divide-y divide-white/[0.06]">
+                    {corridor.cameras.matches.slice(0, 20).map(({ item: camera, distanceM, point }) => (
+                      <li key={camera.id} className="px-5 py-3.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <button type="button" onClick={() => { setSelected({ kind: "camera", id: camera.id }); flyTo(point.lng, point.lat); }} className="text-left text-sm font-medium text-text-primary hover:text-brand">
+                            {camera.name}
+                          </button>
+                          <CameraStatusBadge status={camera.status} />
+                        </div>
+                        <p className="mt-1 text-xs text-text-secondary">{camera.road} · {camera.province || "—"} · a {formatDistance(distanceM)}</p>
+                        <div className="mt-2 text-xs">
+                          <Link href={`/camaras?camara=${encodeURIComponent(camera.id)}`} className="font-medium text-brand hover:text-brand-soft">Ver cámara</Link>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <div className="overflow-hidden rounded-3xl border border-white/[0.07] bg-surface/40">
+                <div className="border-b border-white/[0.06] px-5 py-4">
+                  <p className="font-display text-base font-semibold text-text-primary">{corridor.controls.availability.available ? `Controles próximos (${corridor.controls.matches.length})` : "Controles: no disponibles"}</p>
+                  <p className="mt-1 text-xs text-text-secondary">Radares fijos y tramos de velocidad media publicados.</p>
+                </div>
+                {!corridor.controls.availability.available ? (
+                  <p className="px-5 py-4 text-sm text-text-secondary">Catálogo de controles no disponible{corridor.controls.availability.error ? `: ${corridor.controls.availability.error}` : ""}. No se puede concluir si hay elementos próximos.</p>
+                ) : corridor.controls.availability.partial ? (
+                  <p className="px-5 py-4 text-sm text-text-secondary">Carga incompleta ({corridor.controls.matches.length} de {corridor.controls.availability.total} cargados): puede haber más elementos próximos.</p>
+                ) : corridor.controls.matches.length === 0 ? (
+                  <p className="px-5 py-4 text-sm text-text-secondary">Sin radares ni tramos de velocidad media próximos al trazado.</p>
+                ) : (
+                  <ul className="divide-y divide-white/[0.06]">
+                    {corridor.controls.matches.slice(0, 20).map(({ item: control, distanceM, point }) => (
+                      <li key={control.id} className="px-5 py-3.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <button type="button" onClick={() => { setSelected({ kind: "control", id: control.id }); flyTo(point.lng, point.lat); }} className="text-left text-sm font-medium text-text-primary hover:text-brand">
+                            {control.name}
+                          </button>
+                          <span className="shrink-0 rounded-full border border-white/[0.08] bg-white/[0.03] px-2 py-1 text-[10px] text-text-secondary">{formatSpeedControlKind(control.kind)}</span>
+                        </div>
+                        <p className="mt-1 text-xs text-text-secondary">{control.road} · {control.province || "—"} · a {formatDistance(distanceM)}</p>
+                        <div className="mt-2 text-xs">
+                          <Link href={`/controles?control=${encodeURIComponent(control.id)}`} className="font-medium text-brand hover:text-brand-soft">Ver ficha</Link>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
           )}
         </div>
       )}
 
       {!route && !calculating && (
-        <Panel>
+        <div className="rounded-3xl border border-white/[0.07] bg-surface/40 px-5 py-10">
           <EmptyState
             title="Aún no hay ruta calculada"
             description="Busca y selecciona origen y destino en las listas de localidades y pulsa «Calcular ruta». No se muestra ningún trazado de ejemplo."
           />
-        </Panel>
+        </div>
       )}
 
-      <p className="pb-2 text-center text-xs text-text-secondary">
+      <p className="pb-2 text-center text-xs leading-relaxed text-text-secondary">
         Trazado y estimaciones: proveedor de rutas por carretera. Contexto del trayecto: datos oficiales DGT vía Nomecontroles.
-        La proximidad al trazado no implica afección a tu circulación.
+        La proximidad al trazado no implica afección a la circulación.
       </p>
     </div>
   );
-}
-
-export function RouteCorridorIcon({ kind }: { kind: "incident" | "camera" | "control" }) {
-  if (kind === "incident") return <AlertTriangle className="h-4 w-4 text-brand" aria-hidden="true" />;
-  if (kind === "camera") return <CameraIcon className="h-4 w-4 text-information" aria-hidden="true" />;
-  return <Gauge className="h-4 w-4 text-[#A78BFA]" aria-hidden="true" />;
 }

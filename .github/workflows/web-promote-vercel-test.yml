@@ -1,0 +1,820 @@
+name: Web Promote Vercel Test
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage_run_id:
+        description: "GitHub Actions run ID of the successful Web Stage Vercel Test run"
+        required: true
+        type: string
+      expected_sha:
+        description: "Full commit SHA expected (must match stage manifest and deployment metadata)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  # TEMPORARY ACTIVATION GUARD (fail-closed). Remove only in reviewed PR when authorized.
+  PRODUCTION_DEPLOYMENTS_ENABLED: "false"
+
+concurrency:
+  group: nomecontroles-web-release-test
+  cancel-in-progress: false
+
+jobs:
+  promote-vercel-test:
+    name: Promote validated staged TEST deployment
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: vercel-test-promote
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN_TEST }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID_TEST }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID_TEST }}
+      VERCEL_SCOPE: ${{ secrets.VERCEL_SCOPE_TEST }}
+      STAGE_RUN_ID: ${{ inputs.stage_run_id }}
+      EXPECTED_SHA: ${{ inputs.expected_sha }}
+      PRODUCTION_DOMAIN: ${{ vars.TEST_PRODUCTION_DOMAIN }}
+      EXPECTED_PROJECT_NAME: ${{ vars.TEST_PROJECT_NAME }}
+      EXPECTED_BACKEND_ORIGIN: ${{ vars.TEST_EXPECTED_BACKEND_ORIGIN }}
+      VERCEL_CLI_VERSION: 69.8.0
+      PROD_PROJECT_ID_DENY: prj_IFTlcwZReQ4gqa6Ux9Nn5KdsInCq
+      PROD_PROJECT_NAME_DENY: nomecontroles-web
+      PROD_DOMAIN_DENY: nomecontroles-web.vercel.app
+      PROD_BACKEND_DENY: https://nomecontroles-api.onrender.com
+
+    steps:
+      - name: Deployment guard (temporary, fail-closed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${PRODUCTION_DEPLOYMENTS_ENABLED}" != "true" ]]; then
+            echo "BLOCKED: production deployments are temporarily disabled (PRODUCTION_DEPLOYMENTS_ENABLED!=true)."
+            echo "This workflow cannot promote on Vercel until the guard is explicitly removed in a reviewed PR."
+            exit 1
+          fi
+
+      - name: Validate execution context (master only)
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_NAME}" != "master" ]]; then
+            echo "Refusing: workflow must run from master (got ${GITHUB_REF_NAME})."
+            exit 1
+          fi
+
+      - name: Validate inputs
+        run: |
+          set -euo pipefail
+          if [[ ! "${EXPECTED_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Refusing: expected_sha must be a full 40-char lowercase hex SHA."
+            exit 1
+          fi
+          if [[ ! "${STAGE_RUN_ID}" =~ ^[0-9]+$ ]]; then
+            echo "Refusing: stage_run_id must be numeric."
+            exit 1
+          fi
+
+      - name: Validate isolated test configuration (fail-closed, anti-prod denylist)
+        run: |
+          set -euo pipefail
+          # Normalize/trim for comparisons
+          vercel_project_id_trim="$(printf '%s' "${VERCEL_PROJECT_ID:-}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          vercel_org_id_trim="$(printf '%s' "${VERCEL_ORG_ID:-}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          vercel_token_trim="$(printf '%s' "${VERCEL_TOKEN:-}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          vercel_scope_trim="$(printf '%s' "${VERCEL_SCOPE:-}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          backend_trim="$(printf '%s' "${EXPECTED_BACKEND_ORIGIN:-}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          name_trim="$(printf '%s' "${EXPECTED_PROJECT_NAME:-}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          domain_trim="$(printf '%s' "${PRODUCTION_DOMAIN:-}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          # Secrets presence (values not shown)
+          if [[ -z "$vercel_token_trim" || -z "$vercel_org_id_trim" || -z "$vercel_project_id_trim" || -z "$vercel_scope_trim" ]]; then
+            echo "Refusing: missing required test secret/scope config (empty after trim)."
+            exit 1
+          fi
+          if [[ -z "$backend_trim" || -z "$name_trim" || -z "$domain_trim" ]]; then
+            echo "Refusing: missing required test config (empty after trim)."
+            exit 1
+          fi
+          backend_lc="$(printf '%s' "$backend_trim" | tr '[:upper:]' '[:lower:]')"
+          name_lc="$(printf '%s' "$name_trim" | tr '[:upper:]' '[:lower:]')"
+          domain_lc="$(printf '%s' "$domain_trim" | tr '[:upper:]' '[:lower:]')"
+          project_id_lc="$(printf '%s' "$vercel_project_id_trim" | tr '[:upper:]' '[:lower:]')"
+          prod_backend_lc="$(printf '%s' "$PROD_BACKEND_DENY" | tr '[:upper:]' '[:lower:]')"
+          prod_name_lc="$(printf '%s' "$PROD_PROJECT_NAME_DENY" | tr '[:upper:]' '[:lower:]')"
+          prod_domain_lc="$(printf '%s' "$PROD_DOMAIN_DENY" | tr '[:upper:]' '[:lower:]')"
+          prod_project_id_lc="$(printf '%s' "$PROD_PROJECT_ID_DENY" | tr '[:upper:]' '[:lower:]')"
+          # Denylist production identities
+          if [[ "$project_id_lc" == "$prod_project_id_lc" ]]; then
+            echo "Refusing: test workflow cannot target production project ID."
+            exit 1
+          fi
+          if [[ "$name_lc" == "$prod_name_lc" ]]; then
+            echo "Refusing: test workflow cannot target production project name."
+            exit 1
+          fi
+          if [[ "$domain_lc" == "$prod_domain_lc" ]]; then
+            echo "Refusing: test workflow cannot target production domain."
+            exit 1
+          fi
+          if [[ "$backend_lc" == "$prod_backend_lc" ]]; then
+            echo "Refusing: test workflow cannot target production backend origin."
+            exit 1
+          fi
+          if [[ ! "$domain_trim" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\.vercel\.app$ ]]; then
+            echo "Refusing: TEST_PRODUCTION_DOMAIN must be a canonical *.vercel.app hostname."
+            exit 1
+          fi
+          if [[ ! "$backend_trim" =~ ^https:// ]]; then
+            echo "Refusing: TEST_EXPECTED_BACKEND_ORIGIN must use https://"
+            exit 1
+          fi
+          echo "Isolated test configuration: OK (values not shown)"
+
+      - name: Checkout master history (for SHA/CI verification)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: master
+          fetch-depth: 0
+
+      - name: Verify SHA belongs to origin/master
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin master
+          if ! git merge-base --is-ancestor "${EXPECTED_SHA}" "origin/master"; then
+            echo "Refusing: expected_sha is not an ancestor of origin/master."
+            exit 1
+          fi
+          echo "SHA ancestry check: OK"
+
+      - name: Verify Web CI is green for expected SHA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, sys, urllib.request, urllib.parse, urllib.error
+
+          token = os.environ['GH_TOKEN']
+          repo = os.environ['GITHUB_REPOSITORY']
+          sha = os.environ['EXPECTED_SHA']
+          if not repo or '/' not in repo:
+              print('Refusing: invalid GITHUB_REPOSITORY'); sys.exit(1)
+
+          def fetch_page(page):
+              qs = urllib.parse.urlencode({
+                  'head_sha': sha,
+                  'status': 'completed',
+                  'event': 'push',
+                  'branch': 'master',
+                  'per_page': '100',
+                  'page': str(page),
+              })
+              url = f'https://api.github.com/repos/{repo}/actions/workflows/web-ci.yml/runs?{qs}'
+              req = urllib.request.Request(url, headers={
+                  'Authorization': f'Bearer {token}',
+                  'Accept': 'application/vnd.github+json',
+                  'X-GitHub-Api-Version': '2022-11-28',
+                  'User-Agent': 'nomecontroles-release-gate',
+              })
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      raw = r.read().decode('utf-8')
+              except urllib.error.HTTPError as e:
+                  print(f'Refusing: GitHub API request failed (status={e.code})'); sys.exit(1)
+              except Exception as e:
+                  print(f'Refusing: GitHub API request failed ({type(e).__name__})'); sys.exit(1)
+              try:
+                  data = json.loads(raw)
+              except Exception:
+                  print('Refusing: GitHub API returned invalid JSON'); sys.exit(1)
+              if not isinstance(data, dict) or not isinstance(data.get('workflow_runs'), list):
+                  print('Refusing: GitHub API returned unexpected structure'); sys.exit(1)
+              return data['workflow_runs']
+
+          def is_valid(run):
+              return (isinstance(run, dict)
+                  and run.get('conclusion') == 'success'
+                  and run.get('status') == 'completed'
+                  and run.get('event') == 'push'
+                  and run.get('head_branch') == 'master'
+                  and run.get('head_sha') == sha
+                  and run.get('path') == '.github/workflows/web-ci.yml')
+
+          found = None
+          for page in range(1, 11):
+              runs = fetch_page(page)
+              for run in runs:
+                  if is_valid(run):
+                      found = run
+                      break
+              if found:
+                  break
+              if len(runs) < 100:
+                  break
+          else:
+              if not found:
+                  print('Refusing: no matching web-ci push run found within pagination cap'); sys.exit(1)
+
+          if not found:
+              print('Refusing: no successful completed push web-ci.yml run found for the expected SHA on master.')
+              sys.exit(1)
+          print('Web CI check: OK')
+          print(f"Matched run id: {found.get('id')}")
+          PY
+
+      - name: Verify stage run provenance (authorized workflow, master, success, same SHA)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run_json="$(gh api -H 'Accept: application/vnd.github+json' "/repos/${GITHUB_REPOSITORY}/actions/runs/${STAGE_RUN_ID}")"
+          printf '%s' "$run_json" > /tmp/stage-run.json
+          python3 - <<'PY'
+          import json, os, sys
+          d=json.load(open('/tmp/stage-run.json'))
+          expected_sha=os.environ['EXPECTED_SHA']
+          expected_name=os.environ.get('EXPECTED_PROJECT_NAME','')
+          test_domain=os.environ.get('PRODUCTION_DOMAIN','').strip().lower()
+          if expected_name.strip().lower() == 'nomecontroles-web':
+              print('Refusing: production project name is not allowed in test workflow'); sys.exit(1)
+          if test_domain == 'nomecontroles-web.vercel.app':
+              print('Refusing: production domain is not allowed in test workflow'); sys.exit(1)
+          if os.environ.get('VERCEL_PROJECT_ID','') == 'prj_IFTlcwZReQ4gqa6Ux9Nn5KdsInCq':
+              print('Refusing: production project ID is not allowed in test workflow'); sys.exit(1)
+          expected_repo=os.environ['GITHUB_REPOSITORY']
+          def fail(msg):
+              print('Refusing:', msg); sys.exit(1)
+          if str(d.get('id')) != os.environ['STAGE_RUN_ID']:
+              fail('stage run id mismatch')
+          if d.get('status') != 'completed' or d.get('conclusion') != 'success':
+              fail(f"stage run not successful/completed (status={d.get('status')} conclusion={d.get('conclusion')})")
+          if d.get('head_sha') != expected_sha:
+              fail('stage run head_sha does not match expected_sha')
+          if d.get('head_branch') != 'master':
+              fail(f"stage run head_branch is not master (head_branch={d.get('head_branch')})")
+          if d.get('path') != '.github/workflows/web-stage-vercel-test.yml':
+              fail(f"stage run workflow path mismatch (path={d.get('path')})")
+          repo=(d.get('repository') or {}).get('full_name')
+          if repo and repo != expected_repo:
+              fail('stage run repository mismatch')
+          if d.get('event') != 'workflow_dispatch':
+              fail(f"stage run event mismatch (event={d.get('event')})")
+          print('Stage run provenance: OK')
+          print('stage_run.id=', d.get('id'))
+          print('stage_run.head_sha=', d.get('head_sha'))
+          print('stage_run.path=', d.get('path'))
+          PY
+
+      - name: Download stage manifest artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/stage-manifest
+          gh run download "${STAGE_RUN_ID}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --name "web-test-stage-manifest-${EXPECTED_SHA}" \
+            --dir /tmp/stage-manifest
+          if [[ ! -f /tmp/stage-manifest/web-stage-manifest.json ]]; then
+            echo "Refusing: expected manifest file not found in artifact"
+            exit 1
+          fi
+
+      - name: Validate stage manifest
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, sys
+          m=json.load(open('/tmp/stage-manifest/web-stage-manifest.json'))
+          expected_sha=os.environ['EXPECTED_SHA']
+          expected_repo=os.environ['GITHUB_REPOSITORY']
+          def fail(msg):
+              print('Refusing:', msg); sys.exit(1)
+          if m.get('type') != 'web-stage-vercel-test':
+              fail('manifest type mismatch')
+          if m.get('schemaVersion') != 1:
+              fail('manifest schemaVersion mismatch')
+          if m.get('sha') != expected_sha:
+              fail('manifest sha mismatch')
+          if str(m.get('githubRunId')) != str(os.environ['STAGE_RUN_ID']):
+              fail('manifest githubRunId mismatch')
+          if m.get('repository') != expected_repo:
+              fail('manifest repository mismatch')
+          if m.get('workflow') != 'web-stage-vercel-test.yml':
+              fail('manifest workflow mismatch')
+          if m.get('ref') != 'master':
+              fail('manifest ref mismatch')
+          v=m.get('vercel') or {}
+          for k in ('deploymentId','deploymentUrl','readyState','target','projectId','teamId','releaseSha','releaseWorkflow','releaseRunId'):
+              if not v.get(k):
+                  fail(f'manifest vercel.{k} missing')
+          if v.get('releaseSha') != expected_sha:
+              fail('manifest vercel.releaseSha mismatch')
+          if v.get('target') != 'production':
+              fail('manifest vercel.target mismatch')
+          if v.get('readyState') != 'READY':
+              fail('manifest vercel.readyState mismatch')
+          if v.get('releaseWorkflow') != 'web-stage-vercel-test':
+              fail('manifest vercel.releaseWorkflow mismatch (production metadata not allowed)')
+          if str(v.get('releaseRunId')) != str(os.environ['STAGE_RUN_ID']):
+              fail('manifest vercel.releaseRunId mismatch')
+          import re
+          def normalize_vercel_deployment_hostname(value):
+              if not isinstance(value, str):
+                  raise RuntimeError('deployment url missing/invalid type')
+              v = value.strip()
+              if not v:
+                  raise RuntimeError('deployment url missing')
+              if v.lower().startswith('http://'):
+                  raise RuntimeError('deployment url must not use http://')
+              if v.lower().startswith('https://'):
+                  v = v[8:]
+              # Reject any path/trailing slash (strict canonical hostname only).
+              if not v or any(c in v for c in '/?#@:\\'):
+                  raise RuntimeError('deployment url is not a canonical vercel.app hostname')
+              if not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.vercel\.app', v.lower()):
+                  raise RuntimeError('deployment url host not allowed')
+              return v.lower()
+
+          name = v.get('name') or v.get('deploymentName')
+          expected_name = os.environ.get('EXPECTED_PROJECT_NAME','')
+          if not expected_name:
+              fail('missing expected project name config')
+          if name and name != expected_name:
+              fail('manifest vercel.name mismatch')
+          # Cross-check against env-expected IDs (do not print)
+          if v.get('projectId') != os.environ.get('VERCEL_PROJECT_ID'):
+              fail('manifest projectId does not match expected project')
+          if v.get('teamId') != os.environ.get('VERCEL_ORG_ID'):
+              fail('manifest teamId does not match expected team')
+          try:
+              dep_url = normalize_vercel_deployment_hostname(v.get('deploymentUrl'))
+          except Exception as e:
+              fail(f'manifest deploymentUrl invalid ({e})')
+          dep_id = str(v.get('deploymentId') or '')
+          if not dep_id.startswith('dpl_'):
+              fail('manifest deploymentId format invalid')
+          # Persist normalized URL for downstream steps.
+          m['vercel']['deploymentUrl'] = dep_url
+          open('/tmp/stage-manifest/web-stage-manifest.json','w').write(json.dumps(m, indent=2, ensure_ascii=False) + '\n')
+          open('/tmp/stage-manifest.valid','w').write('ok')
+          print('Stage manifest validation: OK')
+          print('manifest.deploymentId=', dep_id)
+          print('manifest.deploymentUrl=', dep_url)
+          PY
+
+      - name: Verify required Vercel configuration is present (values not shown)
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "Missing required configuration: ${name}"
+              missing=1
+            fi
+          done
+          if [[ "$missing" -ne 0 ]]; then
+            exit 1
+          fi
+          echo "Required Vercel configuration: present"
+
+      - name: Verify candidate deployment via Vercel API (authoritative)
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, sys, urllib.request, urllib.parse, urllib.error
+
+          class _NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  old = urllib.parse.urlparse(req.full_url)
+                  new = urllib.parse.urlparse(newurl)
+                  if (new.scheme != 'https') or (new.hostname != old.hostname):
+                      raise urllib.error.URLError(f'redirect to disallowed host')
+                  return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+          def fetch_vercel_deployment(id_or_url, *, token, team_id, timeout=30):
+              dep = id_or_url.strip().replace('https://','').replace('http://','')
+              if '/' in dep or not dep:
+                  raise RuntimeError('invalid deployment id/url')
+              qs = urllib.parse.urlencode({'teamId': team_id})
+              url = f'https://api.vercel.com/v13/deployments/{urllib.parse.quote(dep, safe="")}?{qs}'
+              req = urllib.request.Request(url, headers={'Authorization': f'Bearer {token}', 'Accept': 'application/json'})
+              opener = urllib.request.build_opener(_NoRedirect)
+              try:
+                  with opener.open(req, timeout=timeout) as r:
+                      final = urllib.parse.urlparse(r.geturl())
+                      if final.scheme != 'https' or final.hostname != 'api.vercel.com':
+                          raise RuntimeError('unexpected final URL host')
+                      raw = r.read().decode('utf-8')
+              except urllib.error.HTTPError as e:
+                  raise RuntimeError(f'http status {e.code}')
+              except urllib.error.URLError as e:
+                  raise RuntimeError(f'network error ({type(e.reason).__name__ if getattr(e, "reason", None) else type(e).__name__})')
+              except TimeoutError:
+                  raise RuntimeError('timeout')
+              except Exception as e:
+                  raise RuntimeError(f'network failure ({type(e).__name__})')
+              try:
+                  data = json.loads(raw)
+              except Exception:
+                  raise RuntimeError('invalid JSON response')
+              if not isinstance(data, dict):
+                  raise RuntimeError('unexpected JSON structure')
+              return data
+          import re
+          def normalize_vercel_deployment_hostname(value):
+              if not isinstance(value, str):
+                  raise RuntimeError('deployment url missing/invalid type')
+              v = value.strip()
+              if not v:
+                  raise RuntimeError('deployment url missing')
+              if v.lower().startswith('http://'):
+                  raise RuntimeError('deployment url must not use http://')
+              if v.lower().startswith('https://'):
+                  v = v[8:]
+              # Reject any path/trailing slash (strict canonical hostname only).
+              if not v or any(c in v for c in '/?#@:\\'):
+                  raise RuntimeError('deployment url is not a canonical vercel.app hostname')
+              if not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.vercel\.app', v.lower()):
+                  raise RuntimeError('deployment url host not allowed')
+              return v.lower()
+
+          manifest=json.load(open('/tmp/stage-manifest/web-stage-manifest.json'))
+          v=manifest['vercel']
+          dep_id=v['deploymentId']
+          token=os.environ['VERCEL_TOKEN']
+          team_id=os.environ['VERCEL_ORG_ID']
+          project_id=os.environ['VERCEL_PROJECT_ID']
+          expected_sha=os.environ['EXPECTED_SHA']
+          try:
+              d = fetch_vercel_deployment(dep_id, token=token, team_id=team_id, timeout=30)
+          except Exception as e:
+              print(f'Refusing: Vercel API request failed ({e})')
+              sys.exit(1)
+          sanitized={
+            'id': d.get('id'),
+            'url': d.get('url'),
+            'name': d.get('name'),
+            'readyState': d.get('readyState'),
+            'target': d.get('target'),
+            'projectId': d.get('projectId') or ((d.get('project') or {}).get('id')),
+            'teamId': (d.get('team') or {}).get('id'),
+            'releaseSha': (d.get('meta') or {}).get('releaseSha'),
+          }
+          def fail(msg):
+              print('Refusing:', msg); sys.exit(1)
+          try:
+              sanitized['url'] = normalize_vercel_deployment_hostname(sanitized.get('url'))
+              expected_manifest_url = normalize_vercel_deployment_hostname(v.get('deploymentUrl'))
+          except Exception as e:
+              fail(f'invalid deployment url ({e})')
+          if sanitized['id'] != dep_id: fail('API deployment id mismatch')
+          if sanitized['url'] != expected_manifest_url: fail('API deployment url mismatch')
+          if sanitized['readyState'] != 'READY': fail(f"deployment not READY ({sanitized['readyState']})")
+          if sanitized['target'] != 'production': fail(f"deployment target not production ({sanitized['target']})")
+          if sanitized['projectId'] != project_id: fail('deployment project mismatch')
+          if sanitized['teamId'] and sanitized['teamId'] != team_id: fail('deployment team mismatch')
+          if sanitized['releaseSha'] != expected_sha: fail('deployment releaseSha mismatch')
+          release_workflow = (d.get('meta') or {}).get('releaseWorkflow')
+          release_run_id = (d.get('meta') or {}).get('releaseRunId')
+          if not release_workflow:
+              fail('deployment releaseWorkflow metadata missing')
+          if release_workflow != 'web-stage-vercel-test':
+              fail('deployment releaseWorkflow metadata mismatch (production metadata not allowed)')
+          if not release_run_id:
+              fail('deployment releaseRunId metadata missing')
+          if str(release_run_id) != str(os.environ['STAGE_RUN_ID']):
+              fail('deployment releaseRunId metadata mismatch')
+          expected_name = os.environ.get('EXPECTED_PROJECT_NAME','')
+          if not expected_name: fail('missing expected project name config')
+          if sanitized['name'] != expected_name: fail('deployment name mismatch')
+          open('/tmp/candidate-deployment.json','w').write(json.dumps(sanitized, indent=2)+'\n')
+          print('Candidate deployment API verification: OK')
+          print('deployment.id=', sanitized['id'])
+          print('deployment.readyState=', sanitized['readyState'])
+          print('deployment.target=', sanitized['target'])
+          PY
+
+      - name: Capture current production deployment (pre-promote)
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, sys, urllib.request, urllib.parse, urllib.error
+
+          class _NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  old = urllib.parse.urlparse(req.full_url)
+                  new = urllib.parse.urlparse(newurl)
+                  if (new.scheme != 'https') or (new.hostname != old.hostname):
+                      raise urllib.error.URLError(f'redirect to disallowed host')
+                  return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+          def fetch_vercel_deployment(id_or_url, *, token, team_id, timeout=30):
+              dep = id_or_url.strip().replace('https://','').replace('http://','')
+              if '/' in dep or not dep:
+                  raise RuntimeError('invalid deployment id/url')
+              qs = urllib.parse.urlencode({'teamId': team_id})
+              url = f'https://api.vercel.com/v13/deployments/{urllib.parse.quote(dep, safe="")}?{qs}'
+              req = urllib.request.Request(url, headers={'Authorization': f'Bearer {token}', 'Accept': 'application/json'})
+              opener = urllib.request.build_opener(_NoRedirect)
+              try:
+                  with opener.open(req, timeout=timeout) as r:
+                      final = urllib.parse.urlparse(r.geturl())
+                      if final.scheme != 'https' or final.hostname != 'api.vercel.com':
+                          raise RuntimeError('unexpected final URL host')
+                      raw = r.read().decode('utf-8')
+              except urllib.error.HTTPError as e:
+                  raise RuntimeError(f'http status {e.code}')
+              except urllib.error.URLError as e:
+                  raise RuntimeError(f'network error ({type(e.reason).__name__ if getattr(e, "reason", None) else type(e).__name__})')
+              except TimeoutError:
+                  raise RuntimeError('timeout')
+              except Exception as e:
+                  raise RuntimeError(f'network failure ({type(e).__name__})')
+              try:
+                  data = json.loads(raw)
+              except Exception:
+                  raise RuntimeError('invalid JSON response')
+              if not isinstance(data, dict):
+                  raise RuntimeError('unexpected JSON structure')
+              return data
+          token=os.environ['VERCEL_TOKEN']
+          team_id=os.environ['VERCEL_ORG_ID']
+          project_id=os.environ['VERCEL_PROJECT_ID']
+          domain=os.environ['PRODUCTION_DOMAIN']
+          try:
+              d = fetch_vercel_deployment(domain, token=token, team_id=team_id, timeout=30)
+          except Exception as e:
+              print(f'Refusing: could not fetch current production deployment ({e})')
+              sys.exit(1)
+          import re
+          def normalize_vercel_deployment_hostname(value):
+              if not isinstance(value, str):
+                  raise RuntimeError('deployment url missing/invalid type')
+              v = value.strip()
+              if not v:
+                  raise RuntimeError('deployment url missing')
+              if v.lower().startswith('http://'):
+                  raise RuntimeError('deployment url must not use http://')
+              if v.lower().startswith('https://'):
+                  v = v[8:]
+              # Reject any path/trailing slash (strict canonical hostname only).
+              if not v or any(c in v for c in '/?#@:\\'):
+                  raise RuntimeError('deployment url is not a canonical vercel.app hostname')
+              if not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.vercel\.app', v.lower()):
+                  raise RuntimeError('deployment url host not allowed')
+              return v.lower()
+          try:
+              dep_url = normalize_vercel_deployment_hostname(d.get('url'))
+          except Exception as e:
+              print(f'Refusing: invalid previous production deployment url ({e})')
+              sys.exit(1)
+          sanitized={
+            'id': d.get('id'),
+            'url': dep_url,
+            'name': d.get('name'),
+            'readyState': d.get('readyState'),
+            'target': d.get('target'),
+            'projectId': d.get('projectId') or ((d.get('project') or {}).get('id')),
+            'teamId': (d.get('team') or {}).get('id'),
+            'releaseSha': (d.get('meta') or {}).get('releaseSha'),
+          }
+          if sanitized['projectId'] != project_id:
+              print('Refusing: current production domain does not resolve to expected project')
+              sys.exit(1)
+          open('/tmp/previous-production.json','w').write(json.dumps(sanitized, indent=2)+'\n')
+          print('Previous production captured: OK')
+          print('previous.id=', sanitized['id'])
+          print('previous.readyState=', sanitized['readyState'])
+          PY
+
+      - name: Create and upload pre-promote manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, datetime
+          cand=json.load(open('/tmp/candidate-deployment.json'))
+          prev=json.load(open('/tmp/previous-production.json'))
+          manifest={
+            'type':'web-test-promote-pre',
+            'schemaVersion':1,
+            'expectedSha': os.environ['EXPECTED_SHA'],
+            'stageRunId': os.environ['STAGE_RUN_ID'],
+            'githubRunId': os.environ['GITHUB_RUN_ID'],
+            'repository': os.environ.get('GITHUB_REPOSITORY'),
+            'actor': os.environ.get('GITHUB_ACTOR'),
+            'createdAt': datetime.datetime.now(datetime.timezone.utc).isoformat().replace('+00:00','Z'),
+            'candidate': cand,
+            'previousProduction': prev,
+            'status': 'pre-promote-validated'
+          }
+          open('/tmp/pre-promote-manifest.json','w').write(json.dumps(manifest, indent=2)+'\n')
+          print('Pre-promote manifest created')
+          PY
+
+      - name: Upload pre-promote manifest
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: web-test-promote-pre-${{ env.EXPECTED_SHA }}-${{ github.run_id }}
+          path: /tmp/pre-promote-manifest.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22.22.2"
+
+      - name: Install Vercel CLI (pinned)
+        run: |
+          set -euo pipefail
+          npm install --global "vercel@${VERCEL_CLI_VERSION}"
+          vercel --version
+
+      - name: Promote validated deployment to production
+        run: |
+          set -euo pipefail
+          DEPLOYMENT_HOST="$(python3 - <<'PY'
+          import json, re, sys
+          u = str(json.load(open('/tmp/candidate-deployment.json'))['url']).strip().lower()
+          if u.startswith('https://'):
+              u = u[8:]
+          # Reject any path/trailing slash (strict canonical hostname only).
+          if (not u or u.startswith('http://') or any(c in u for c in '/?#@:') or not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.vercel\.app', u)):
+              print('invalid deployment url', file=sys.stderr)
+              sys.exit(1)
+          print(u)
+          PY
+          )"
+          # Use explicit test scope. VERCEL_SCOPE is secret-masked by GitHub Actions if configured as secret.
+          # Scope contract (Vercel CLI 69.8.0) not verifiable here; identity enforced by API team.id/projectId checks.
+          vercel promote "https://${DEPLOYMENT_HOST}" --yes --scope="${VERCEL_SCOPE}" 
+
+      - name: Verify promoted production deployment (API)
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, sys, urllib.request, urllib.parse, urllib.error
+
+          class _NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  old = urllib.parse.urlparse(req.full_url)
+                  new = urllib.parse.urlparse(newurl)
+                  if (new.scheme != 'https') or (new.hostname != old.hostname):
+                      raise urllib.error.URLError(f'redirect to disallowed host')
+                  return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+          def fetch_vercel_deployment(id_or_url, *, token, team_id, timeout=30):
+              dep = id_or_url.strip().replace('https://','').replace('http://','')
+              if '/' in dep or not dep:
+                  raise RuntimeError('invalid deployment id/url')
+              qs = urllib.parse.urlencode({'teamId': team_id})
+              url = f'https://api.vercel.com/v13/deployments/{urllib.parse.quote(dep, safe="")}?{qs}'
+              req = urllib.request.Request(url, headers={'Authorization': f'Bearer {token}', 'Accept': 'application/json'})
+              opener = urllib.request.build_opener(_NoRedirect)
+              try:
+                  with opener.open(req, timeout=timeout) as r:
+                      final = urllib.parse.urlparse(r.geturl())
+                      if final.scheme != 'https' or final.hostname != 'api.vercel.com':
+                          raise RuntimeError('unexpected final URL host')
+                      raw = r.read().decode('utf-8')
+              except urllib.error.HTTPError as e:
+                  raise RuntimeError(f'http status {e.code}')
+              except urllib.error.URLError as e:
+                  raise RuntimeError(f'network error ({type(e.reason).__name__ if getattr(e, "reason", None) else type(e).__name__})')
+              except TimeoutError:
+                  raise RuntimeError('timeout')
+              except Exception as e:
+                  raise RuntimeError(f'network failure ({type(e).__name__})')
+              try:
+                  data = json.loads(raw)
+              except Exception:
+                  raise RuntimeError('invalid JSON response')
+              if not isinstance(data, dict):
+                  raise RuntimeError('unexpected JSON structure')
+              return data
+          token=os.environ['VERCEL_TOKEN']
+          team_id=os.environ['VERCEL_ORG_ID']
+          project_id=os.environ['VERCEL_PROJECT_ID']
+          expected_sha=os.environ['EXPECTED_SHA']
+          domain=os.environ['PRODUCTION_DOMAIN']
+          try:
+              d = fetch_vercel_deployment(domain, token=token, team_id=team_id, timeout=30)
+          except Exception as e:
+              print(f'Refusing: could not verify production deployment ({e})')
+              sys.exit(1)
+          cand=json.load(open('/tmp/candidate-deployment.json'))
+          meta=d.get('meta') or {}
+          def fail(msg):
+              print('Refusing:', msg); sys.exit(1)
+          if d.get('projectId') != project_id: fail('promoted deployment project mismatch')
+          if d.get('readyState') != 'READY': fail(f"promoted deployment not READY ({d.get('readyState')})")
+          if d.get('target') != 'production': fail(f"promoted deployment target not production ({d.get('target')})")
+          if d.get('id') != cand.get('id'): fail('production domain does not point to promoted deployment id')
+          if meta.get('releaseSha') and meta.get('releaseSha') != expected_sha: fail('promoted deployment releaseSha mismatch')
+          import re
+          def normalize_vercel_deployment_hostname(value):
+              if not isinstance(value, str):
+                  raise RuntimeError('deployment url missing/invalid type')
+              v = value.strip()
+              if not v:
+                  raise RuntimeError('deployment url missing')
+              if v.lower().startswith('http://'):
+                  raise RuntimeError('deployment url must not use http://')
+              if v.lower().startswith('https://'):
+                  v = v[8:]
+              # Reject any path/trailing slash (strict canonical hostname only).
+              if not v or any(c in v for c in '/?#@:\\'):
+                  raise RuntimeError('deployment url is not a canonical vercel.app hostname')
+              if not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.vercel\.app', v.lower()):
+                  raise RuntimeError('deployment url host not allowed')
+              return v.lower()
+          try:
+              dep_url = normalize_vercel_deployment_hostname(d.get('url'))
+          except Exception as e:
+              print(f'Refusing: invalid promoted deployment url ({e})')
+              sys.exit(1)
+          promoted={
+            'id': d.get('id'),'url': dep_url,'name': d.get('name'),'readyState': d.get('readyState'),
+            'target': d.get('target'),'projectId': d.get('projectId'),'teamId': (d.get('team') or {}).get('id'),
+            'releaseSha': meta.get('releaseSha')
+          }
+          open('/tmp/promoted-production.json','w').write(json.dumps(promoted, indent=2)+'\n')
+          print('Promoted production verification: OK')
+          print('promoted.id=', promoted['id'])
+          PY
+
+      - name: Smoke tests (GET-only, read-only)
+        env:
+          PRODUCTION_DOMAIN: ${{ env.PRODUCTION_DOMAIN }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, sys, urllib.request, urllib.parse, urllib.error
+
+          class _NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  old = urllib.parse.urlparse(req.full_url)
+                  new = urllib.parse.urlparse(newurl)
+                  if new.scheme != 'https' or new.hostname != old.hostname:
+                      raise urllib.error.URLError('redirect to disallowed host')
+                  return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+          expected_host = os.environ.get('PRODUCTION_DOMAIN','').strip().lower()
+          if not expected_host or expected_host == 'nomecontroles-web.vercel.app':
+              print('Refusing: invalid or production test domain'); sys.exit(1)
+          base = f'https://{expected_host}'
+          checks=[('/', 'home'), ('/camaras', 'camaras')]
+          results=[]
+          opener = urllib.request.build_opener(_NoRedirect)
+          for path,name in checks:
+              url = base + path
+              req = urllib.request.Request(url, headers={'User-Agent':'nc-release-smoke/1.0'})
+              try:
+                  with opener.open(req, timeout=30) as r:
+                      final = urllib.parse.urlparse(r.geturl())
+                      if final.scheme != 'https' or final.hostname != expected_host:
+                          raise RuntimeError('unexpected final URL host/scheme')
+                      body = r.read()
+                      status = r.status
+                      ctype = r.headers.get('content-type','')
+              except urllib.error.HTTPError as e:
+                  print(f'smoke failed: {name} http_status={e.code}'); sys.exit(1)
+              except Exception as e:
+                  print(f'smoke failed: {name} error={type(e).__name__}'); sys.exit(1)
+              ok = status == 200 and len(body) > 100
+              results.append({'name':name,'path':path,'status':status,'content_type':ctype[:60],'bytes':len(body),'ok':ok})
+              if not ok:
+                  print(f'smoke failed: {name} status={status} bytes={len(body)}'); sys.exit(1)
+          print(json.dumps(results, ensure_ascii=False, indent=2))
+          PY
+
+      - name: Create and upload final promotion manifest
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, datetime
+          manifest=json.load(open('/tmp/pre-promote-manifest.json'))
+          manifest['type']='web-test-promote-final'
+          manifest['status']='promoted-and-verified'
+          manifest['completedAt']=datetime.datetime.now(datetime.timezone.utc).isoformat().replace('+00:00','Z')
+          manifest['promotedProduction']=json.load(open('/tmp/promoted-production.json'))
+          manifest['smoke']={'status':'pass','checks':['/','/camaras'],'mode':'GET-only'}
+          open('/tmp/final-promote-manifest.json','w').write(json.dumps(manifest, indent=2)+'\n')
+          print('Final promotion manifest created')
+          PY
+
+      - name: Upload final promotion manifest
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: web-test-promote-final-${{ env.EXPECTED_SHA }}-${{ github.run_id }}
+          path: /tmp/final-promote-manifest.json
+          if-no-files-found: error
+          retention-days: 7

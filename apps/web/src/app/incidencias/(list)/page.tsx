@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { IncidentsListView } from "@/features/incidents/incidents-list-view";
-import { loadIncidents, loadSourceStatus } from "@/lib/incidents";
+import { loadIncidents, loadSourceStatusWarmup } from "@/lib/incidents";
 
 export const metadata: Metadata = {
   title: "Incidencias de tráfico",
@@ -40,6 +40,7 @@ type PageProps = {
     severity?: string;
     status?: string;
     lifecycle?: string;
+    q?: string;
     limit?: string;
     offset?: string;
   }>;
@@ -57,11 +58,14 @@ export default async function IncidentsPage({ searchParams }: PageProps) {
     severity: params.severity || undefined,
     status: params.status || undefined,
     lifecycle,
+    q: params.q || undefined,
     limit,
     offset,
   };
 
-  const [data, statusData] = await Promise.all([loadIncidents(query), loadSourceStatus()]);
+  // Warmup secuencial: despierta Render antes del fan-out (evita tormenta en cold start).
+  const statusData = await loadSourceStatusWarmup();
+  const data = await loadIncidents(query, { retryTransientTimeouts: statusData.mode === "live" });
 
   return (
     <IncidentsListView

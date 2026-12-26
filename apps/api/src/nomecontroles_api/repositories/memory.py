@@ -7,6 +7,7 @@ from typing import Optional
 from nomecontroles_api.domain.models import (
     INCIDENT_CURRENT_THRESHOLD_SECONDS,
     Camera,
+    CameraImageCheck,
     Incident,
     IngestionRun,
     SourceStatus,
@@ -259,7 +260,11 @@ class InMemoryCameraRepository:
         if province:
             p = province.lower()
             items = [i for i in items if (i.province or "").lower() == p]
-        items = _match_text(items, q, ["name", "road", "roadDestination", "province"])
+        items = _match_text(
+            items,
+            q,
+            ["sourceId", "id", "name", "road", "roadDestination", "province", "kilometerPoint"],
+        )
         items.sort(key=lambda i: (i.road, i.sourceId))
         total = len(items)
         return [deepcopy(i) for i in items[offset : offset + limit]], total
@@ -269,6 +274,10 @@ class InMemoryCameraRepository:
             if item.id == camera_id:
                 return deepcopy(item)
         return None
+
+    def get_camera_by_source_id(self, source_name: str, source_id: str) -> Optional[Camera]:
+        item = self._items.get(self._key(source_name, source_id))
+        return deepcopy(item) if item else None
 
     def count(self) -> int:
         return len(self._items)
@@ -425,3 +434,71 @@ class InMemoryTrafficPointRepository:
 
     def count(self) -> int:
         return len(self._items)
+
+
+class InMemoryCameraImageCheckRepository:
+    def __init__(self) -> None:
+        self._items: dict[str, CameraImageCheck] = {}
+
+    def upsert(self, check: CameraImageCheck) -> None:
+        self._items[check.cameraId] = deepcopy(check)
+
+    def apply_probe_observation(
+        self,
+        check: CameraImageCheck,
+        *,
+        fingerprint_enabled: bool = False,
+        fingerprint_computed: bool = False,
+        content_sha256: str | None = None,
+        content_bytes: int | None = None,
+        content_checked_at: datetime | None = None,
+        content_error_code: str | None = None,
+    ) -> None:
+        existing = self._items.get(check.cameraId)
+        merged = deepcopy(check)
+        if not fingerprint_enabled:
+            # preserve existing D3a fields if any? D2-only mode shouldn't erase them either.
+            if existing is not None:
+                merged.contentSha256 = existing.contentSha256
+                merged.contentBytes = existing.contentBytes
+                merged.contentCheckedAt = existing.contentCheckedAt
+                merged.consecutiveSameContentCount = existing.consecutiveSameContentCount
+                merged.lastDifferentContentAt = existing.lastDifferentContentAt
+                merged.contentErrorCode = existing.contentErrorCode
+            self._items[check.cameraId] = merged
+            return
+
+        if fingerprint_computed:
+            prev_sha = existing.contentSha256 if existing else None
+            prev_count = existing.consecutiveSameContentCount if existing and existing.consecutiveSameContentCount is not None else 0
+            prev_last_diff = existing.lastDifferentContentAt if existing else None
+            merged.contentSha256 = content_sha256
+            merged.contentBytes = content_bytes
+            merged.contentCheckedAt = content_checked_at
+            merged.contentErrorCode = None
+            if prev_sha == content_sha256:
+                merged.consecutiveSameContentCount = prev_count + 1
+                merged.lastDifferentContentAt = prev_last_diff
+            else:
+                merged.consecutiveSameContentCount = 1
+                merged.lastDifferentContentAt = content_checked_at if prev_sha is not None else None
+            self._items[check.cameraId] = merged
+            return
+
+        # D3a enabled but fingerprint not computed: preserve previous D3a fields.
+        if existing is not None:
+            merged.contentSha256 = existing.contentSha256
+            merged.contentBytes = existing.contentBytes
+            merged.contentCheckedAt = existing.contentCheckedAt
+            merged.consecutiveSameContentCount = existing.consecutiveSameContentCount
+            merged.lastDifferentContentAt = existing.lastDifferentContentAt
+        merged.contentErrorCode = content_error_code
+        merged.contentCheckedAt = content_checked_at
+        self._items[check.cameraId] = merged
+
+    def get_by_camera_id(self, camera_id: str) -> Optional[CameraImageCheck]:
+        item = self._items.get(camera_id)
+        return deepcopy(item) if item else None
+
+    def list_by_camera_ids(self, camera_ids: list[str]) -> dict[str, CameraImageCheck]:
+        return {cid: deepcopy(self._items[cid]) for cid in camera_ids if cid in self._items}

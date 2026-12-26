@@ -1,4 +1,4 @@
-import { getIncidents, getSourceStatus, type IncidentsQuery, type IncidentsResult, type StatusResult, type SourceStatus, type DataMode, SSR_TIMEOUT_MS, isTransientTimeout } from "@/lib/api";
+import { getIncidents, getSourceStatus, type IncidentsQuery, type IncidentsResult, type StatusResult, type SourceStatus, type DataMode, SSR_TIMEOUT_MS, SSR_WARMUP_TIMEOUT_MS, isTransientTimeout, withTransientTimeoutRetry } from "@/lib/api";
 import type { Incident } from "@/types/traffic";
 
 export interface IncidentsViewData {
@@ -19,8 +19,18 @@ export interface StatusViewData {
   isDemoFallback: boolean;
 }
 
-export async function loadIncidents(query: IncidentsQuery = {}): Promise<IncidentsViewData> {
-  const result: IncidentsResult = await getIncidents(query);
+export interface SsrLoadOptions {
+  /** Per-request timeout. Defaults to SSR_TIMEOUT_MS. */
+  timeoutMs?: number;
+  /** Retry once on transient internal timeout (cold start). Defaults to true for SSR loaders. */
+  retryTransientTimeouts?: boolean;
+}
+
+export async function loadIncidents(query: IncidentsQuery = {}, options: SsrLoadOptions = {}): Promise<IncidentsViewData> {
+  const timeoutMs = options.timeoutMs ?? query.timeoutMs ?? SSR_TIMEOUT_MS;
+  const retryTransientTimeouts = options.retryTransientTimeouts ?? true;
+  const run = () => getIncidents({ ...query, timeoutMs });
+  const result: IncidentsResult = retryTransientTimeouts ? await withTransientTimeoutRetry(run, 1) : await run();
 
   if (result.mode === "demo-fallback") {
     return {
@@ -46,13 +56,16 @@ export async function loadIncidents(query: IncidentsQuery = {}): Promise<Inciden
   };
 }
 
+/** Sequential warmup probe: wakes Render origin before parallel fan-out. No retry (budget). */
+export async function loadSourceStatusWarmup(): Promise<StatusViewData> {
+  return loadSourceStatus({ timeoutMs: SSR_WARMUP_TIMEOUT_MS, retryTransientTimeouts: false });
+}
+
 export async function loadSourceStatus(options: { timeoutMs?: number; retryTransientTimeouts?: boolean } = {}): Promise<StatusViewData> {
   const timeoutMs = options.timeoutMs ?? SSR_TIMEOUT_MS;
   const retryTransientTimeouts = options.retryTransientTimeouts ?? true;
-  let result: StatusResult = await getSourceStatus(undefined, timeoutMs);
-  if (retryTransientTimeouts && isTransientTimeout(result)) {
-    result = await getSourceStatus(undefined, timeoutMs);
-  }
+  const run = () => getSourceStatus(undefined, timeoutMs);
+  const result: StatusResult = retryTransientTimeouts ? await withTransientTimeoutRetry(run, 1) : await run();
   return {
     sources: result.sources,
     mode: result.mode,
@@ -66,6 +79,14 @@ export function pickPrimarySource(sources: SourceStatus[]): SourceStatus | undef
 }
 
 
+export interface SsrLoadAllOptions {
+  retryTransientTimeouts?: boolean;
+  /** Global pagination budget (ms). When exceeded, stop fetching more pages and return partial. */
+  budgetMs?: number;
+  /** Time source for deterministic tests. */
+  now?: () => number;
+}
+
 /**
  * Loads every incident page for the map, with a defensive upper bound.
  * If the source contains more than the cap, the caller receives isTruncated=true
@@ -76,19 +97,30 @@ export function pickPrimarySource(sources: SourceStatus[]): SourceStatus | undef
  * (Promise.all resolves in input order per batch). An aborted signal rejects
  * immediately without demo-fallback: cancellation is user intent, not outage.
  */
-export async function loadAllIncidentsForMap(maxItems = 1500, signal?: AbortSignal): Promise<IncidentsViewData & { isTruncated: boolean }> {
+export async function loadAllIncidentsForMap(maxItems = 1500, signal?: AbortSignal, options: SsrLoadAllOptions = {}): Promise<IncidentsViewData & { isTruncated: boolean }> {
   const pageSize = 100;
   const concurrency = 4;
   const timeoutMs = SSR_TIMEOUT_MS;
+  const now = options.now ?? Date.now;
+  const deadline = typeof options.budgetMs === "number" ? now() + options.budgetMs : undefined;
+  const hasBudget = (minRemainingMs = 0) => deadline === undefined || (deadline - now()) > minRemainingMs;
+  const budgetExhausted = () => deadline !== undefined && (deadline - now()) <= 0;
+
   signal?.throwIfAborted();
   // Operational map shows current incidents only (backend-filtered).
   const base = { lifecycle: "current" as const };
+  if (!hasBudget(timeoutMs)) {
+    return { incidents: [], total: 0, limit: 0, offset: 0, mode: "demo-fallback", apiError: "Presupuesto de carga agotado antes de iniciar.", isDemoFallback: true, isEmpty: true, isTruncated: false };
+  }
   let first = await getIncidents({ ...base, limit: pageSize, offset: 0, signal, timeoutMs });
 
   // Single retry for transient cold-start timeout on the first page only.
-  if (isTransientTimeout(first)) {
+  const retryTransientTimeouts = options.retryTransientTimeouts ?? true;
+  if (retryTransientTimeouts && isTransientTimeout(first)) {
     signal?.throwIfAborted();
-    first = await getIncidents({ ...base, limit: pageSize, offset: 0, signal, timeoutMs });
+    if (hasBudget(timeoutMs)) {
+      first = await getIncidents({ ...base, limit: pageSize, offset: 0, signal, timeoutMs });
+    }
   }
 
   if (first.mode === "demo-fallback") {
@@ -113,8 +145,10 @@ export async function loadAllIncidentsForMap(maxItems = 1500, signal?: AbortSign
   }
 
   let done = false;
+  let budgetStopped = false;
   for (let i = 0; i < offsets.length && !done; i += concurrency) {
     signal?.throwIfAborted();
+    if (!hasBudget(timeoutMs)) { budgetStopped = true; break; }
     const batch = offsets.slice(i, i + concurrency);
     const pages = await Promise.all(
       batch.map((offset) => getIncidents({ ...base, limit: Math.min(pageSize, maxItems - offset), offset, signal, timeoutMs })),
@@ -139,8 +173,10 @@ export async function loadAllIncidentsForMap(maxItems = 1500, signal?: AbortSign
       }
       items.push(...next.items);
     }
+    if (!done && budgetExhausted()) { budgetStopped = true; break; }
   }
 
+  const truncated = items.length < total || budgetStopped;
   return {
     incidents: items,
     total,
@@ -149,6 +185,7 @@ export async function loadAllIncidentsForMap(maxItems = 1500, signal?: AbortSign
     mode: "live",
     isDemoFallback: false,
     isEmpty: items.length === 0,
-    isTruncated: items.length < total,
+    isTruncated: truncated,
+    ...(budgetStopped ? { apiError: "Presupuesto de carga agotado: se muestran resultados parciales." } : {}),
   };
 }

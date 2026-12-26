@@ -1,19 +1,19 @@
 @import "tailwindcss";
 
 :root {
-  --background: #0b0e12;
-  --surface: #141a21;
-  --surface-raised: #202833;
+  --background: #070b10;
+  --surface: #111821;
+  --surface-raised: #18212c;
   --brand: #ff6b35;
   --brand-soft: #ff8a5f;
   --critical: #ef4444;
   --success: #22c55e;
-  --information: #38bdf8;
+  --information: #4cc9ff;
   --warning: #f59e0b;
-  --text-primary: #f1f5f9;
-  --text-secondary: #9ca3af;
-  --border: #29313b;
-  --border-subtle: #1e2630;
+  --text-primary: #f3f6f9;
+  --text-secondary: #9aa6b2;
+  --border: #223041;
+  --border-subtle: #182232;
   --ring: #ff6b35;
 }
 
@@ -42,6 +42,7 @@
 
 html {
   color-scheme: dark;
+  scroll-behavior: smooth;
 }
 
 body {
@@ -49,6 +50,11 @@ body {
   color: var(--text-primary);
   font-family: var(--font-sans);
   min-height: 100vh;
+  overflow-x: hidden;
+  background-image:
+    radial-gradient(ellipse 900px 500px at 15% -10%, rgba(255, 107, 53, 0.14), transparent 60%),
+    radial-gradient(ellipse 700px 420px at 85% 10%, rgba(76, 201, 255, 0.08), transparent 60%),
+    linear-gradient(180deg, #070b10 0%, #090d13 100%);
 }
 
 ::selection {
@@ -56,19 +62,21 @@ body {
   color: var(--text-primary);
 }
 
-/* Visible focus for keyboard users */
 :focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
 
-/* Top navigation progress bar */
 @keyframes nav-progress {
   0% { transform: translateX(-120%); }
   100% { transform: translateX(320%); }
 }
 
-/* Subtle scrollbar for desktop panels */
+@keyframes fade-up {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
 .scrollbar-thin {
   scrollbar-width: thin;
   scrollbar-color: #3a4552 transparent;
@@ -85,6 +93,16 @@ body {
   background: transparent;
 }
 
+/* Utility surfaces */
+.glass {
+  background: rgba(17, 24, 33, 0.72);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+.glow-brand {
+  box-shadow: 0 0 0 1px rgba(255, 107, 53, 0.12), 0 16px 50px rgba(255, 107, 53, 0.08);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -93,5 +111,74 @@ body {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/* MapLibre controls — dark premium theme */
+.maplibregl-ctrl-group {
+  background: rgba(17, 24, 33, 0.88) !important;
+  border: 1px solid rgba(255,255,255,0.10) !important;
+  border-radius: 12px !important;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.35) !important;
+  overflow: hidden;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+.maplibregl-ctrl-group button {
+  width: 34px !important;
+  height: 34px !important;
+  background-color: transparent !important;
+  border: 0 !important;
+  border-bottom: 1px solid rgba(255,255,255,0.08) !important;
+}
+.maplibregl-ctrl-group button:last-child { border-bottom: 0 !important; }
+.maplibregl-ctrl-group button:hover { background-color: rgba(255,255,255,0.08) !important; }
+.maplibregl-ctrl-group button:focus-visible {
+  outline: 2px solid #ff6b35 !important;
+  outline-offset: -2px;
+}
+.maplibregl-ctrl-group button .maplibregl-ctrl-icon {
+  filter: invert(1) brightness(1.6) opacity(0.85);
+}
+.maplibregl-ctrl-group button:hover .maplibregl-ctrl-icon {
+  filter: invert(1) brightness(2) opacity(1);
+}
+
+.maplibregl-ctrl-attrib {
+  background: rgba(12, 18, 25, 0.78) !important;
+  color: #aab4bf !important;
+  border: 1px solid rgba(255,255,255,0.08);
+  border-radius: 10px;
+  padding: 4px 8px !important;
+  margin: 0 10px 10px 0 !important;
+  font-size: 10px !important;
+  line-height: 1.4 !important;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 6px 18px rgba(0,0,0,0.28);
+}
+.maplibregl-ctrl-attrib a {
+  color: #d7dde3 !important;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.maplibregl-ctrl-attrib a:hover { color: #ff8a5f !important; }
+.maplibregl-ctrl-attrib-button {
+  background-color: rgba(17, 24, 33, 0.88) !important;
+  filter: invert(1) brightness(1.4) opacity(0.8);
+  border-radius: 8px !important;
+}
+.maplibregl-ctrl-attrib.maplibregl-compact {
+  min-height: 24px;
+  padding: 2px 24px 2px 8px !important;
+}
+.maplibregl-ctrl-attrib.maplibregl-compact-show .maplibregl-ctrl-attrib-button {
+  background-color: transparent !important;
+}
+@media (max-width: 640px) {
+  .maplibregl-ctrl-attrib {
+    max-width: calc(100vw - 120px);
+    font-size: 9px !important;
+    margin: 0 8px 8px 0 !important;
   }
 }

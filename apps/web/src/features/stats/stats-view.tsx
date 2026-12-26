@@ -1,4 +1,5 @@
-import { AlertTriangle, Gauge, Route, ShieldCheck, Clock, TrendingUp, Info, Activity } from "lucide-react";
+import { AlertTriangle, Gauge, ShieldCheck, Clock, Info, Activity, MapPinned, Camera, Route, ArrowRight, BarChart3 } from "lucide-react";
+import Link from "next/link";
 import { describeSourceFreshness } from "@/lib/freshness";
 import type { SourceStatus } from "@/lib/api";
 import type { StatItem, TrafficStats, StatsDatasetMeta } from "@/lib/stats";
@@ -38,13 +39,14 @@ function SourcePill({ label, source, meta }: { label: string; source?: SourceSta
   const freshness = describeSourceFreshness(source?.freshness);
   const lastOk = source?.lastSuccessAt ? fmtDateShort(source.lastSuccessAt) : null;
   return (
-    <div className="flex items-center gap-3 rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-2.5">
+    <div className="flex items-center gap-3 rounded-2xl border border-white/[0.06] bg-white/[0.02] px-4 py-3">
       <span className={`mt-0.5 h-2 w-2 shrink-0 rounded-full ${freshnessDot(freshness.tone)}`} aria-hidden="true" />
       <div className="min-w-0">
         <p className="text-xs font-medium text-text-primary/90">{label}</p>
         <p className="mt-0.5 text-[11px] text-text-secondary">
-          {freshness.label} · lectura correcta: {lastOk ?? "sin registro"}
-          {meta.isPartial ? <span className="text-warning"> · parcial</span> : null}
+          {freshness.label} · última lectura correcta: {lastOk ?? "sin registro"}
+          {meta.isPartial ? <span className="text-warning"> · muestra parcial</span> : null}
+          {meta.mode === "demo-fallback" ? <span className="text-warning"> · no disponible</span> : null}
         </p>
       </div>
     </div>
@@ -52,11 +54,11 @@ function SourcePill({ label, source, meta }: { label: string; source?: SourceSta
 }
 
 function SectionEyebrow({ children }: { children: React.ReactNode }) {
-  return <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">{children}</p>;
+  return <p className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.2em] text-brand"><span className="h-px w-5 bg-brand/70" aria-hidden />{children}</p>;
 }
 
 function SectionTitle({ children, className = "" }: { children: React.ReactNode; className?: string }) {
-  return <h2 className={`mt-2 font-display text-2xl font-semibold tracking-tight text-text-primary sm:text-[2rem] sm:leading-[1.1] ${className}`}>{children}</h2>;
+  return <h2 className={`mt-3 font-display text-2xl font-semibold tracking-tight text-text-primary sm:text-[2rem] sm:leading-[1.1] ${className}`}>{children}</h2>;
 }
 
 function SectionLead({ children }: { children: React.ReactNode }) {
@@ -68,20 +70,21 @@ function DataNote({ meta, label }: { meta: StatsDatasetMeta; label: string }) {
     return <p className="mt-4 text-xs text-warning">Fuente no disponible para {label}. No se muestran datos inventados.</p>;
   }
   if (meta.isPartial) {
-    return <p className="mt-4 text-xs text-text-secondary"><span className="text-warning">Muestra parcial:</span> {meta.loaded} de {meta.total || "?"} registros cargados. Los totales/rankings pueden quedar incompletos.</p>;
+    return <p className="mt-4 text-xs text-text-secondary"><span className="text-warning">Muestra parcial:</span> {meta.loaded} de {meta.total || "?"} registros cargados. Los totales y rankings pueden quedar incompletos.</p>;
   }
   return null;
 }
 
-function KpiMain({ label, value, detail, icon, accent, available }: { label: string; value: string; detail: string; icon: React.ReactNode; accent: string; available: boolean }) {
+function KpiMain({ label, value, detail, icon, accent, available, note }: { label: string; value: string; detail: string; icon: React.ReactNode; accent: string; available: boolean; note?: string }) {
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-border bg-surface p-5 sm:p-6">
+    <div className="relative overflow-hidden rounded-2xl border border-white/[0.07] bg-white/[0.025] p-5 sm:p-6 backdrop-blur-sm">
       <div className={`absolute -right-8 -top-8 h-32 w-32 rounded-full blur-2xl ${accent}`} aria-hidden="true" />
       <div className="relative flex items-start justify-between gap-4">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-text-secondary">{label}</p>
           <p className="mt-4 font-display text-5xl font-semibold tracking-tight text-text-primary sm:text-6xl">{available ? value : "—"}</p>
           <p className="mt-3 max-w-xs text-sm leading-relaxed text-text-secondary">{detail}</p>
+          {note ? <p className="mt-2 text-[11px] text-text-secondary/70">{note}</p> : null}
         </div>
         <div className="rounded-xl border border-white/[0.08] bg-white/[0.03] p-3 text-text-secondary">{icon}</div>
       </div>
@@ -91,7 +94,7 @@ function KpiMain({ label, value, detail, icon, accent, available }: { label: str
 
 function KpiCompact({ label, value, detail, color }: { label: string; value: string; detail: string; color: string }) {
   return (
-    <div className="rounded-xl border border-border bg-surface/70 px-4 py-4">
+    <div className="rounded-xl border border-white/[0.07] bg-surface/60 px-4 py-4">
       <div className="flex items-center gap-2">
         <span className={`h-1.5 w-1.5 rounded-full ${color}`} aria-hidden="true" />
         <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-text-secondary">{label}</p>
@@ -111,7 +114,7 @@ function MetricBarList({ items, total, color, maxItems = 8 }: { items: StatItem[
       {rows.map((row) => {
         const width = (row.value / max) * 100;
         return (
-          <div key={row.label} className="group">
+          <div key={row.label}>
             <div className="mb-1.5 flex items-baseline justify-between gap-3 text-sm">
               <span className="truncate text-text-primary/90">{row.label}</span>
               <span className="shrink-0 tabular-nums text-text-secondary">
@@ -120,7 +123,7 @@ function MetricBarList({ items, total, color, maxItems = 8 }: { items: StatItem[
               </span>
             </div>
             <div className="h-2 overflow-hidden rounded-full bg-white/[0.05]">
-              <div className="h-full rounded-full transition-[width] duration-500" style={{ width: `${Math.max(width, row.value > 0 ? 2 : 0)}%`, backgroundColor: color }} aria-hidden="true" />
+              <div className="h-full rounded-full" style={{ width: `${Math.max(width, row.value > 0 ? 2 : 0)}%`, backgroundColor: color }} aria-hidden="true" />
             </div>
           </div>
         );
@@ -131,17 +134,17 @@ function MetricBarList({ items, total, color, maxItems = 8 }: { items: StatItem[
 
 function SeverityPills({ items, total }: { items: StatItem[]; total: number }) {
   if (items.length === 0) return <p className="py-8 text-sm text-text-secondary">No hay datos disponibles.</p>;
-  const colors: Record<string, string> = { Crítica: "#EF4444", Moderada: "#F59E0B", Leve: "#60A5FA", Información: "#94A3B8", "Sin dato": "#6B7280" };
+  const colors: Record<string, string> = { "Crítica": "#EF4444", "Moderada": "#F59E0B", "Leve": "#60A5FA", "Información": "#94A3B8", "Sin dato": "#6B7280" };
   return (
     <div className="space-y-4">
-      <div className="flex h-3 overflow-hidden rounded-full bg-white/[0.05]">
+      <div className="flex h-3 overflow-hidden rounded-full bg-white/[0.05]" aria-label="Distribución por severidad">
         {items.map((it) => (
-          <div key={it.label} style={{ width: `${total > 0 ? (it.value / total) * 100 : 0}%`, backgroundColor: colors[it.label] ?? "#6B7280" }} className="min-w-0" title={`${it.label}: ${it.value}`} />
+          <div key={it.label} style={{ width: `${total > 0 ? (it.value / total) * 100 : 0}%`, backgroundColor: colors[it.label] ?? "#6B7280" }} className="min-w-0" title={`${it.label}: ${it.value} (${pctLabel(it.value, total)})`} />
         ))}
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         {items.map((it) => (
-          <div key={it.label} className="flex items-center justify-between gap-3 rounded-lg border border-white/[0.05] bg-white/[0.02] px-3 py-3">
+          <div key={it.label} className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.05] bg-white/[0.02] px-3 py-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: colors[it.label] ?? "#6B7280" }} aria-hidden="true" />
               <span className="truncate text-sm text-text-primary/90">{it.label}</span>
@@ -194,30 +197,29 @@ function SplitBar({ fixed, section, total }: { fixed: number; section: number; t
         </div>
         <div className="pb-2 text-text-secondary/40">/</div>
         <div className="text-right">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-text-secondary">Tramos velocidad media</p>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-text-secondary">Tramos de velocidad media</p>
           <p className="mt-2 font-display text-4xl font-semibold tracking-tight text-text-primary">{section}</p>
           <p className="mt-1 text-sm text-text-secondary">{pctLabel(section, total)}</p>
         </div>
       </div>
       <div className="flex h-4 overflow-hidden rounded-full bg-white/[0.05]">
-        <div className="h-full bg-brand" style={{ width: `${fixedPct}%` }} aria-hidden="true" />
-        <div className="h-full bg-[#34D399]" style={{ width: `${sectionPct}%` }} aria-hidden="true" />
+        <div className="h-full bg-[#A78BFA]" style={{ width: `${fixedPct}%` }} aria-hidden="true" />
+        <div className="h-full bg-[#2DD4B6]" style={{ width: `${sectionPct}%` }} aria-hidden="true" />
       </div>
       <div className="flex flex-wrap gap-4 text-xs text-text-secondary">
-        <span className="inline-flex items-center gap-2"><span className="h-2 w-2 rounded-full bg-brand" aria-hidden="true" />Radares fijos</span>
-        <span className="inline-flex items-center gap-2"><span className="h-2 w-2 rounded-full bg-[#34D399]" aria-hidden="true" />Tramos de velocidad media</span>
+        <span className="inline-flex items-center gap-2"><span className="h-2 w-2 rounded-full bg-[#A78BFA]" aria-hidden="true" />Radares fijos (punto concreto)</span>
+        <span className="inline-flex items-center gap-2"><span className="h-2 w-2 rounded-full bg-[#2DD4B6]" aria-hidden="true" />Tramos de velocidad media (recorrido)</span>
       </div>
     </div>
   );
 }
 
-function CuriosityCard({ title, value, detail, available, index }: { title: string; value: string; detail: string; available: boolean; index: number }) {
-  const big = index === 0 || index === 4;
+function CuriosityCard({ title, value, detail, available }: { title: string; value: string; detail: string; available: boolean }) {
   return (
-    <div className={`group relative overflow-hidden rounded-2xl border border-border bg-surface p-5 ${big ? "md:col-span-2 xl:col-span-1" : ""}`}>
-      <div className="absolute right-0 top-0 h-24 w-24 translate-x-6 -translate-y-6 rounded-full bg-brand/[0.06] blur-2xl transition-transform duration-500 group-hover:scale-125" aria-hidden="true" />
+    <div className="relative overflow-hidden rounded-2xl border border-white/[0.07] bg-surface/60 p-5">
+      <div className="absolute right-0 top-0 h-24 w-24 translate-x-6 -translate-y-6 rounded-full bg-brand/[0.06] blur-2xl" aria-hidden="true" />
       <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-text-secondary">{title}</p>
-      <p className={`mt-4 font-display font-semibold tracking-tight text-text-primary ${big ? "text-3xl sm:text-4xl" : "text-2xl sm:text-3xl"}`}>{available ? value : "—"}</p>
+      <p className="mt-4 font-display text-2xl font-semibold tracking-tight text-text-primary sm:text-3xl">{available ? value : "—"}</p>
       <p className="mt-3 text-sm leading-relaxed text-text-secondary">{detail}</p>
       {!available && <p className="mt-3 text-[11px] text-warning/90">Dato no disponible con la carga actual.</p>}
     </div>
@@ -237,35 +239,29 @@ export function StatsView({ stats, generatedAt, sourceStatus, sourceStatusError,
   const controlsAvailable = stats.controls.meta.mode === "live";
 
   const featuredValue = incidentsAvailable ? String(incidentsTotal) : camerasAvailable ? String(camerasTotal) : controlsAvailable ? String(controlsTotal) : "—";
-  const featuredLabel = incidentsAvailable ? "incidencias vigentes ahora mismo" : camerasAvailable ? "cámaras publicadas" : "elementos publicados";
+  const featuredLabel = incidentsAvailable ? "incidencias vigentes cargadas" : camerasAvailable ? "cámaras publicadas en catálogo" : controlsAvailable ? "controles publicados" : "datos no disponibles";
   const featuredDetail = incidentsAvailable
-    ? "Foto actual de incidencias activas cargadas desde la DGT. No es un histórico acumulado."
-    : "Foto actual calculada a partir de los datos oficiales cargados.";
+    ? "Foto actual de incidencias cargadas en esta consulta. No es un histórico acumulado ni una serie temporal."
+    : "No se pudo cargar el conjunto principal en esta consulta. Los bloques muestran solo datos disponibles.";
+
+  const provincesWithSurveillance = (stats.cameras.meta.isComplete && stats.controls.meta.isComplete)
+    ? String(new Set([...stats.cameras.byProvince, ...stats.controls.byProvince].map((x) => x.label.toLowerCase()).filter((x) => x && x !== "sin dato")).size)
+    : "—";
 
   return (
     <div className="mx-auto max-w-[1600px] space-y-10 px-4 py-5 sm:px-6 sm:py-8">
       {/* HERO */}
-      <section className="relative overflow-hidden rounded-[28px] border border-border bg-[#0E1319]">
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_70%_60%_at_80%_20%,rgba(255,107,53,0.18),transparent_60%),radial-gradient(ellipse_50%_50%_at_10%_90%,rgba(96,165,250,0.10),transparent_55%)]" aria-hidden="true" />
-        <div className="absolute inset-y-0 right-0 hidden w-1/2 lg:block" aria-hidden="true">
-          <svg viewBox="0 0 600 400" className="h-full w-full opacity-[0.22]" preserveAspectRatio="xMaxYMid slice">
-            <defs>
-              <linearGradient id="hg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stopColor="#FF6B35"/><stop offset="100%" stopColor="#FF6B35" stopOpacity="0"/></linearGradient>
-            </defs>
-            {[0,1,2,3,4,5,6].map((i) => <path key={i} d={`M ${-50+i*50} 420 C ${120+i*40} 300, ${220+i*30} 220, ${340+i*20} 160 S ${520+i*10} 40, ${680} ${-20-i*10}`} fill="none" stroke="url(#hg)" strokeWidth="1.2" />)}
-            {[{x:420,y:120,r:4},{x:510,y:210,r:3},{x:340,y:260,r:5},{x:560,y:90,r:3},{x:260,y:320,r:3}].map((p,i)=>(
-              <g key={i}><circle cx={p.x} cy={p.y} r={p.r} fill="#FF6B35"/><circle cx={p.x} cy={p.y} r={p.r*3} fill="none" stroke="#FF6B35" strokeOpacity="0.35"/></g>
-            ))}
-          </svg>
-        </div>
+      <section className="relative overflow-hidden rounded-[30px] border border-white/[0.08] bg-[#0A1017] shadow-[0_20px_80px_rgba(0,0,0,0.35)]">
+        <div className="absolute inset-0 bg-[radial-gradient(ellipse_70%_60%_at_80%_20%,rgba(255,107,53,0.18),transparent_60%),radial-gradient(ellipse_50%_50%_at_10%_90%,rgba(76,201,255,0.10),transparent_55%)]" aria-hidden="true" />
+        <div className="pointer-events-none absolute inset-0 opacity-[0.10]" style={{backgroundImage:'linear-gradient(rgba(255,255,255,0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.05) 1px, transparent 1px)', backgroundSize:'48px 48px'}} aria-hidden="true" />
         <div className="relative grid gap-8 px-6 py-7 sm:px-8 sm:py-9 lg:grid-cols-[1.1fr_0.9fr] lg:items-end">
           <div>
-            <SectionEyebrow>Datos y contexto</SectionEyebrow>
+            <SectionEyebrow>Datos de movilidad y seguridad vial</SectionEyebrow>
             <h1 className="mt-3 font-display text-4xl font-semibold tracking-tight text-text-primary sm:text-5xl lg:text-6xl">
-              Estadísticas <span className="text-brand">del tráfico</span>
+              Lo que ocurre en <span className="text-brand">nuestras carreteras</span>
             </h1>
             <p className="mt-4 max-w-xl text-base leading-relaxed text-text-secondary sm:text-lg">
-              Una lectura visual del estado actual de las carreteras: incidencias, vigilancia y distribución geográfica. Sin históricos inventados.
+              Una lectura clara de los datos publicados por las fuentes integradas en Nomecontroles: incidencias, cámaras y controles de velocidad. Sin históricos inventados ni cifras simuladas.
             </p>
             <div className="mt-6 flex flex-wrap items-center gap-3 text-xs text-text-secondary">
               <span className="inline-flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-1.5">
@@ -292,9 +288,9 @@ export function StatsView({ stats, generatedAt, sourceStatus, sourceStatusError,
       </section>
 
       {sourceStatusError && (
-        <div className="flex items-start gap-3 rounded-xl border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary">
+        <div className="flex items-start gap-3 rounded-2xl border border-warning/20 bg-warning/[0.06] px-4 py-3.5 text-sm text-text-secondary" role="status">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
-          <span><span className="font-medium text-text-primary">Estado de fuentes no disponible:</span> {sourceStatusError}</span>
+          <span><span className="font-medium text-text-primary">Estado de fuentes no disponible.</span> No se ha podido confirmar la actualización en este momento.</span>
         </div>
       )}
 
@@ -305,7 +301,7 @@ export function StatsView({ stats, generatedAt, sourceStatus, sourceStatusError,
             <SectionEyebrow>Confianza del dato</SectionEyebrow>
             <h2 id="freshness-heading" className="mt-2 font-display text-xl font-semibold tracking-tight text-text-primary">Frescura por fuente</h2>
           </div>
-          <p className="max-w-md text-xs leading-relaxed text-text-secondary">Última lectura correcta del origen (DGT). La hora de consulta de esta página es distinta de la última lectura correcta.</p>
+          <p className="max-w-md text-xs leading-relaxed text-text-secondary">Cada bloque usa su propia fuente. La hora de esta consulta es distinta de la última lectura correcta del origen.</p>
         </div>
         <div className="grid gap-3 md:grid-cols-3">
           <SourcePill label="Incidencias DGT" source={incidentSource} meta={stats.incidents.meta} />
@@ -319,34 +315,36 @@ export function StatsView({ stats, generatedAt, sourceStatus, sourceStatusError,
         <div>
           <SectionEyebrow>Resumen</SectionEyebrow>
           <SectionTitle>La red, en cifras</SectionTitle>
-          <SectionLead>Una foto actual del sistema: lo que está pasando, lo que vigila la red y cuánto territorio cubre.</SectionLead>
+          <SectionLead>Foto actual calculada a partir de los datos cargados en esta consulta. Incidencias, cámaras y controles son universos distintos (no se suman entre sí).</SectionLead>
         </div>
         <div className="grid gap-4 lg:grid-cols-12">
           <div className="lg:col-span-5">
             <KpiMain
               label="Incidencias vigentes"
               value={String(incidentsTotal)}
-              detail="Incidencias activas cargadas ahora mismo. Refleja la situación actual, no un acumulado histórico."
+              detail="Incidencias cargadas en la vista actual de incidencias. Foto del momento de consulta, no acumulado histórico."
               icon={<AlertTriangle className="h-5 w-5" />}
               accent="bg-warning/20"
               available={incidentsAvailable}
+              note={stats.incidents.meta.isPartial ? `Muestra parcial: ${stats.incidents.meta.loaded}/${stats.incidents.meta.total || "?"}` : undefined}
             />
           </div>
           <div className="lg:col-span-7">
             <KpiMain
-              label="Radares y tramos publicados"
+              label="Controles publicados"
               value={String(controlsTotal)}
               detail={`${stats.controls.fixed} radares fijos y ${stats.controls.section} tramos de velocidad media publicados por DGT.`}
               icon={<Gauge className="h-5 w-5" />}
               accent="bg-brand/20"
               available={controlsAvailable}
+              note="Localizaciones publicadas; no implica actividad operativa."
             />
           </div>
           <div className="grid gap-4 sm:grid-cols-2 lg:col-span-12 xl:grid-cols-4">
-            <KpiCompact label="Cámaras DGT" value={camerasAvailable ? String(camerasTotal) : "—"} detail="Cámaras de tráfico en el catálogo cargado." color="bg-brand" />
-            <KpiCompact label="Radares fijos" value={controlsAvailable ? String(stats.controls.fixed) : "—"} detail="Localizaciones publicadas (tipo fijo)." color="bg-[#60A5FA]" />
-            <KpiCompact label="Tramos velocidad media" value={controlsAvailable ? String(stats.controls.section) : "—"} detail="Tramos publicados (tipo lineal)." color="bg-[#34D399]" />
-            <KpiCompact label="Provincias con vigilancia" value={(stats.cameras.meta.isComplete && stats.controls.meta.isComplete) ? String(new Set([...stats.cameras.byProvince, ...stats.controls.byProvince].map(x=>x.label.toLowerCase()).filter(x=>x && x !== 'sin dato')).size) : "—"} detail="Provincias con cámara o radar/tramo publicado." color="bg-success" />
+            <KpiCompact label="Cámaras (catálogo)" value={camerasAvailable ? String(camerasTotal) : "—"} detail="Cámaras de tráfico en el catálogo DGT cargado." color="bg-information" />
+            <KpiCompact label="Radares fijos" value={controlsAvailable ? String(stats.controls.fixed) : "—"} detail="Puntos concretos publicados (tipo fijo)." color="bg-[#A78BFA]" />
+            <KpiCompact label="Tramos velocidad media" value={controlsAvailable ? String(stats.controls.section) : "—"} detail="Tramos publicados (tipo lineal)." color="bg-[#2DD4B6]" />
+            <KpiCompact label="Provincias con vigilancia" value={provincesWithSurveillance} detail="Provincias con al menos una cámara o control publicado (catálogos completos)." color="bg-success" />
           </div>
         </div>
       </section>
@@ -357,187 +355,140 @@ export function StatsView({ stats, generatedAt, sourceStatus, sourceStatusError,
           <div>
             <SectionEyebrow>Incidencias vigentes</SectionEyebrow>
             <SectionTitle>Qué está pasando en la red</SectionTitle>
-            <SectionLead>Distribución real de las incidencias activas cargadas. Cada bloque responde a una pregunta distinta.</SectionLead>
+            <SectionLead>Distribución de las incidencias cargadas en esta consulta por severidad, tipo y vías/provincias con más presencia. No es histórico.</SectionLead>
           </div>
           <div className="text-xs text-text-secondary">
-            {incidentsAvailable ? <span className="tabular-nums"><span className="font-medium text-text-primary">{incidentsTotal}</span> incidencias · <span className="font-medium text-text-primary">{stats.incidents.uniqueRoads}</span> carreteras</span> : "Fuente no disponible"}
+            {incidentsAvailable ? <span className="inline-flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-1.5"><span className="h-1.5 w-1.5 rounded-full bg-success" aria-hidden="true" />{incidentsTotal} incidencias cargadas</span> : <span className="inline-flex items-center gap-2 rounded-full border border-warning/20 bg-warning/[0.06] px-3 py-1.5 text-warning">Fuente no disponible</span>}
           </div>
         </div>
+        <DataNote meta={stats.incidents.meta} label="incidencias" />
+
         <div className="grid gap-5 xl:grid-cols-12">
-          <div className="xl:col-span-7 rounded-2xl border border-border bg-surface p-5 sm:p-6">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <p className="text-sm font-medium text-text-primary">Por categoría</p>
-                <p className="mt-1 text-xs text-text-secondary">¿Qué tipo de problema domina ahora mismo?</p>
-              </div>
-              <span className="rounded-full border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-[11px] text-text-secondary">Actual</span>
-            </div>
-            <div className="mt-6">
-              <CategoryGrid items={stats.incidents.byCategory} total={incidentsTotal} />
-            </div>
-            <DataNote meta={stats.incidents.meta} label="incidencias" />
-          </div>
-
-          <div className="xl:col-span-5 rounded-2xl border border-border bg-surface p-5 sm:p-6">
-            <div>
+          <div className="rounded-3xl border border-white/[0.07] bg-surface/40 p-5 sm:p-6 xl:col-span-5">
+            <div className="mb-5">
               <p className="text-sm font-medium text-text-primary">Severidad</p>
-              <p className="mt-1 text-xs text-text-secondary">¿Qué tan grave es lo que está ocurriendo?</p>
+              <p className="mt-1 text-xs text-text-secondary">Proporción sobre el total de incidencias cargadas ({incidentsTotal}).</p>
             </div>
-            <div className="mt-6">
-              <SeverityPills items={stats.incidents.bySeverity} total={incidentsTotal} />
-            </div>
-            <DataNote meta={stats.incidents.meta} label="incidencias" />
+            {incidentsAvailable ? <SeverityPills items={stats.incidents.bySeverity} total={incidentsTotal} /> : <p className="py-8 text-sm text-text-secondary">No hay datos de incidencias disponibles.</p>}
           </div>
 
-          <div className="xl:col-span-12 rounded-2xl border border-border bg-surface p-5 sm:p-6">
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+          <div className="rounded-3xl border border-white/[0.07] bg-surface/40 p-5 sm:p-6 xl:col-span-7">
+            <div className="mb-5 flex items-end justify-between gap-4">
               <div>
-                <p className="text-sm font-medium text-text-primary">Carreteras con más incidencias vigentes</p>
-                <p className="mt-1 text-xs text-text-secondary">Dónde se concentra la presión ahora mismo (top 10, por incidencias cargadas).</p>
+                <p className="text-sm font-medium text-text-primary">Tipos de incidencia</p>
+                <p className="mt-1 text-xs text-text-secondary">Categorías normalizadas (valores desconocidos agrupados como “Sin dato”).</p>
               </div>
-              <p className="text-xs text-text-secondary">Ranking calculado sobre datos cargados</p>
             </div>
-            <div className="mt-6 grid gap-x-10 gap-y-3 lg:grid-cols-2">
-              <MetricBarList items={stats.incidents.topRoads.slice(0, 10)} total={incidentsTotal} color="#FF6B35" maxItems={10} />
+            {incidentsAvailable ? <CategoryGrid items={stats.incidents.byCategory} total={incidentsTotal} /> : <p className="py-8 text-sm text-text-secondary">No hay datos de incidencias disponibles.</p>}
+          </div>
+        </div>
+
+        <div className="grid gap-5 lg:grid-cols-2">
+          <div className="rounded-3xl border border-white/[0.07] bg-surface/40 p-5 sm:p-6">
+            <div className="mb-5">
+              <p className="text-sm font-medium text-text-primary">Vías con más incidencias</p>
+              <p className="mt-1 text-xs text-text-secondary">Top 8 por número de incidencias cargadas. {stats.incidents.uniqueRoads > 0 ? `${stats.incidents.uniqueRoads} vías distintas.` : ""}</p>
             </div>
-            <DataNote meta={stats.incidents.meta} label="incidencias" />
+            {incidentsAvailable ? <MetricBarList items={stats.incidents.topRoads} total={incidentsTotal} color="#FF6B35" maxItems={8} /> : <p className="py-8 text-sm text-text-secondary">No hay datos disponibles.</p>}
+          </div>
+          <div className="rounded-3xl border border-white/[0.07] bg-surface/40 p-5 sm:p-6">
+            <div className="mb-5">
+              <p className="text-sm font-medium text-text-primary">Provincias con más incidencias</p>
+              <p className="mt-1 text-xs text-text-secondary">Top 8 por incidencias cargadas. {stats.incidents.uniqueProvinces > 0 ? `${stats.incidents.uniqueProvinces} provincias.` : ""}</p>
+            </div>
+            {incidentsAvailable ? <MetricBarList items={stats.incidents.byProvince} total={incidentsTotal} color="#60A5FA" maxItems={8} /> : <p className="py-8 text-sm text-text-secondary">No hay datos disponibles.</p>}
+          </div>
+        </div>
+
+        {/* Honest historical note */}
+        <div className="rounded-2xl border border-white/[0.06] bg-white/[0.02] px-4 py-4 text-sm text-text-secondary">
+          <div className="flex items-start gap-3">
+            <BarChart3 className="mt-0.5 h-4 w-4 shrink-0 text-text-secondary" aria-hidden="true" />
+            <p><span className="font-medium text-text-primary">Sobre la evolución temporal.</span> Esta página muestra una foto actual de los datos cargados en la consulta. No se representa una serie histórica porque no se dispone de un histórico temporal agregado fiable en esta vista; mostrar una evolución inventada sería engañoso.</p>
           </div>
         </div>
       </section>
 
-      {/* GEOGRAPHY */}
+      {/* MAP / GEO DISTRIBUTION */}
       <section aria-labelledby="geo-heading" className="space-y-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <SectionEyebrow>Geografía</SectionEyebrow>
-            <SectionTitle>Dónde se concentra la red</SectionTitle>
-            <SectionLead>Distribución geográfica real de incidencias, cámaras y radares/tramos publicados. Explora por capa; acércate para ver detalle.</SectionLead>
+            <SectionEyebrow>Distribución geográfica</SectionEyebrow>
+            <SectionTitle>Dónde se concentra la actividad</SectionTitle>
+            <SectionLead>Elementos con coordenadas disponibles (incidencias, cámaras y controles) sobre mapa. Solo se representan puntos/geometrías reales publicadas; no se deducen ubicaciones.</SectionLead>
           </div>
         </div>
-        <div className="grid gap-5 xl:grid-cols-12">
-          <div className="xl:col-span-8 rounded-2xl border border-border bg-surface p-4 sm:p-5">
-            <div className="mb-4 flex items-start justify-between gap-4">
-              <div>
-                <p className="text-sm font-medium text-text-primary">Mapa de elementos publicados</p>
-                <p className="mt-1 text-xs text-text-secondary">Coordenadas reales DGT. No es un mapa de calor simulado.</p>
-              </div>
-            </div>
-            {mapPoints.length > 0 ? (
-              <StatsMapClient points={mapPoints} />
-            ) : (
-              <div className="flex h-[420px] items-center justify-center rounded-xl border border-border bg-background/30 text-sm text-text-secondary">
-                No hay geometrías disponibles para mostrar en el mapa.
-              </div>
-            )}
+        {mapPoints.length > 0 ? (
+          <StatsMapClient points={mapPoints} />
+        ) : (
+          <div className="rounded-3xl border border-white/[0.07] bg-surface/40 px-5 py-10 text-center text-sm text-text-secondary">
+            <MapPinned className="mx-auto mb-3 h-6 w-6 text-text-secondary/60" aria-hidden />
+            No hay puntos con coordenadas disponibles para mostrar en el mapa.
           </div>
+        )}
+        <p className="text-xs text-text-secondary">El mapa muestra únicamente registros con geometría/coordenadas en la carga actual. La ausencia de un punto no implica ausencia de elemento.</p>
+      </section>
 
-          <div className="xl:col-span-4 rounded-2xl border border-border bg-surface p-5 sm:p-6">
-            <div>
-              <p className="text-sm font-medium text-text-primary">Provincias con más cámaras</p>
-              <p className="mt-1 text-xs text-text-secondary">Top 10 por catálogo cargado.</p>
+      {/* CAMERAS & CONTROLS */}
+      <section aria-labelledby="catalogs-heading" className="space-y-5">
+        <div>
+          <SectionEyebrow>Catálogos publicados</SectionEyebrow>
+          <SectionTitle>Vigilancia y control</SectionTitle>
+          <SectionLead>Dos catálogos independientes (cámaras y controles de velocidad). No se mezclan entre sí ni con incidencias.</SectionLead>
+        </div>
+        <div className="grid gap-5 lg:grid-cols-2">
+          <div className="rounded-3xl border border-white/[0.07] bg-surface/40 p-5 sm:p-6">
+            <div className="mb-5 flex items-start justify-between gap-4">
+              <div>
+                <p className="text-sm font-medium text-text-primary">Cámaras por provincia</p>
+                <p className="mt-1 text-xs text-text-secondary">Top 8 provincias por cámaras publicadas en catálogo. {stats.cameras.uniqueProvinces > 0 ? `${stats.cameras.uniqueProvinces} provincias.` : ""}</p>
+              </div>
+              <span className="rounded-full border border-information/20 bg-information/[0.08] px-2.5 py-1 text-[11px] font-medium text-information">Catálogo</span>
             </div>
-            <div className="mt-6">
-              <MetricBarList items={stats.cameras.byProvince.slice(0, 10)} total={camerasTotal} color="#FF6B35" maxItems={10} />
-            </div>
+            {camerasAvailable ? <MetricBarList items={stats.cameras.byProvince} total={camerasTotal} color="#4CC9FF" maxItems={8} /> : <p className="py-8 text-sm text-text-secondary">No hay datos de cámaras disponibles.</p>}
             <DataNote meta={stats.cameras.meta} label="cámaras" />
-            <div className="mt-8 border-t border-border pt-6">
-              <p className="text-sm font-medium text-text-primary">Provincias con más radares/tramos</p>
-              <p className="mt-1 text-xs text-text-secondary">Radares fijos + tramos de velocidad media.</p>
-              <div className="mt-5">
-                <MetricBarList items={stats.controls.byProvince.slice(0, 8)} total={controlsTotal} color="#60A5FA" maxItems={8} />
-              </div>
-              <DataNote meta={stats.controls.meta} label="radares y tramos" />
-            </div>
+            <Link href="/camaras" className="mt-5 inline-flex items-center gap-2 text-sm font-medium text-brand hover:text-brand-soft">Explorar cámaras <ArrowRight className="h-4 w-4" aria-hidden /></Link>
           </div>
-        </div>
-      </section>
 
-      {/* SURVEILLANCE */}
-      <section aria-labelledby="network-heading" className="space-y-5">
-        <div>
-          <SectionEyebrow>Red de vigilancia</SectionEyebrow>
-          <SectionTitle>Radares fijos y tramos de velocidad media</SectionTitle>
-          <SectionLead>Dos tipos de elemento publicado por DGT, con naturalezas distintas. Aquí se muestran juntos solo para dimensionar el catálogo.</SectionLead>
-        </div>
-        <div className="grid gap-5 xl:grid-cols-12">
-          <div className="xl:col-span-7 rounded-2xl border border-border bg-surface p-5 sm:p-6">
-            <div className="flex items-start justify-between gap-4">
+          <div className="rounded-3xl border border-white/[0.07] bg-surface/40 p-5 sm:p-6">
+            <div className="mb-5 flex items-start justify-between gap-4">
               <div>
-                <p className="text-sm font-medium text-text-primary">Composición del catálogo publicado</p>
-                <p className="mt-1 text-xs text-text-secondary">Proporción real sobre el total cargado.</p>
+                <p className="text-sm font-medium text-text-primary">Controles de velocidad</p>
+                <p className="mt-1 text-xs text-text-secondary">Radares fijos y tramos de velocidad media publicados por DGT (catálogos distintos dentro del mismo origen).</p>
               </div>
-              <div className="rounded-full border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-[11px] text-text-secondary tabular-nums">{controlsTotal} total</div>
+              <span className="rounded-full border border-brand/20 bg-brand/[0.08] px-2.5 py-1 text-[11px] font-medium text-brand">Catálogo</span>
             </div>
-            <div className="mt-8">
-              <SplitBar fixed={stats.controls.fixed} section={stats.controls.section} total={controlsTotal} />
-            </div>
-            <div className="mt-8 grid gap-3 sm:grid-cols-2">
-              <div className="rounded-xl border border-white/[0.05] bg-white/[0.02] p-4">
-                <div className="flex items-center gap-2 text-brand"><ShieldCheck className="h-4 w-4" aria-hidden="true" /><span className="text-xs font-medium uppercase tracking-[0.14em]">Radar fijo</span></div>
-                <p className="mt-3 text-sm leading-relaxed text-text-secondary">Localización puntual publicada por DGT. La publicación no confirma actividad operativa ni límite.</p>
-              </div>
-              <div className="rounded-xl border border-white/[0.05] bg-white/[0.02] p-4">
-                <div className="flex items-center gap-2 text-[#34D399]"><Route className="h-4 w-4" aria-hidden="true" /><span className="text-xs font-medium uppercase tracking-[0.14em]">Tramo de velocidad media</span></div>
-                <p className="mt-3 text-sm leading-relaxed text-text-secondary">Tramo lineal publicado por DGT (DATEX2). No confirma equipos instalados ni medición activa.</p>
-              </div>
-            </div>
-            <DataNote meta={stats.controls.meta} label="radares y tramos" />
-          </div>
-
-          <div className="xl:col-span-5 rounded-2xl border border-border bg-surface p-5 sm:p-6">
-            <div>
-              <p className="text-sm font-medium text-text-primary">Carreteras con más radares/tramos</p>
-              <p className="mt-1 text-xs text-text-secondary">Top 8 carreteras por elementos publicados (fijos + tramos).</p>
-            </div>
+            {controlsAvailable ? <SplitBar fixed={stats.controls.fixed} section={stats.controls.section} total={controlsTotal} /> : <p className="py-8 text-sm text-text-secondary">No hay datos de controles disponibles.</p>}
             <div className="mt-6">
-              <MetricBarList items={stats.controls.topRoads.slice(0, 8)} total={controlsTotal} color="#60A5FA" maxItems={8} />
+              <p className="mb-3 text-xs font-medium uppercase tracking-[0.12em] text-text-secondary">Provincias con más controles publicados</p>
+              {controlsAvailable ? <MetricBarList items={stats.controls.byProvince} total={controlsTotal} color="#A78BFA" maxItems={5} /> : <p className="py-4 text-sm text-text-secondary">No hay datos disponibles.</p>}
             </div>
             <DataNote meta={stats.controls.meta} label="radares y tramos" />
+            <Link href="/controles" className="mt-5 inline-flex items-center gap-2 text-sm font-medium text-brand hover:text-brand-soft">Explorar radares y tramos <ArrowRight className="h-4 w-4" aria-hidden /></Link>
           </div>
         </div>
       </section>
 
-      {/* CURIOSITIES */}
-      <section aria-labelledby="curiosities-heading" className="space-y-5">
+      {/* CURIOSITIES / HIGHLIGHTS */}
+      <section aria-labelledby="highlights-heading" className="space-y-5">
         <div>
-          <SectionEyebrow>Lecturas rápidas</SectionEyebrow>
-          <SectionTitle>Cosas que destacan en la foto actual</SectionTitle>
-          <SectionLead>Datos calculados sobre la carga actual. Cuando una fuente está incompleta, la curiosidad se marca como no disponible.</SectionLead>
+          <SectionEyebrow>Lecturas destacadas</SectionEyebrow>
+          <SectionTitle>Señales rápidas</SectionTitle>
+          <SectionLead>Indicadores derivados de los datos cargados. Solo se muestran como concluyentes cuando el catálogo correspondiente está completo.</SectionLead>
         </div>
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
-          {stats.curiosities.map((c, i) => (
-            <CuriosityCard key={c.id} title={c.title} value={c.value} detail={c.detail} available={c.available} index={i} />
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {stats.curiosities.map((c) => (
+            <CuriosityCard key={c.id} title={c.title} value={c.value} detail={c.detail} available={c.available} />
           ))}
         </div>
       </section>
 
-      {/* HISTORY */}
-      <section className="rounded-2xl border border-border bg-surface p-5 sm:p-6">
-        <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
-          <div className="max-w-2xl">
-            <div className="flex items-center gap-2">
-              <TrendingUp className="h-4 w-4 text-brand" aria-hidden="true" />
-              <p className="text-sm font-medium text-text-primary">Próximamente: evolución temporal</p>
-            </div>
-            <p className="mt-3 text-sm leading-relaxed text-text-secondary">
-              Para mostrar tendencias fiables (día/semana, picos por hora, variación real) hace falta almacenar agregados periódicos. 
-              No dibujamos series simuladas ni convertimos la foto actual en histórico.
-            </p>
-          </div>
-          <div className="grid grid-cols-3 gap-3 sm:gap-4 lg:min-w-[320px]">
-            {["24h", "7 días", "30 días"].map((label) => (
-              <div key={label} className="rounded-xl border border-dashed border-white/[0.10] bg-white/[0.02] px-3 py-4 text-center">
-                <p className="font-display text-lg font-semibold text-text-secondary/40">—</p>
-                <p className="mt-1 text-[11px] uppercase tracking-[0.14em] text-text-secondary/60">{label}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-        <div className="mt-4 flex items-start gap-2 text-xs text-text-secondary">
-          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>Alcance actual: cálculos sobre datos cargados en esta consulta. Los rankings solo se marcan completos cuando la carga está completa.</span>
-        </div>
-      </section>
+      <p className="pb-2 text-center text-xs leading-relaxed text-text-secondary">
+        Estadísticas calculadas a partir de datos cargados en esta consulta (DGT). No son histórico acumulado salvo que se indique expresamente.{" "}
+        <Link href="/incidencias" className="text-text-primary/80 underline decoration-white/20 underline-offset-2 hover:text-brand">Incidencias</Link>
+        {" · "}
+        <Link href="/mapa" className="text-text-primary/80 underline decoration-white/20 underline-offset-2 hover:text-brand">Mapa</Link>
+      </p>
     </div>
   );
 }

@@ -3,7 +3,15 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional, Protocol
 
-from nomecontroles_api.domain.models import Camera, Incident, IngestionRun, SourceStatus, SpeedControl, TrafficPoint
+from nomecontroles_api.domain.models import (
+    Camera,
+    CameraImageCheck,
+    Incident,
+    IngestionRun,
+    SourceStatus,
+    SpeedControl,
+    TrafficPoint,
+)
 
 
 class IncidentRepository(Protocol):
@@ -81,6 +89,9 @@ class CameraRepository(Protocol):
     def get_camera(self, camera_id: str) -> Optional[Camera]:
         ...
 
+    def get_camera_by_source_id(self, source_name: str, source_id: str) -> Optional[Camera]:
+        ...
+
     def count(self) -> int:
         """Total records in the collection (no filter)."""
         ...
@@ -152,4 +163,28 @@ class IngestionRunRepository(Protocol):
         offset: int = 0,
     ) -> tuple[list[IngestionRun], int]:
         """Newest first. Returns (page, total matching)."""
+        ...
+
+
+class CameraImageCheckRepository(Protocol):
+    def upsert(self, check: CameraImageCheck) -> None:
+        ...
+
+    def apply_probe_observation(
+        self,
+        check: CameraImageCheck,
+        *,
+        fingerprint_enabled: bool = False,
+        fingerprint_computed: bool = False,
+        content_sha256: str | None = None,
+        content_bytes: int | None = None,
+        content_checked_at: datetime | None = None,
+        content_error_code: str | None = None,
+    ) -> None:
+        ...
+
+    def get_by_camera_id(self, camera_id: str) -> Optional[CameraImageCheck]:
+        ...
+
+    def list_by_camera_ids(self, camera_ids: list[str]) -> dict[str, CameraImageCheck]:
         ...

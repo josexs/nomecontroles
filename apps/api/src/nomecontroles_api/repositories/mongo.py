@@ -4,12 +4,13 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from pymongo import ASCENDING, DESCENDING, MongoClient, GEOSPHERE
-from pymongo.collection import Collection
+from pymongo.collection import Collection, ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from nomecontroles_api.domain.models import (
     INCIDENT_CURRENT_THRESHOLD_SECONDS,
     Camera,
+    CameraImageCheck,
     Incident,
     IngestionRun,
     SourceStatus,
@@ -22,6 +23,10 @@ from nomecontroles_api.repositories.merge import merge_incident_docs
 def _updatable_doc(doc: dict[str, Any]) -> dict[str, Any]:
     """Update payload: everything except identity keys (covered by the filter)."""
     return {k: v for k, v in doc.items() if k not in ("_id", "id", "sourceId")}
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 def _dt(value: Any) -> Optional[datetime]:
@@ -317,7 +322,7 @@ class MongoCameraRepository:
             query["road"] = {"$regex": f"^{_escape_regex(road)}$", "$options": "i"}
         if province:
             query["province"] = {"$regex": f"^{_escape_regex(province)}$", "$options": "i"}
-        _apply_text_query(query, q, ["name", "road", "roadDestination", "province"])
+        _apply_camera_text_query(query, q)
         total = self.col.count_documents(query)
         cursor = (
             self.col.find(query)
@@ -329,6 +334,10 @@ class MongoCameraRepository:
 
     def get_camera(self, camera_id: str) -> Optional[Camera]:
         doc = self.col.find_one({"id": camera_id})
+        return _camera_from_doc(doc) if doc else None
+
+    def get_camera_by_source_id(self, source_name: str, source_id: str) -> Optional[Camera]:
+        doc = self.col.find_one({"source.name": source_name, "sourceId": source_id})
         return _camera_from_doc(doc) if doc else None
 
     def count(self) -> int:
@@ -506,6 +515,60 @@ def _apply_text_query(query: dict[str, Any], q: Optional[str], fields: list[str]
     query["$or"] = [{field: {"$regex": needle, "$options": "i"}} for field in fields]
 
 
+def _apply_camera_text_query(query: dict[str, Any], q: Optional[str]) -> None:
+    """Text search for cameras over identifiers and human-readable fields.
+
+    Matches sourceId/id/name/road/roadDestination/province as case-insensitive
+    substrings. kilometerPoint is numeric in storage, so it is matched via
+    $toString+$regexMatch (Mongo 4.2+ / Atlas-compatible) to keep parity with
+    the memory repository's stringified matching.
+    """
+    if not q or not q.strip():
+        return
+    needle = _escape_regex(q.strip())
+    text_fields = ["sourceId", "id", "name", "road", "roadDestination", "province"]
+    clauses: list[dict[str, Any]] = [{field: {"$regex": needle, "$options": "i"}} for field in text_fields]
+    # kilometerPoint is stored as a number; $regex cannot match numbers directly.
+    # $toString returns null for null/missing values; $ifNull normalizes that to ""
+    # because $regexMatch requires a string input.
+    km_input: dict[str, Any] = {"$ifNull": [{"$toString": "$kilometerPoint"}, ""]}
+    clauses.append(
+        {
+            "$expr": {
+                "$regexMatch": {
+                    "input": km_input,
+                    "regex": needle,
+                    "options": "i",
+                }
+            }
+        }
+    )
+    # Handle representation differences: JS/Mongo may stringify integer-valued
+    # doubles as "24" while Python/inputs may use "24.0" (and vice versa).
+    import re as _re
+
+    raw = q.strip()
+    alt_needle: str | None = None
+    if _re.fullmatch(r"[0-9]+[.,]0+", raw):
+        alt_needle = _escape_regex(raw.split(",")[0].split(".")[0])
+    elif _re.fullmatch(r"[0-9]+", raw):
+        # integer query: also match decimal form "24.0..." if stored that way
+        alt_needle = _escape_regex(raw) + r"[.,]0+"
+    if alt_needle and alt_needle != needle:
+        clauses.append(
+            {
+                "$expr": {
+                    "$regexMatch": {
+                        "input": km_input,
+                        "regex": alt_needle,
+                        "options": "i",
+                    }
+                }
+            }
+        )
+    query["$or"] = clauses
+
+
 def create_mongo_client(uri: str) -> MongoClient:
     # Short server selection timeout so misconfig fails fast.
     return MongoClient(uri, serverSelectionTimeoutMS=5000, connectTimeoutMS=5000)
@@ -615,3 +678,168 @@ class MongoTrafficPointRepository:
 
     def count(self) -> int:
         return self.col.count_documents({})
+
+
+def _camera_image_check_doc(check: CameraImageCheck) -> dict[str, Any]:
+    return check.model_dump(mode="python")
+
+
+def _camera_image_check_from_doc(doc: dict[str, Any]) -> CameraImageCheck:
+    doc = dict(doc)
+    doc.pop("_id", None)
+    doc["checkedAt"] = _dt(doc.get("checkedAt"))
+    doc["contentCheckedAt"] = _dt(doc.get("contentCheckedAt"))
+    doc["lastDifferentContentAt"] = _dt(doc.get("lastDifferentContentAt"))
+    return CameraImageCheck.model_validate(doc)
+
+
+class MongoCameraImageCheckRepository:
+    def __init__(self, db):
+        self.col: Collection = db["camera_image_checks"]
+
+    def ensure_indexes(self) -> None:
+        self.col.create_index([("cameraId", ASCENDING)], unique=True)
+        self.col.create_index([("sourceId", ASCENDING)])
+        self.col.create_index([("checkedAt", ASCENDING)])
+
+    def upsert(self, check: CameraImageCheck) -> None:
+        doc = _camera_image_check_doc(check)
+        self.col.update_one({"cameraId": check.cameraId}, {"$set": doc}, upsert=True)
+
+    def apply_probe_observation(
+        self,
+        check: CameraImageCheck,
+        *,
+        fingerprint_enabled: bool = False,
+        fingerprint_computed: bool = False,
+        content_sha256: str | None = None,
+        content_bytes: int | None = None,
+        content_checked_at: datetime | None = None,
+        content_error_code: str | None = None,
+    ) -> None:
+        """Persist D2 availability and (optionally) D3a fingerprint atomically.
+
+        D2 fields are always updated. D3a fields are updated only when D3a is
+        enabled: on success (fingerprint_computed) the counter/hash are updated
+        atomically; on D3a failure the previous fingerprint fields are preserved
+        and only contentErrorCode/contentCheckedAt are set.
+        """
+        d2 = {
+            "cameraId": check.cameraId,
+            "sourceId": check.sourceId,
+            "imageUrl": check.imageUrl,
+            "status": check.status,
+            "checkedAt": check.checkedAt,
+            "checkMethod": check.checkMethod,
+            "httpStatus": check.httpStatus,
+            "contentType": check.contentType,
+            "contentLength": check.contentLength,
+            "lastModified": check.lastModified,
+            "latencyMs": check.latencyMs,
+            "errorCode": check.errorCode,
+        }
+        if not fingerprint_enabled:
+            self.col.update_one({"cameraId": check.cameraId}, {"$set": d2}, upsert=True)
+            return
+
+        if fingerprint_computed:
+            pipeline = [
+                {"$set": d2},
+                {
+                    "$set": {
+                        "contentSha256": content_sha256,
+                        "contentBytes": content_bytes,
+                        "contentCheckedAt": content_checked_at,
+                        "contentErrorCode": None,
+                        "consecutiveSameContentCount": {
+                            "$cond": [
+                                {"$eq": ["$contentSha256", content_sha256]},
+                                {"$add": [{"$ifNull": ["$consecutiveSameContentCount", 0]}, 1]},
+                                1,
+                            ]
+                        },
+                        "lastDifferentContentAt": {
+                            "$cond": [
+                                {
+                                    "$and": [
+                                        {"$ne": [{"$ifNull": ["$contentSha256", None]}, None]},
+                                        {"$ne": ["$contentSha256", content_sha256]},
+                                    ]
+                                },
+                                content_checked_at,
+                                "$lastDifferentContentAt",
+                            ]
+                        },
+                    }
+                },
+            ]
+            self.col.update_one({"cameraId": check.cameraId}, pipeline, upsert=True)
+            return
+
+        # D3a enabled but fingerprint not computed (error/too large/unavailable): preserve prior D3a fields.
+        d2["contentErrorCode"] = content_error_code
+        d2["contentCheckedAt"] = content_checked_at
+        self.col.update_one({"cameraId": check.cameraId}, {"$set": d2}, upsert=True)
+
+    def get_by_camera_id(self, camera_id: str) -> Optional[CameraImageCheck]:
+        doc = self.col.find_one({"cameraId": camera_id})
+        return _camera_image_check_from_doc(doc) if doc else None
+
+    def list_by_camera_ids(self, camera_ids: list[str]) -> dict[str, CameraImageCheck]:
+        if not camera_ids:
+            return {}
+        out: dict[str, CameraImageCheck] = {}
+        for doc in self.col.find({"cameraId": {"$in": camera_ids}}):
+            item = _camera_image_check_from_doc(doc)
+            out[item.cameraId] = item
+        return out
+
+
+class MongoProbeExecutionLock:
+    """Distributed lease lock for singleton scheduler execution.
+
+    Uses atomic find_one_and_update on `scheduler_locks`. No external infra.
+    """
+
+    def __init__(self, db, *, name: str = "camera_image_probe"):
+        self.col: Collection = db["scheduler_locks"]
+        self.name = name
+
+    def ensure_indexes(self) -> None:
+        self.col.create_index([("name", ASCENDING)], unique=True)
+
+    def acquire(self, *, owner: str, ttl_seconds: int) -> bool:
+        now = _utcnow()
+        expires_at = now + timedelta(seconds=max(30, int(ttl_seconds)))
+        doc = self.col.find_one_and_update(
+            {
+                "name": self.name,
+                "$or": [
+                    {"expiresAt": {"$lte": now}},
+                    {"owner": owner},
+                    {"expiresAt": {"$exists": False}},
+                ],
+            },
+            {"$set": {"name": self.name, "owner": owner, "acquiredAt": now, "expiresAt": expires_at}},
+            upsert=False,
+            return_document=ReturnDocument.AFTER,
+        )
+        if doc is not None:
+            return doc.get("owner") == owner
+        # First insert attempt (no existing doc). Handle race safely.
+        try:
+            self.col.insert_one({"name": self.name, "owner": owner, "acquiredAt": now, "expiresAt": expires_at})
+            return True
+        except DuplicateKeyError:
+            # Someone else created it; retry once.
+            doc = self.col.find_one_and_update(
+                {"name": self.name, "$or": [{"expiresAt": {"$lte": now}}, {"owner": owner}]},
+                {"$set": {"name": self.name, "owner": owner, "acquiredAt": now, "expiresAt": expires_at}},
+                upsert=False,
+                return_document=ReturnDocument.AFTER,
+            )
+            return bool(doc and doc.get("owner") == owner)
+
+    def release(self, *, owner: str) -> None:
+        now = _utcnow()
+        self.col.update_one({"name": self.name, "owner": owner}, {"$set": {"expiresAt": now, "releasedAt": now}})

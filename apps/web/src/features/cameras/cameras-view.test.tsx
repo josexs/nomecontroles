@@ -78,6 +78,7 @@ describe("CamerasView", () => {
     vi.useFakeTimers();
     setupIO();
     setVisibility("visible");
+    localStorage.clear();
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -239,5 +240,494 @@ describe("CamerasView", () => {
     expect(getImgSrcByAlt("Vista de la cámara Camara 1")).toContain("_r=1");
     // cam4 is no longer rendered at all; ensure no stale refresh happened by checking it's absent
     expect(screen.queryByAltText("Vista de la cámara Camara 4")).not.toBeInTheDocument();
+  });
+});
+
+describe("CamerasView geographic zones", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+  beforeEach(() => {
+    vi.useFakeTimers();
+    setupIO();
+    setVisibility("visible");
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function zoneCam(sourceId: string, road: string, province: string, name = `Cam ${sourceId}`): Camera {
+    return {
+      ...cam(Number(sourceId.replace(/\D/g, "").slice(-3)) || 1),
+      id: `dgtcam:${sourceId}`,
+      sourceId,
+      name,
+      road,
+      province,
+      roadDestination: "MADRID",
+    } as unknown as Camera;
+  }
+
+  const zoneCameras = [
+    zoneCam("161041", "M-601", "MADRID", "Puerto Navacerrada"),
+    zoneCam("163996", "CL-601", "SEGOVIA", "Puerto CL-601"),
+    zoneCam("161042", "SG-615", "SEGOVIA", "Cotos"),
+    zoneCam("163994", "M-601", "MADRID", "Acceso M-601"),
+    zoneCam("168411", "M-601", "MADRID", "Acceso M-601 12.7"),
+    zoneCam("999001", "A-6", "MADRID", "Fuera de zona"),
+  ];
+
+  it("filters by selected zone and keeps zone in generated links", () => {
+    render(
+      <CamerasView
+        {...baseProps}
+        view="grid"
+        zone="cotos-puerto"
+        selectedId="dgtcam:161042"
+        cameras={zoneCameras}
+        total={zoneCameras.length}
+      />,
+    );
+
+    expect(screen.getByDisplayValue("Puerto de Cotos")).toBeInTheDocument();
+    expect(screen.getAllByText("Cotos").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("link", { name: /Fuera de zona/ })).not.toBeInTheDocument();
+
+    const cotosLinks = screen.getAllByRole("link", { name: /Cotos/ });
+    expect(cotosLinks.some((a) => (a as HTMLAnchorElement).href.includes("zona=cotos-puerto"))).toBe(true);
+  });
+
+  it("unknown zone value does not break and shows normal catalog", () => {
+    render(
+      <CamerasView
+        {...baseProps}
+        view="grid"
+        zone="zona-inexistente"
+        selectedId="dgtcam:999001"
+        cameras={zoneCameras}
+        total={zoneCameras.length}
+      />,
+    );
+
+    expect(screen.getByDisplayValue("Todas las cámaras")).toBeInTheDocument();
+    expect(screen.getAllByText("Fuera de zona").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Cotos").length).toBeGreaterThan(0);
+  });
+
+  it("combines zone with text and road/province filters (AND)", () => {
+    render(
+      <CamerasView
+        {...baseProps}
+        view="grid"
+        zone="navacerrada-accesos"
+        road="M-601"
+        province="MADRID"
+        query="12.7"
+        selectedId="dgtcam:168411"
+        cameras={zoneCameras}
+        total={zoneCameras.length}
+      />,
+    );
+
+    expect(screen.getByDisplayValue("Accesos vertiente madrileña (M-601/M-614)")).toBeInTheDocument();
+    expect(screen.getAllByText("Acceso M-601 12.7").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("link", { name: /Acceso M-601$/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Fuera de zona/ })).not.toBeInTheDocument();
+  });
+
+
+  it("clear link removes zone and other filters", () => {
+    render(
+      <CamerasView
+        {...baseProps}
+        view="grid"
+        zone="navacerrada-puerto"
+        selectedId="dgtcam:161041"
+        cameras={zoneCameras}
+        total={zoneCameras.length}
+      />,
+    );
+    const clear = screen.getByRole("link", { name: "Limpiar" });
+    expect((clear as HTMLAnchorElement).getAttribute("href")).toBe("/camaras");
+  });
+});
+
+describe("CamerasView image freshness UX", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    setupIO();
+    setVisibility("visible");
+    localStorage.clear();
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("shows catalog observation and unknown capture time (never as image capture)", async () => {
+    const camera = { ...cam(1), updatedAt: "2026-12-21T10:00:00Z", observedAt: "2026-12-21T10:00:00Z" };
+    render(<CamerasView {...baseProps} view="grid" cameras={[camera]} selectedId="dgtcam:1" total={1} />);
+
+    expect(screen.getByText("Catálogo de cámara")).toBeInTheDocument();
+    expect(screen.getByText(/Información de catálogo observada:/)).toHaveTextContent("2026-12-21T10:00:00Z");
+    expect(screen.getByText(/La actualización del catálogo no indica la hora de captura de la imagen/)).toBeInTheDocument();
+    expect(screen.getAllByText(/Hora de captura no confirmada por DGT/).length).toBeGreaterThan(0);
+    // Must not claim live/real-time capture. (A negation like "No es vídeo en directo" is allowed.)
+    expect(screen.queryByText(/^En directo$/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Actualizada ahora/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Tiempo real/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/No es vídeo en directo/)).toBeInTheDocument();
+  });
+
+  it("shows image load state separately (loaded) and does not label as recent/live", async () => {
+    const camera = { ...cam(1), imageUrl: "https://etraffic.dgt.es/camarasEtraffic/1.jpg" };
+    render(<CamerasView {...baseProps} view="grid" cameras={[camera]} selectedId="dgtcam:1" total={1} />);
+    const img = screen.getByRole("img", { name: "Vista de la cámara Camara 1" });
+    await act(async () => { fireEvent.load(img); });
+    expect(screen.getAllByText("Cargada").length).toBeGreaterThan(0);
+    expect(screen.getByText("La imagen se ha podido cargar en el navegador.")).toBeInTheDocument();
+    expect(screen.queryByText(/Actualizada ahora/i)).not.toBeInTheDocument();
+  });
+
+  it("shows error state when image fails without claiming availability", async () => {
+    const camera = { ...cam(1), imageUrl: "https://etraffic.dgt.es/camarasEtraffic/1.jpg" };
+    render(<CamerasView {...baseProps} view="grid" cameras={[camera]} selectedId="dgtcam:1" total={1} />);
+    const img = screen.getByRole("img", { name: "Vista de la cámara Camara 1" });
+    await act(async () => { fireEvent.error(img); });
+    expect(screen.getAllByText("Error de carga").length).toBeGreaterThan(0);
+    expect(screen.getByText("La imagen no se ha podido cargar ahora mismo.")).toBeInTheDocument();
+  });
+
+  it("handles missing catalog date without inventing capture time", async () => {
+    const camera = { ...cam(1), updatedAt: "" as unknown as string };
+    render(<CamerasView {...baseProps} view="grid" cameras={[camera]} selectedId="dgtcam:1" total={1} />);
+    expect(screen.getByText("Información de catálogo observada: sin fecha disponible")).toBeInTheDocument();
+    expect(screen.getAllByText(/Hora de captura no confirmada por DGT/).length).toBeGreaterThan(0);
+  });
+});
+
+describe("CamerasView favorites", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    setupIO();
+    setVisibility("visible");
+    localStorage.clear();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function favCam(sourceId: string, name: string, road = "M-601", province = "MADRID"): Camera {
+    return {
+      ...cam(Number(sourceId.slice(-3)) || 1),
+      id: `dgtcam:${sourceId}`,
+      sourceId,
+      name,
+      road,
+      province,
+      roadDestination: "MADRID",
+    } as unknown as Camera;
+  }
+
+  const cams = [
+    favCam("161041", "Puerto Navacerrada"),
+    favCam("161042", "Puerto Cotos", "SG-615", "SEGOVIA"),
+    favCam("999001", "Fuera de zona", "A-6", "MADRID"),
+  ];
+
+  it("marks and unmarks a favorite and shows visual state", async () => {
+    render(<CamerasView {...baseProps} view="grid" cameras={cams} total={cams.length} selectedId="dgtcam:161041" />);
+    const saveBtns = screen.getAllByRole("button", { name: "Guardar Puerto Navacerrada en favoritas" });
+    expect(saveBtns.length).toBeGreaterThan(0);
+    expect(saveBtns[0]).toHaveAttribute("aria-pressed", "false");
+    await act(async () => { fireEvent.click(saveBtns[0]); });
+    const removeBtns = screen.getAllByRole("button", { name: "Quitar Puerto Navacerrada de favoritas" });
+    expect(removeBtns.length).toBeGreaterThan(0);
+    expect(removeBtns[0]).toHaveAttribute("aria-pressed", "true");
+    // persisted
+    expect(localStorage.getItem("nomecontroles:favorites:cameras:v1")).toContain("161041");
+    await act(async () => { fireEvent.click(removeBtns[0]); });
+    expect(screen.getAllByRole("button", { name: "Guardar Puerto Navacerrada en favoritas" }).length).toBeGreaterThan(0);
+  });
+
+  it("filters only favorites and combines with search/zone filters", async () => {
+    localStorage.setItem("nomecontroles:favorites:cameras:v1", JSON.stringify({ v: 1, ids: ["161041", "161042"] }));
+    render(
+      <CamerasView
+        {...baseProps}
+        view="grid"
+        favoritesOnly
+        zone="navacerrada-cotos"
+        query="Puerto"
+        cameras={cams}
+        total={cams.length}
+        selectedId="dgtcam:161041"
+      />,
+    );
+    // hook loads from localStorage on mount
+    await act(async () => {});
+    expect(screen.getAllByText("Puerto Navacerrada").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Puerto Cotos").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("link", { name: /Fuera de zona/ })).not.toBeInTheDocument();
+  });
+
+  it("handles corrupt localStorage without breaking", async () => {
+    localStorage.setItem("nomecontroles:favorites:cameras:v1", "{not-json");
+    render(<CamerasView {...baseProps} view="grid" cameras={cams} total={cams.length} selectedId="dgtcam:161041" />);
+    await act(async () => {});
+    expect(screen.getAllByText("Puerto Navacerrada").length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("button", { name: "Guardar Puerto Navacerrada en favoritas" }).length).toBeGreaterThan(0);
+  });
+
+  it("keeps favorites filter working when a favorited camera disappears from catalog", async () => {
+    localStorage.setItem("nomecontroles:favorites:cameras:v1", JSON.stringify({ v: 1, ids: ["161041", "999999"] }));
+    render(<CamerasView {...baseProps} view="grid" favoritesOnly cameras={[cams[2]]} total={1} selectedId="dgtcam:999001" />);
+    await act(async () => {});
+    expect(screen.queryByRole("link", { name: /Puerto Navacerrada/ })).not.toBeInTheDocument();
+    expect(screen.getByText("No hay cámaras con esos filtros")).toBeInTheDocument();
+  });
+});
+
+describe("CamerasView mountain zones (PR B semantics)", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.useFakeTimers();
+    setupIO();
+    setVisibility("visible");
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  function zcam(sourceId: string, name: string, road = "M-601", province = "MADRID"): Camera {
+    return {
+      ...cam(Number(sourceId.replace(/\D/g, "").slice(-3)) || 1),
+      id: `dgtcam:${sourceId}`,
+      sourceId,
+      name,
+      road,
+      province,
+      roadDestination: "MADRID",
+    } as unknown as Camera;
+  }
+
+  const cams = [
+    zcam("163996", "Puerto Navacerrada CL-601", "CL-601", "SEGOVIA"),
+    zcam("161041", "Puerto Navacerrada M-601"),
+    zcam("161042", "Cotos SG-615", "SG-615", "SEGOVIA"),
+    zcam("163994", "Acceso Madrid M-601"),
+    zcam("163995", "Acceso Segovia CL-601", "CL-601", "SEGOVIA"),
+    zcam("999001", "Fuera de zona", "A-6", "MADRID"),
+  ];
+
+  it("shows 163995 only in Segovia access zone (not puerto, not umbrella)", () => {
+    const { rerender } = render(
+      <CamerasView {...baseProps} view="grid" zone="accesos-segovia-cl601" cameras={cams} total={cams.length} selectedId="dgtcam:163995" />,
+    );
+    expect(screen.getByDisplayValue("Acceso vertiente segoviana (CL-601)")).toBeInTheDocument();
+    expect(screen.getAllByText("Acceso Segovia CL-601").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("link", { name: /Puerto Navacerrada/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Cotos SG-615/ })).not.toBeInTheDocument();
+
+    rerender(<CamerasView {...baseProps} view="grid" zone="navacerrada-puerto" cameras={cams} total={cams.length} selectedId="dgtcam:163996" />);
+    expect(screen.queryByRole("link", { name: /Acceso Segovia CL-601/ })).not.toBeInTheDocument();
+
+    rerender(<CamerasView {...baseProps} view="grid" zone="navacerrada-cotos" cameras={cams} total={cams.length} selectedId="dgtcam:163996" />);
+    expect(screen.getAllByText("Puerto Navacerrada CL-601").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Cotos SG-615").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("link", { name: /Acceso Segovia CL-601/ })).not.toBeInTheDocument();
+  });
+
+  it("keeps unknown zone fallback (shows normal catalog)", () => {
+    render(<CamerasView {...baseProps} view="grid" zone="valdesqui" cameras={cams} total={cams.length} selectedId="dgtcam:999001" />);
+    expect(screen.getByDisplayValue("Todas las cámaras")).toBeInTheDocument();
+    expect(screen.getAllByText("Fuera de zona").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Acceso Segovia CL-601").length).toBeGreaterThan(0);
+  });
+
+  it("preserves zone in generated links and favorites filter stays compatible", async () => {
+    localStorage.setItem("nomecontroles:favorites:cameras:v1", JSON.stringify({ v: 1, ids: ["163995"] }));
+    render(
+      <CamerasView {...baseProps} view="grid" zone="accesos-segovia-cl601" favoritesOnly cameras={cams} total={cams.length} selectedId="dgtcam:163995" />,
+    );
+    await act(async () => {});
+    expect(screen.getAllByText("Acceso Segovia CL-601").length).toBeGreaterThan(0);
+    const links = screen.getAllByRole("link", { name: /Acceso Segovia CL-601/ }) as HTMLAnchorElement[];
+    expect(links.some((a) => a.href.includes("zona=accesos-segovia-cl601"))).toBe(true);
+    expect(links.some((a) => a.href.includes("favoritas=1"))).toBe(true);
+  });
+});
+
+describe("CamerasView mountain coverage context (Fase C)", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.useFakeTimers();
+    setupIO();
+    setVisibility("visible");
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  function zcam(sourceId: string, name: string, road = "M-601", province = "MADRID"): Camera {
+    return {
+      ...cam(Number(sourceId.replace(/\D/g, "").slice(-3)) || 1),
+      id: `dgtcam:${sourceId}`,
+      sourceId,
+      name,
+      road,
+      province,
+      roadDestination: "MADRID",
+    } as unknown as Camera;
+  }
+
+  const cams = [
+    zcam("163996", "Puerto Navacerrada CL-601", "CL-601", "SEGOVIA"),
+    zcam("161041", "Puerto Navacerrada M-601"),
+    zcam("161042", "Cotos SG-615", "SG-615", "SEGOVIA"),
+    zcam("163994", "Acceso Madrid M-601"),
+    zcam("163995", "Acceso Segovia CL-601", "CL-601", "SEGOVIA"),
+  ];
+
+  it("shows context for selected zone with type and camera count", () => {
+    render(<CamerasView {...baseProps} view="grid" zone="navacerrada-accesos" cameras={cams} total={cams.length} selectedId="dgtcam:163994" />);
+    expect(screen.getByText("Contexto de zona")).toBeInTheDocument();
+    expect(screen.getByText(/Acceso \/ vertiente/)).toBeInTheDocument();
+    expect(screen.getByText(/Cámaras incluidas:/)).toBeInTheDocument();
+    expect(screen.getByText((_, el) => el?.tagName.toLowerCase() === "p" && (el.textContent || "").includes("Cámaras incluidas:") && (el.textContent || "").includes("5"))).toBeInTheDocument();
+    expect(screen.getByText(/POV\/orientación:/)).toBeInTheDocument();
+    expect(screen.getByText(/no verificada/)).toBeInTheDocument();
+    expect(screen.getByText(/Hora de captura DGT:/)).toBeInTheDocument();
+    expect(screen.getAllByText(/no confirmada/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/sin datos\/comprobaciones activas/)).toBeInTheDocument();
+  });
+
+  it("shows Valdesqui informational note and does not offer Valdesqui as selectable zone", () => {
+    render(<CamerasView {...baseProps} view="grid" zone="navacerrada-puerto" cameras={cams} total={cams.length} selectedId="dgtcam:163996" />);
+    expect(screen.getByText(/Valdesquí: sin cámara dedicada confirmada en el catálogo DGT consultado/)).toBeInTheDocument();
+    expect(screen.getByText(/No se asignan cámaras por proximidad/)).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Valdesquí/i })).not.toBeInTheDocument();
+  });
+
+  it("shows 163995 as Segovia access (not port) in detail and keeps URL/favorite compatibility", async () => {
+    localStorage.setItem("nomecontroles:favorites:cameras:v1", JSON.stringify({ v: 1, ids: ["163995"] }));
+    render(<CamerasView {...baseProps} view="grid" zone="accesos-segovia-cl601" favoritesOnly cameras={cams} total={cams.length} selectedId="dgtcam:163995" />);
+    await act(async () => {});
+    expect(screen.getAllByText("Acceso Segovia CL-601").length).toBeGreaterThan(0);
+    expect(screen.getByText("Acceso segoviano (CL-601), no es una cámara del puerto de Navacerrada.")).toBeInTheDocument();
+    expect(screen.queryByText(/cámara del puerto de Navacerrada\./i)).not.toBeNull();
+    // no port claim
+    expect(screen.queryByText(/Puerto de Navacerrada \(puerto\)/)).not.toBeInTheDocument();
+    const links = screen.getAllByRole("link", { name: /Acceso Segovia CL-601/ }) as HTMLAnchorElement[];
+    expect(links.some((a) => a.href.includes("zona=accesos-segovia-cl601"))).toBe(true);
+    expect(links.some((a) => a.href.includes("favoritas=1"))).toBe(true);
+  });
+
+  it("does not claim recent capture or confirmed weather conditions", () => {
+    render(<CamerasView {...baseProps} view="grid" zone="cotos-puerto" cameras={cams} total={cams.length} selectedId="dgtcam:161042" />);
+    expect(screen.queryByText(/captura reciente confirmada/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/meteorología confirmada/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/condiciones confirmadas/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/nieve confirmada/i)).not.toBeInTheDocument();
+  });
+});
+
+describe("CamerasView D2 availability semantics", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    setupIO();
+    setVisibility("visible");
+    localStorage.clear();
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  function camWithAvail(id: number, sourceId: string, status: Camera["status"], imageAvailability: Camera["imageAvailability"]): Camera {
+    return {
+      ...cam(id),
+      id: `dgtcam:${sourceId}`,
+      sourceId,
+      name: `Cam ${sourceId}`,
+      status,
+      imageAvailability,
+    } as unknown as Camera;
+  }
+
+  it("counts only imageAvailability.status=available and never counts unknown/unavailable/stale_check/absent", () => {
+    const cams: Camera[] = [
+      camWithAvail(1, "1001", "available", { status: "available", checkedAt: "2026-06-10T10:00:00Z" }),
+      camWithAvail(2, "1002", "available", { status: "unavailable", checkedAt: "2026-06-10T10:00:00Z" }),
+      camWithAvail(3, "1003", "available", { status: "unknown", checkedAt: "2026-06-10T10:00:00Z" }),
+      camWithAvail(4, "1004", "available", { status: "stale_check", checkedAt: "2026-06-10T10:00:00Z" }),
+      camWithAvail(5, "1005", "available", null),
+    ];
+    render(<CamerasView {...baseProps} cameras={cams} total={cams.length} selectedId="dgtcam:1001" />);
+    expect(screen.getByText("Disponibles (D2)")).toBeInTheDocument();
+    expect(screen.getByText(/Monitorización D2 \(4 con resultado\)/)).toBeInTheDocument();
+    // only 1 is available by D2; the 5 catalog-available must NOT be used as D2 available count
+    const card = screen.getByText("Disponibles (D2)").closest("div");
+    expect(card).not.toBeNull();
+    expect(card?.textContent).toContain("1");
+    expect(card?.textContent).not.toContain("5");
+  });
+
+  it("shows explicit no-D2-data state when there are no checks", () => {
+    const cams: Camera[] = [
+      camWithAvail(1, "2001", "available", null),
+      camWithAvail(2, "2002", "unknown", undefined),
+    ];
+    render(<CamerasView {...baseProps} cameras={cams} total={cams.length} selectedId="dgtcam:2001" />);
+    expect(screen.getAllByText("Sin datos D2").length).toBeGreaterThan(0);
+    expect(screen.getByText("Sin comprobaciones monitorizadas")).toBeInTheDocument();
+    expect(screen.queryByText(/Monitorización D2 \(/)).not.toBeInTheDocument();
+  });
+
+  it("catalog filter label is explicit and URL/status filter keeps using camera.status", () => {
+    const cams: Camera[] = [
+      camWithAvail(1, "3001", "available", { status: "unavailable", checkedAt: "2026-06-10T10:00:00Z" }),
+      camWithAvail(2, "3002", "unavailable", { status: "available", checkedAt: "2026-06-10T10:00:00Z" }),
+    ];
+    render(<CamerasView {...baseProps} cameras={cams} total={cams.length} selectedId="dgtcam:3001" status="available" />);
+    expect(screen.getByLabelText("Estado del catálogo (DGT)")).toBeInTheDocument();
+    // filtered by camera.status=available (cam 3001 only), not by D2
+    expect(screen.getAllByText("Cam 3001").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("link", { name: /Cam 3002/ })).not.toBeInTheDocument();
+  });
+
+  it("detail distinguishes catalog state, browser load and D2; shows no-D2 message when absent", () => {
+    const cams: Camera[] = [camWithAvail(1, "4001", "unknown", null)];
+    render(<CamerasView {...baseProps} view="grid" cameras={cams} total={cams.length} selectedId="dgtcam:4001" />);
+    expect(screen.getByText("Estado (catálogo)")).toBeInTheDocument();
+    expect(screen.getByText("Carga de imagen")).toBeInTheDocument();
+    expect(screen.getByText("Sin comprobación monitorizada D2 (D2 desactivado o sin datos).")).toBeInTheDocument();
+  });
+
+  it("detail shows D2 availability when check exists without claiming capture freshness", () => {
+    const cams: Camera[] = [camWithAvail(1, "5001", "unknown", { status: "available", checkedAt: "2026-06-10T10:00:00Z" })];
+    render(<CamerasView {...baseProps} view="grid" cameras={cams} total={cams.length} selectedId="dgtcam:5001" />);
+    expect(screen.getByText(/Disponibilidad monitorizada \(D2\): disponible/)).toBeInTheDocument();
+    expect(screen.getByText(/No confirma captura reciente/)).toBeInTheDocument();
+  });
+
+  it("treats imageAvailability object as D2 data even without checkedAt (edge case)", () => {
+    const cams: Camera[] = [
+      camWithAvail(1, "6001", "unknown", { status: "available", checkedAt: null }),
+      camWithAvail(2, "6002", "unknown", { status: "unknown" }),
+      camWithAvail(3, "6003", "available", null),
+      camWithAvail(4, "6004", "available", undefined),
+    ];
+    render(<CamerasView {...baseProps} view="grid" cameras={cams} total={cams.length} selectedId="dgtcam:6001" />);
+    // Counter: 2 D2 results exist (6001,6002), only 6001 is available; null/undefined do not count as data or available.
+    expect(screen.getByText("Disponibles (D2)")).toBeInTheDocument();
+    expect(screen.getByText(/Monitorización D2 \(2 con resultado\)/)).toBeInTheDocument();
+    const card = screen.getByText("Disponibles (D2)").closest("div");
+    expect(card?.textContent).toContain("1");
+    expect(card?.textContent).not.toContain("4");
+    // Detail for selected 6001 (available, no checkedAt): shows D2 status, no fake date, no "sin datos".
+    expect(screen.getByText(/Disponibilidad monitorizada \(D2\): disponible/)).toBeInTheDocument();
+    expect(screen.queryByText(/Sin comprobación monitorizada D2/)).not.toBeInTheDocument();
+    expect(screen.getByText(/No confirma captura reciente/)).toBeInTheDocument();
+  });
+
+  it("shows D2 unknown status in detail when result exists without checkedAt", () => {
+    const cams: Camera[] = [camWithAvail(1, "7001", "available", { status: "unknown" })];
+    render(<CamerasView {...baseProps} view="grid" cameras={cams} total={cams.length} selectedId="dgtcam:7001" />);
+    expect(screen.getByText(/Monitorización D2 \(1 con resultado\)/)).toBeInTheDocument();
+    const card = screen.getByText("Disponibles (D2)").closest("div");
+    expect(card?.textContent).toContain("0");
+    expect(screen.getByText(/Disponibilidad monitorizada \(D2\): desconocida/)).toBeInTheDocument();
+    expect(screen.queryByText(/Sin comprobación monitorizada D2/)).not.toBeInTheDocument();
   });
 });

@@ -1,0 +1,288 @@
+name: API Deploy Production
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: "Full commit SHA to deploy to Render (must be on master)"
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      expected_sha:
+        description: "Full commit SHA to deploy to Render (must be on master)"
+        required: true
+        type: string
+    secrets:
+      RENDER_API_KEY:
+        required: true
+      RENDER_SERVICE_ID:
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  # Production deployment guard (explicitly enabled by reviewed PR).
+  # Set to "false" to fail-closed block Render/Vercel production deploys.
+  PRODUCTION_DEPLOYMENTS_ENABLED: "true"
+
+concurrency:
+  group: nomecontroles-api-release
+  cancel-in-progress: false
+
+jobs:
+  deploy-api:
+    name: Deploy API to Render (verified SHA)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      EXPECTED_SHA: ${{ inputs.expected_sha }}
+      RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+      RENDER_SERVICE_ID: ${{ secrets.RENDER_SERVICE_ID }}
+      RENDER_API_BASE: https://api.render.com/v1
+      HEALTHCHECK_URL: https://nomecontroles-api.onrender.com/health
+    steps:
+      - name: Deployment guard (temporary, fail-closed)
+        run: |
+          set -euo pipefail
+          if [[ "${PRODUCTION_DEPLOYMENTS_ENABLED}" != "true" ]]; then
+            echo "BLOCKED: production deployments are temporarily disabled (PRODUCTION_DEPLOYMENTS_ENABLED!=true)."
+            echo "This workflow cannot call Render Deploy API until the guard is explicitly removed in a reviewed PR."
+            exit 1
+          fi
+
+      - name: Validate execution context (master only)
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_NAME}" != "master" ]]; then
+            echo "Refusing: workflow must run from master (got ${GITHUB_REF_NAME})."
+            exit 1
+          fi
+
+      - name: Validate expected SHA format
+        run: |
+          set -euo pipefail
+          if [[ ! "${EXPECTED_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Refusing: expected_sha must be a full 40-char lowercase hex SHA."
+            exit 1
+          fi
+
+      - name: Verify required Render configuration is present (values not shown)
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in RENDER_API_KEY RENDER_SERVICE_ID; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "Missing required configuration: ${name}"
+              missing=1
+            fi
+          done
+          if [[ "$missing" -ne 0 ]]; then
+            exit 1
+          fi
+          if [[ ! "${RENDER_SERVICE_ID}" =~ ^[A-Za-z0-9_-]+$ ]]; then
+            echo "Refusing: RENDER_SERVICE_ID format invalid"
+            exit 1
+          fi
+          echo "Required Render configuration: present"
+
+      - name: Checkout expected SHA (for ancestry verification only)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ env.EXPECTED_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify SHA is on origin/master
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin master
+          if ! git merge-base --is-ancestor "${EXPECTED_SHA}" "origin/master"; then
+            echo "Refusing: expected SHA is not contained in origin/master."
+            exit 1
+          fi
+          echo "SHA is on origin/master: OK"
+
+      - name: Verify expected SHA is still HEAD of origin/master (anti-stale deploy)
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin master
+          MASTER_HEAD="$(git rev-parse origin/master)"
+          if [[ "${MASTER_HEAD}" != "${EXPECTED_SHA}" ]]; then
+            echo "Refusing: expected SHA is no longer HEAD of origin/master (master advanced or mismatch)."
+            echo "expected_sha=${EXPECTED_SHA}"
+            echo "origin_master_head=${MASTER_HEAD}"
+            exit 1
+          fi
+          echo "Expected SHA is current origin/master HEAD: OK"
+
+      - name: Trigger Render deploy for exact commit (API)
+        id: trigger
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, sys, urllib.request, urllib.parse, urllib.error
+          service_id = os.environ['RENDER_SERVICE_ID'].strip()
+          sha = os.environ['EXPECTED_SHA'].strip()
+          api = os.environ['RENDER_API_BASE'].rstrip('/')
+          token = os.environ['RENDER_API_KEY']
+          url = f"{api}/services/{urllib.parse.quote(service_id, safe='')}/deploys"
+          body = json.dumps({'commitId': sha}).encode('utf-8')
+          req = urllib.request.Request(url, data=body, method='POST', headers={
+              'Authorization': f'Bearer {token}',
+              'Accept': 'application/json',
+              'Content-Type': 'application/json',
+              'User-Agent': 'nomecontroles-release/1.0',
+          })
+          try:
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  raw = r.read().decode('utf-8')
+                  status = r.status
+          except urllib.error.HTTPError as e:
+              # Do not print response body (may contain sensitive details)
+              print(f'Refusing: Render deploy trigger failed (http_status={e.code})')
+              sys.exit(1)
+          except Exception as e:
+              print(f'Refusing: Render deploy trigger failed ({type(e).__name__})')
+              sys.exit(1)
+          try:
+              data = json.loads(raw)
+          except Exception:
+              print('Refusing: Render API returned invalid JSON')
+              sys.exit(1)
+          if not isinstance(data, dict):
+              print('Refusing: Render API returned unexpected structure')
+              sys.exit(1)
+          dep_id = data.get('id')
+          commit = data.get('commit') or {}
+          commit_id = commit.get('id')
+          dep_status = data.get('status')
+          if not isinstance(dep_id, str) or not dep_id:
+              print('Refusing: Render deploy response missing deploy id')
+              sys.exit(1)
+          if commit_id != sha:
+              print('Refusing: Render deploy commit.id does not match expected SHA')
+              sys.exit(1)
+          allowed_initial = {'created','queued','build_in_progress','update_in_progress','pre_deploy_in_progress','live'}
+          if dep_status not in allowed_initial:
+              print(f'Refusing: unexpected initial deploy status ({dep_status})')
+              sys.exit(1)
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+              f.write(f"deploy_id={dep_id}\n")
+          # Minimal safe output only
+          print('Render deploy triggered: OK')
+          print(f'deploy.id={dep_id}')
+          print(f'deploy.status={dep_status}')
+          print('deploy.commit_id_match=true')
+          PY
+
+      - name: Wait for Render deploy to reach LIVE (verified SHA)
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, sys, time, urllib.request, urllib.parse, urllib.error
+          service_id = os.environ['RENDER_SERVICE_ID'].strip()
+          deploy_id = os.environ['DEPLOY_ID'].strip()
+          sha = os.environ['EXPECTED_SHA'].strip()
+          api = os.environ['RENDER_API_BASE'].rstrip('/')
+          token = os.environ['RENDER_API_KEY']
+          url = f"{api}/services/{urllib.parse.quote(service_id, safe='')}/deploys/{urllib.parse.quote(deploy_id, safe='')}"
+          terminal_fail = {'build_failed','update_failed','canceled','pre_deploy_failed','deactivated'}
+          terminal_ok = {'live'}
+          in_progress = {'created','queued','build_in_progress','update_in_progress','pre_deploy_in_progress'}
+          deadline = time.time() + 25*60  # 25 min
+          last_status = None
+          while True:
+              req = urllib.request.Request(url, headers={
+                  'Authorization': f'Bearer {token}',
+                  'Accept': 'application/json',
+                  'User-Agent': 'nomecontroles-release/1.0',
+              })
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      raw = r.read().decode('utf-8')
+              except urllib.error.HTTPError as e:
+                  print(f'Refusing: Render deploy status check failed (http_status={e.code})')
+                  sys.exit(1)
+              except Exception as e:
+                  print(f'Refusing: Render deploy status check failed ({type(e).__name__})')
+                  sys.exit(1)
+              try:
+                  data = json.loads(raw)
+              except Exception:
+                  print('Refusing: Render API returned invalid JSON'); sys.exit(1)
+              if not isinstance(data, dict):
+                  print('Refusing: Render API returned unexpected structure'); sys.exit(1)
+              dep_id = data.get('id')
+              status = data.get('status')
+              commit_id = ((data.get('commit') or {}).get('id'))
+              if dep_id != deploy_id:
+                  print('Refusing: Render deploy id mismatch')
+                  sys.exit(1)
+              if commit_id != sha:
+                  print('Refusing: Render deploy commit.id does not match expected SHA')
+                  sys.exit(1)
+              if status != last_status:
+                  print(f'deploy.status={status}')
+                  last_status = status
+              if status in terminal_ok:
+                  print('Render deploy status: LIVE')
+                  print('deploy.commit_id_match=true')
+                  break
+              if status in terminal_fail:
+                  print(f'Refusing: Render deploy ended in failure state ({status})')
+                  sys.exit(1)
+              if status not in in_progress:
+                  print(f'Refusing: unexpected Render deploy status ({status})')
+                  sys.exit(1)
+              if time.time() > deadline:
+                  print('Refusing: timeout waiting for Render deploy to become LIVE')
+                  sys.exit(1)
+              time.sleep(15)
+          PY
+        env:
+          DEPLOY_ID: ${{ steps.trigger.outputs.deploy_id }}
+
+      - name: Smoke test API health (GET-only)
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, sys, urllib.request, urllib.parse
+          url = os.environ['HEALTHCHECK_URL']
+          parsed = urllib.parse.urlparse(url)
+          if parsed.scheme != 'https' or parsed.hostname != 'nomecontroles-api.onrender.com' or parsed.path != '/health':
+              print('Refusing: unexpected healthcheck URL')
+              sys.exit(1)
+          req = urllib.request.Request(url, headers={'User-Agent':'nc-release-smoke/1.0'})
+          try:
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  body = r.read().decode('utf-8', errors='replace')
+                  status = r.status
+          except Exception as e:
+              print(f'Refusing: health smoke failed ({type(e).__name__})')
+              sys.exit(1)
+          if status != 200:
+              print(f'Refusing: health smoke returned non-200 ({status})')
+              sys.exit(1)
+          # Minimal contract check without printing body
+          try:
+              data = json.loads(body)
+          except Exception:
+              print('Refusing: health response is not JSON')
+              sys.exit(1)
+          # Expected envelope: {"data":{"status":"ok",...}, ...}
+          status_val = None
+          if isinstance(data, dict):
+              if isinstance(data.get('data'), dict):
+                  status_val = data['data'].get('status')
+              elif 'status' in data:
+                  status_val = data.get('status')
+          if status_val != 'ok':
+              print('Refusing: health response did not report status=ok')
+              sys.exit(1)
+          print('API /health smoke: OK')
+          PY

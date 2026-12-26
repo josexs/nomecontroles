@@ -1,5 +1,4 @@
-import { getSpeedControls, type SpeedControlsQuery, type SpeedControlsResult, type StatusResult, type SourceStatus, type DataMode, SSR_TIMEOUT_MS, isTransientTimeout } from "@/lib/api";
-import { getSourceStatus } from "@/lib/api";
+import { getSpeedControls, getSourceStatus, type SpeedControlsQuery, type SpeedControlsResult, type StatusResult, type SourceStatus, type DataMode, SSR_TIMEOUT_MS, isTransientTimeout, withTransientTimeoutRetry } from "@/lib/api";
 import { formatKilometerPoint } from "@/lib/utils";
 import type { SpeedControl } from "@/types/traffic";
 
@@ -88,8 +87,16 @@ export function buildSpeedControlsHref(
   return qs ? `/controles?${qs}` : "/controles";
 }
 
-export async function loadSpeedControls(query: SpeedControlsQuery = {}): Promise<SpeedControlsViewData> {
-  const result: SpeedControlsResult = await getSpeedControls(query);
+export interface SsrLoadOptions {
+  timeoutMs?: number;
+  retryTransientTimeouts?: boolean;
+}
+
+export async function loadSpeedControls(query: SpeedControlsQuery = {}, options: SsrLoadOptions = {}): Promise<SpeedControlsViewData> {
+  const timeoutMs = options.timeoutMs ?? query.timeoutMs ?? SSR_TIMEOUT_MS;
+  const retryTransientTimeouts = options.retryTransientTimeouts ?? true;
+  const run = () => getSpeedControls({ ...query, timeoutMs });
+  const result: SpeedControlsResult = retryTransientTimeouts ? await withTransientTimeoutRetry(run, 1) : await run();
 
   if (result.mode === "demo-fallback") {
     // No demo fixtures for speed controls: fixture locations would be
@@ -120,13 +127,22 @@ export async function loadSpeedControls(query: SpeedControlsQuery = {}): Promise
 }
 
 export async function loadSpeedControlStatus(): Promise<SpeedControlStatusViewData> {
-  const result: StatusResult = await getSourceStatus();
+  const run = () => getSourceStatus(undefined, SSR_TIMEOUT_MS);
+  const result: StatusResult = await withTransientTimeoutRetry(run, 1);
   return {
     sources: result.sources,
     mode: result.mode,
     apiError: result.error,
     isDemoFallback: result.mode === "demo-fallback",
   };
+}
+
+export interface SsrLoadAllOptions {
+  retryTransientTimeouts?: boolean;
+  /** Global pagination budget (ms). When exceeded, stop fetching more pages and return partial. */
+  budgetMs?: number;
+  /** Time source for deterministic tests. */
+  now?: () => number;
 }
 
 /**
@@ -144,17 +160,28 @@ export async function loadSpeedControlStatus(): Promise<SpeedControlStatusViewDa
  * - An aborted signal rejects immediately without fallback: cancellation is
  *   user intent, not outage.
  */
-export async function loadAllSpeedControls(maxItems = 2000, signal?: AbortSignal): Promise<SpeedControlsViewData & { isTruncated: boolean }> {
+export async function loadAllSpeedControls(maxItems = 2000, signal?: AbortSignal, options: SsrLoadAllOptions = {}): Promise<SpeedControlsViewData & { isTruncated: boolean }> {
   const pageSize = 100;
   const concurrency = 4;
   const timeoutMs = SSR_TIMEOUT_MS;
+  const now = options.now ?? Date.now;
+  const deadline = typeof options.budgetMs === "number" ? now() + options.budgetMs : undefined;
+  const hasBudget = (minRemainingMs = 0) => deadline === undefined || (deadline - now()) > minRemainingMs;
+  const budgetExhausted = () => deadline !== undefined && (deadline - now()) <= 0;
+
   signal?.throwIfAborted();
+  if (!hasBudget(timeoutMs)) {
+    return { controls: [], total: 0, limit: 0, offset: 0, mode: "demo-fallback", apiError: "Presupuesto de carga agotado antes de iniciar.", isDemoFallback: true, isEmpty: true, isPartial: false, isTruncated: false };
+  }
   let first = await getSpeedControls({ limit: pageSize, offset: 0, signal, timeoutMs });
 
   // Single retry for transient cold-start timeout on the first page only.
-  if (isTransientTimeout(first)) {
+  const retryTransientTimeouts = options.retryTransientTimeouts ?? true;
+  if (retryTransientTimeouts && isTransientTimeout(first)) {
     signal?.throwIfAborted();
-    first = await getSpeedControls({ limit: pageSize, offset: 0, signal, timeoutMs });
+    if (hasBudget(timeoutMs)) {
+      first = await getSpeedControls({ limit: pageSize, offset: 0, signal, timeoutMs });
+    }
   }
 
   if (first.mode === "demo-fallback") {
@@ -180,8 +207,10 @@ export async function loadAllSpeedControls(maxItems = 2000, signal?: AbortSignal
   }
 
   let done = false;
+  let budgetStopped = false;
   for (let i = 0; i < offsets.length && !done; i += concurrency) {
     signal?.throwIfAborted();
+    if (!hasBudget(timeoutMs)) { budgetStopped = true; break; }
     const batch = offsets.slice(i, i + concurrency);
     const pages = await Promise.all(
       batch.map((offset) => getSpeedControls({ limit: Math.min(pageSize, maxItems - offset), offset, signal, timeoutMs })),
@@ -207,8 +236,10 @@ export async function loadAllSpeedControls(maxItems = 2000, signal?: AbortSignal
       }
       items.push(...next.items);
     }
+    if (!done && budgetExhausted()) { budgetStopped = true; break; }
   }
 
+  const truncated = items.length < total || budgetStopped;
   return {
     controls: items.map(normalizeLiveSpeedControl),
     total,
@@ -217,8 +248,9 @@ export async function loadAllSpeedControls(maxItems = 2000, signal?: AbortSignal
     mode: "live",
     isDemoFallback: false,
     isEmpty: items.length === 0,
-    isPartial: false,
-    isTruncated: items.length < total,
+    isPartial: budgetStopped,
+    isTruncated: truncated,
+    ...(budgetStopped ? { apiError: "Presupuesto de carga agotado: se muestran resultados parciales." } : {}),
   };
 }
 

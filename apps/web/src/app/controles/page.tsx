@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import { SpeedControlsView } from "@/features/speed-controls/speed-controls-view";
 import { loadAllSpeedControls } from "@/lib/speed-controls";
-import { loadSourceStatus } from "@/lib/incidents";
+import { SSR_PAGINATION_BUDGET_MS } from "@/lib/api";
+import { loadSourceStatusWarmup } from "@/lib/incidents";
 
 export const metadata: Metadata = {
   title: "Radares y tramos de vigilancia",
@@ -51,7 +52,9 @@ type PageProps = {
 export default async function ControlesPage({ searchParams }: PageProps) {
   const params = await searchParams;
 
-  const [data, statusData] = await Promise.all([loadAllSpeedControls(), loadSourceStatus()]);
+  // Warmup secuencial: despierta Render antes del fan-out (evita tormenta en cold start).
+  const statusData = await loadSourceStatusWarmup();
+  const data = await loadAllSpeedControls(2000, undefined, { retryTransientTimeouts: statusData.mode === "live", budgetMs: SSR_PAGINATION_BUDGET_MS });
 
   const query = params.q ?? "";
   const road = params.carretera ?? "";

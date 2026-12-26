@@ -75,6 +75,23 @@ class Settings(BaseSettings):
     dgt_cameras_stale_after_seconds: int = Field(default=7200, alias="DGT_CAMERAS_STALE_AFTER_SECONDS")
     dgt_cameras_max_bytes: int = Field(default=15 * 1024 * 1024, alias="DGT_CAMERAS_MAX_BYTES")
 
+    # Camera image availability probe (D2). Disabled by default. Monitors a small
+    # curated sample only; never downloads full image bodies; never runs per user.
+    dgt_camera_image_probe_enabled: bool = Field(default=False, alias="DGT_CAMERA_IMAGE_PROBE_ENABLED")
+    dgt_camera_image_probe_interval_seconds: int = Field(default=1800, alias="DGT_CAMERA_IMAGE_PROBE_INTERVAL_SECONDS")
+    dgt_camera_image_probe_timeout_seconds: float = Field(default=8.0, alias="DGT_CAMERA_IMAGE_PROBE_TIMEOUT_SECONDS")
+    dgt_camera_image_probe_max_bytes: int = Field(default=4096, alias="DGT_CAMERA_IMAGE_PROBE_MAX_BYTES")
+    dgt_camera_image_probe_pause_ms: int = Field(default=300, alias="DGT_CAMERA_IMAGE_PROBE_PAUSE_MS")
+    dgt_camera_image_probe_stale_after_seconds: int = Field(default=3600, alias="DGT_CAMERA_IMAGE_PROBE_STALE_AFTER_SECONDS")
+    dgt_camera_image_probe_source_ids: str = Field(
+        default="161041,163996,161042,163994,168411,161040,169708,169709,1002,1139,168002,167982",
+        alias="DGT_CAMERA_IMAGE_PROBE_SOURCE_IDS",
+    )
+
+    # D3a pilot: bounded GET + SHA-256 fingerprint (internal only). Disabled by default.
+    dgt_camera_image_fingerprint_enabled: bool = Field(default=False, alias="DGT_CAMERA_IMAGE_FINGERPRINT_ENABLED")
+    dgt_camera_image_fingerprint_max_bytes: int = Field(default=256 * 1024, alias="DGT_CAMERA_IMAGE_FINGERPRINT_MAX_BYTES")
+
     dgt_radars_url: str = Field(
         default="https://nap.dgt.es/datex2/dgt/PredefinedLocationsPublication/radares/content.xml",
         alias="DGT_RADARS_URL",

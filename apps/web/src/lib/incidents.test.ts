@@ -50,7 +50,7 @@ describe("loadIncidents", () => {
   it("forwards the lifecycle filter to the API in live mode", async () => {
     mockedGetIncidents.mockResolvedValue({ items: [], total: 0, limit: 20, offset: 0, mode: "live" });
     await loadIncidents({ lifecycle: "unseen", limit: 20, offset: 0 });
-    expect(mockedGetIncidents).toHaveBeenCalledWith({ lifecycle: "unseen", limit: 20, offset: 0 });
+    expect(mockedGetIncidents).toHaveBeenCalledWith({ lifecycle: "unseen", limit: 20, offset: 0, timeoutMs: 12000 });
   });
 
   it("returns empty fallback (no demo fixtures) even when lifecycle is requested", async () => {

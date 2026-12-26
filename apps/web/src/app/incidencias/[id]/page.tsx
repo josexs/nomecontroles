@@ -4,9 +4,9 @@ import { notFound } from "next/navigation";
 import { ArrowLeft, MapPin, ShieldCheck, AlertTriangle, Info } from "lucide-react";
 import { Panel } from "@/components/ui/panel";
 import { LifecycleBadge, SeverityBadge } from "@/components/ui/status";
-import { getIncidentById } from "@/lib/api";
+import { getIncidentById, withTransientTimeoutRetry } from "@/lib/api";
 import { describeSourceFreshness } from "@/lib/freshness";
-import { formatCategory, formatStatus, cn, safeDecodePathParam } from "@/lib/utils";
+import { formatCategory, formatStatus, formatSeverity, formatDirection, humanizeIncidentDescription, cn, safeDecodePathParam } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -67,7 +67,7 @@ export default async function IncidentDetailPage({ params }: PageProps) {
   const { id } = await params;
   const decoded = safeDecodePathParam(id);
 
-  const result = await getIncidentById(decoded);
+  const result = await withTransientTimeoutRetry(() => getIncidentById(decoded), 1);
   // 404 from a reachable API means "does not exist".
   if (result.mode === "live" && !result.item) notFound();
   if (result.mode !== "live" || !result.item) {
@@ -95,15 +95,25 @@ export default async function IncidentDetailPage({ params }: PageProps) {
 
   return (
     <div className="mx-auto max-w-[1200px] space-y-5 px-4 py-5 sm:px-6 sm:py-6">
-      <div>
-        <Link href="/incidencias" className="inline-flex items-center gap-2 text-sm text-text-secondary hover:text-text-primary">
+      <div className="space-y-4">
+        <Link href="/incidencias" className="inline-flex items-center gap-2 text-sm text-text-secondary transition-colors hover:text-text-primary">
           <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Volver a incidencias
         </Link>
-        <p className="mt-4 text-[11px] font-semibold uppercase tracking-[0.18em] text-brand">Detalle de incidencia</p>
-        <h1 className="mt-2 font-display text-2xl font-semibold tracking-tight text-text-primary sm:text-3xl">
-          {incident.road} · {incident.title}
-        </h1>
-        <p className="mt-2 text-sm text-text-secondary">{incident.location || incident.province || "Ubicación no disponible"}</p>
+        <div className="relative overflow-hidden rounded-3xl border border-white/[0.07] bg-[radial-gradient(ellipse_50%_80%_at_0%_0%,rgba(239,68,68,0.10),transparent_55%),linear-gradient(180deg,rgba(17,24,33,0.9),rgba(10,14,19,0.95))] px-5 py-7 sm:px-7">
+          <p className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.2em] text-brand">
+            <span className="h-px w-5 bg-brand/70" aria-hidden />
+            Detalle de incidencia
+          </p>
+          <h1 className="mt-4 font-display text-3xl font-semibold tracking-tight text-text-primary sm:text-4xl">
+            <span className="text-brand">{incident.road}</span>
+            <span className="mx-2 text-white/20">/</span>
+            <span>{incident.title}</span>
+          </h1>
+          <p className="mt-3 flex items-center gap-2 text-sm text-text-secondary">
+            <MapPin className="h-4 w-4 text-text-secondary/70" aria-hidden />
+            {incident.location || incident.province || "Ubicación no disponible"}
+          </p>
+        </div>
       </div>
 
       {(() => {
@@ -129,14 +139,14 @@ export default async function IncidentDetailPage({ params }: PageProps) {
       })()}
 
       <Panel>
-        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-4 py-4 sm:px-5">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/[0.06] px-4 py-4 sm:px-5">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex rounded-md border border-border bg-surface-raised px-2 py-1 font-display text-xs font-semibold text-text-primary">{incident.road}</span>
+              <span className="inline-flex rounded-md border border-brand/20 bg-brand/[0.08] px-2.5 py-1 font-display text-xs font-semibold text-brand">{incident.road}</span>
               <span className="text-xs text-text-secondary">{formatCategory(incident.category)}</span>
               <span className="text-xs text-text-secondary">· {formatStatus(incident.status)}</span>
             </div>
-            <p className="mt-3 text-sm leading-relaxed text-text-secondary">{incident.description || "Sin descripción adicional."}</p>
+            <p className="mt-3 text-sm leading-relaxed text-text-secondary">{humanizeIncidentDescription(incident.description) || "Sin descripción adicional."}</p>
           </div>
           <div className="flex items-center gap-2">
             {incident.lifecycle ? <LifecycleBadge lifecycle={incident.lifecycle} /> : null}
@@ -147,7 +157,7 @@ export default async function IncidentDetailPage({ params }: PageProps) {
           <Field label="Provincia" value={incident.province || "—"} />
           <Field label="Municipio" value={incident.municipality || "—"} />
           <Field label="Comunidad autónoma" value={incident.autonomousCommunity || "—"} />
-          <Field label="Dirección" value={incident.direction || "—"} />
+          <Field label="Dirección" value={formatDirection(incident.direction) ?? "—"} />
           <Field label="Inicio" value={formatDate(incident.startAt || incident.reportedAt)} />
           <Field label="Fin previsto" value={formatDate(incident.endAt)} />
           <Field label="Actualizado" value={formatDate(incident.updatedAt)} />
@@ -158,17 +168,17 @@ export default async function IncidentDetailPage({ params }: PageProps) {
           />
           {incident.resolvedAt ? <Field label="Resuelta" value={formatDate(incident.resolvedAt)} /> : null}
           <Field label="Fuente" value={incident.source?.name || "—"} />
-          <Field label="Severidad (fuente)" value={String(incident.severity)} />
+          <Field label="Severidad (fuente)" value={formatSeverity(String(incident.severity))} />
           <Field label="ID fuente" value={incident.id} />
           <Field label="Geometría" value={g ? `${g.type}${coords ? ` (${coords[1]?.toFixed?.(4)}, ${coords[0]?.toFixed?.(4)})` : ""}` : "No disponible"} />
         </dl>
-        <div className="border-t border-border px-4 py-3 sm:px-5">
+        <div className="border-t border-white/[0.06] px-4 py-3 sm:px-5">
           <div className="flex flex-wrap gap-3 text-sm">
-            <Link href="/incidencias" className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-text-secondary hover:bg-surface-raised">
+            <Link href="/incidencias" className="inline-flex items-center gap-2 rounded-xl border border-white/[0.10] bg-white/[0.03] px-3 py-2 text-text-secondary hover:bg-white/[0.06] hover:text-text-primary">
               <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Volver al listado
             </Link>
             {g && (
-              <Link href="/mapa" className="inline-flex items-center gap-2 rounded-lg bg-brand px-3 py-2 font-semibold text-[#11161C] hover:bg-brand-soft">
+              <Link href="/mapa" className="inline-flex items-center gap-2 rounded-xl bg-brand px-3 py-2 font-semibold text-[#14110F] hover:bg-brand-soft">
                 <MapPin className="h-4 w-4" aria-hidden="true" /> Ver en mapa
               </Link>
             )}

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Camera } from "@/types/traffic";
 
 vi.mock("./api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./api")>();
@@ -27,7 +28,7 @@ vi.mock("@/data/demo", () => ({
 }));
 
 import { getCameras } from "./api";
-import { loadAllCameras, loadCameras } from "./cameras";
+import { loadAllCameras, loadCameras, matchesCameraQuery } from "./cameras";
 
 const mockedGetCameras = vi.mocked(getCameras);
 
@@ -65,7 +66,7 @@ describe("loadCameras", () => {
     expect(res.isDemoFallback).toBe(false);
     expect(res.cameras).toHaveLength(1);
     expect(res.cameras[0].road).toBe("A-62");
-    expect(mockedGetCameras).toHaveBeenCalledWith({ road: "A-62" });
+    expect(mockedGetCameras).toHaveBeenCalledWith({ road: "A-62", timeoutMs: 12000 });
   });
 
   it("returns empty live state when the API has no cameras", async () => {
@@ -191,5 +192,49 @@ describe("loadAllCameras", () => {
           }),
       );
     await expect(loadAllCameras(2000, ctrl.signal)).rejects.toMatchObject({ name: "AbortError" });
+  });
+});
+
+
+describe("matchesCameraQuery", () => {
+  const cam = {
+    ...liveCamera("163994"),
+    id: "dgtcam:163994",
+    sourceId: "163994",
+    name: "M-601 · MADRID",
+    road: "M-601",
+    roadDestination: "MADRID",
+    province: "MADRID",
+    direction: "positive",
+    kilometerPoint: 12.5,
+  } satisfies Camera & { sourceId?: string; roadDestination?: string | null };
+
+  it("matches by sourceId", () => {
+    expect(matchesCameraQuery(cam, "163994")).toBe(true);
+  });
+
+  it("matches by internal id", () => {
+    expect(matchesCameraQuery(cam, "dgtcam:163994")).toBe(true);
+  });
+
+  it("matches by kilometer point", () => {
+    expect(matchesCameraQuery(cam, "12.5")).toBe(true);
+  });
+
+  it("matches integer-valued kilometer point by both forms", () => {
+    const camInt = { ...cam, kilometerPoint: 24 } satisfies Camera & { sourceId?: string; roadDestination?: string | null };
+    expect(matchesCameraQuery(camInt, "24")).toBe(true);
+    expect(matchesCameraQuery(camInt, "24.0")).toBe(true);
+  });
+
+  it("matches by destination and direction", () => {
+    expect(matchesCameraQuery(cam, "madrid")).toBe(true);
+    expect(matchesCameraQuery(cam, "positive")).toBe(true);
+  });
+
+  it("returns false for no match and true for empty query", () => {
+    expect(matchesCameraQuery(cam, "999999")).toBe(false);
+    expect(matchesCameraQuery(cam, "")).toBe(true);
+    expect(matchesCameraQuery(cam, "   ")).toBe(true);
   });
 });

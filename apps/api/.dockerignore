@@ -1,0 +1,60 @@
+# VCS / editor
+.git
+.github
+.vscode
+.idea
+.DS_Store
+
+# Secrets / env files (never bake into image)
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+credentials/
+
+# Python caches / local envs
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+
+# Tests / dev artifacts (not needed for runtime image)
+tests/
+.pytest_cache/
+
+# Local data / logs / temp
+*.log
+logs/
+tmp/
+.tmp/
+data/
+storage/
+uploads/
+*.sqlite
+*.sqlite3
+*.db
+
+# Docker/compose files not needed inside build context at runtime
+Dockerfile
+docker-compose*.yml
+docker-compose*.yaml
+compose*.yml
+compose*.yaml
+
+# Docs not required to run the service
+docs/
+*.md
+!README.md
+
+# Misc
+*.swp
+*.swo

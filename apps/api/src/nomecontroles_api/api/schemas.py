@@ -1,11 +1,22 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Generic, Optional, TypeVar
+from typing import Any, Generic, Literal, Optional, TypeVar
 
 from pydantic import BaseModel, Field
 
-from nomecontroles_api.domain.models import Camera, Freshness, Incident, IngestionRun, Place, RoutePath, SourceStatus, SpeedControl, TrafficPoint
+from nomecontroles_api.domain.models import (
+    Camera,
+    CameraImageCheck,
+    Freshness,
+    Incident,
+    IngestionRun,
+    Place,
+    RoutePath,
+    SourceStatus,
+    SpeedControl,
+    TrafficPoint,
+)
 
 T = TypeVar("T")
 
@@ -107,6 +118,16 @@ def incident_to_out(incident: Incident, *, lifecycle: Optional[str] = None) -> I
     )
 
 
+class CameraImageAvailabilityOut(BaseModel):
+    status: Literal["available", "unavailable", "unknown", "stale_check"]
+    checkedAt: Optional[datetime] = None
+    checkMethod: Optional[Literal["head", "range_get", "get"]] = None
+    httpStatus: Optional[int] = None
+    latencyMs: Optional[int] = None
+    contentType: Optional[str] = None
+    errorCode: Optional[str] = None
+
+
 class CameraOut(BaseModel):
     """API response model for traffic cameras (metadata + hotlink image URL)."""
 
@@ -125,9 +146,41 @@ class CameraOut(BaseModel):
     lastUpdateAt: Optional[datetime] = None
     imageUrl: Optional[str] = None
     freshness: Freshness
+    imageAvailability: Optional[CameraImageAvailabilityOut] = None
 
 
-def camera_to_out(camera: Camera) -> CameraOut:
+def camera_image_availability_to_out(
+    check: CameraImageCheck | None,
+    *,
+    stale_after_seconds: int,
+    now: datetime | None = None,
+) -> CameraImageAvailabilityOut | None:
+    if check is None:
+        return None
+    now = now or datetime.now(timezone.utc)
+    status = check.status
+    if check.checkedAt is not None:
+        age = (now - check.checkedAt).total_seconds()
+        if age > stale_after_seconds:
+            status = "stale_check"
+    return CameraImageAvailabilityOut(
+        status=status,
+        checkedAt=check.checkedAt,
+        checkMethod=check.checkMethod,
+        httpStatus=check.httpStatus,
+        latencyMs=check.latencyMs,
+        contentType=check.contentType,
+        errorCode=check.errorCode,
+    )
+
+
+def camera_to_out(
+    camera: Camera,
+    *,
+    image_check: CameraImageCheck | None = None,
+    image_check_stale_after_seconds: int = 3600,
+    now: datetime | None = None,
+) -> CameraOut:
     return CameraOut(
         id=camera.id,
         sourceId=camera.sourceId,
@@ -144,6 +197,11 @@ def camera_to_out(camera: Camera) -> CameraOut:
         lastUpdateAt=camera.lastUpdateAt,
         imageUrl=camera.imageUrl,
         freshness=camera.freshness,
+        imageAvailability=camera_image_availability_to_out(
+            image_check,
+            stale_after_seconds=image_check_stale_after_seconds,
+            now=now,
+        ),
     )
 
 
