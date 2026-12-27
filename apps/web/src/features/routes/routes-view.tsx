@@ -201,6 +201,7 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
   const controllerRef = useRef<RouteMapController | null>(null);
   if (!controllerRef.current) controllerRef.current = new RouteMapController();
   const [, setMapReady] = useState(false);
+  const [mapError, setMapError] = useState<string | null>(null);
   const calcCtrlRef = useRef<AbortController | null>(null);
 
   const styleUrl = process.env.NEXT_PUBLIC_MAP_STYLE_URL || DEFAULT_STYLE;
@@ -214,7 +215,9 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
     const node = containerRef.current;
     const controller = controllerRef.current;
     if (!node || !controller) return;
-    controller.attach(
+    setMapError(null);
+    try {
+      controller.attach(
       node,
       styleUrl,
       (container, style) => {
@@ -241,6 +244,11 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
         onReady: setMapReady,
       },
     );
+    } catch {
+      controller.dispose();
+      setMapReady(false);
+      setMapError("El mapa no está disponible en este navegador o entorno. Puedes seguir consultando la ruta y el contexto del trayecto en los paneles inferiores.");
+    }
     return () => controller.dispose();
   }, [styleUrl]);
 
@@ -485,6 +493,12 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
         </div>
         <div className="p-4 sm:p-5">
           <div ref={containerRef} className="h-[380px] w-full overflow-hidden rounded-lg border border-border-subtle md:h-[480px]" role="application" aria-label="Mapa del trayecto calculado" />
+          {mapError && (
+            <div className="mt-3 flex items-start gap-3 rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary" role="status">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+              <span>{mapError}</span>
+            </div>
+          )}
         </div>
       </Panel>
 
