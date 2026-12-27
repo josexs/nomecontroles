@@ -354,3 +354,78 @@ def test_madrid_timeout_default_is_60():
     settings = Settings(_env_file=None)
     assert settings.madrid_traffic_timeout_seconds == 60.0
     assert MadridTrafficAdapter().timeout_seconds == 60.0
+
+
+# --- Fase 23.1: timeout bounds 5..120s --------------------------------
+
+def test_adapter_timeout_accepts_valid_bounds():
+    for value, expected in [(5, 5.0), (5.0, 5.0), (60, 60.0), (60.0, 60.0), (120, 120.0), (120.0, 120.0)]:
+        adapter = MadridTrafficAdapter(timeout_seconds=value)
+        assert adapter.timeout_seconds == expected
+        assert isinstance(adapter.timeout_seconds, float)
+
+
+def test_adapter_timeout_rejects_out_of_range_and_invalid():
+    for value in (-1, -0.5, 0, 0.0, 4, 4.9, 120.1, 121, 1000, float("inf"), float("-inf"), float("nan")):
+        with pytest.raises(ValueError):
+            MadridTrafficAdapter(timeout_seconds=value)
+    for value in ("60", None, True, False, object()):
+        with pytest.raises(ValueError):
+            MadridTrafficAdapter(timeout_seconds=value)
+
+
+def test_settings_timeout_bounds():
+    from pydantic import ValidationError
+
+    from nomecontroles_api.core.config import Settings
+
+    for good in (5, 5.0, 60.0, 120):
+        settings = Settings(_env_file=None, MADRID_TRAFFIC_TIMEOUT_SECONDS=good)
+        assert settings.madrid_traffic_timeout_seconds == float(good)
+    # default intacto
+    assert Settings(_env_file=None).madrid_traffic_timeout_seconds == 60.0
+    for bad in (-1, 0, 4, 4.9, 120.1, 121, 1000):
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None, MADRID_TRAFFIC_TIMEOUT_SECONDS=bad)
+
+
+def test_effective_timeout_reaches_httpx_client(monkeypatch):
+    import httpx
+
+    captured = {}
+
+    class FakeResp:
+        is_redirect = False
+        headers = {}
+
+        def raise_for_status(self):
+            return None
+
+        def iter_bytes(self, chunk_size=65536):
+            yield SAMPLE_XML
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    class CapturingClient:
+        def __init__(self, *args, **kwargs):
+            captured.update(kwargs)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def stream(self, *a, **k):
+            return FakeResp()
+
+    monkeypatch.setattr(httpx, "Client", CapturingClient)
+    adapter = MadridTrafficAdapter(
+        url="https://informo.madrid.es/informo/tmadrid/pm.xml", timeout_seconds=42.5
+    )
+    assert adapter.fetch_xml() == SAMPLE_XML
+    assert captured.get("timeout") == 42.5

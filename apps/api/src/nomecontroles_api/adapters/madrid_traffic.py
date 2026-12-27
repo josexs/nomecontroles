@@ -201,8 +201,14 @@ class MadridTrafficAdapter:
         source_crs: str = "EPSG:25830",
         min_records: int = 1,
     ):
+        # Bounded timeout (Fase 23.1): reject zero/negative/<5s/>120s and
+        # non-finite/non-numeric values so no caller can disable fetch timing.
+        if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float)):
+            raise ValueError("Madrid traffic timeout_seconds must be a number between 5 and 120")
+        if not math.isfinite(float(timeout_seconds)) or not (5.0 <= float(timeout_seconds) <= 120.0):
+            raise ValueError("Madrid traffic timeout_seconds must be between 5 and 120 seconds")
         self.url = url
-        self.timeout_seconds = timeout_seconds
+        self.timeout_seconds = float(timeout_seconds)
         self.max_bytes = max_bytes
         self.source_crs = source_crs
         self.min_records = max(1, min_records)
