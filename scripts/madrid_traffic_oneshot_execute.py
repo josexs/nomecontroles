@@ -171,6 +171,29 @@ def load_render_token(cli_yaml_path: str | None = None) -> str | None:
     return m.group(1) if m else None
 
 
+
+def _deploy_commit_id(deploy: dict | None) -> str:
+    """Extrae commit SHA exacto del deploy normalizado. Fail-closed."""
+    if not isinstance(deploy, dict):
+        raise ExecutorError("Deploy inválido (no objeto)")
+    commit = deploy.get("commit")
+    if not isinstance(commit, dict):
+        raise ExecutorError("Deploy sin campo commit válido")
+    commit_id = commit.get("id")
+    if not isinstance(commit_id, str) or not commit_id.strip():
+        raise ExecutorError("Deploy sin commit.id válido")
+    return commit_id.strip()
+
+
+def _assert_expected_commit(deploy: dict | None, *, phase: str) -> str:
+    commit_id = _deploy_commit_id(deploy)
+    if commit_id != EXPECTED_DEPLOY_COMMIT:
+        raise ExecutorError(
+            f"{phase}: commit desplegado no coincide con el esperado "
+            f"(obtenido={commit_id!r}, esperado={EXPECTED_DEPLOY_COMMIT!r})"
+        )
+    return commit_id
+
 class RenderClient:
     """Cliente Render mínimo (solo env-vars + deploys). Token solo en memoria."""
 
@@ -380,12 +403,11 @@ class Executor:
             raise ExecutorError("Preflight: faltan flags de Madrid/Admin en Render; abortar")
         if not _is_safe_flags(flags):
             raise ExecutorError("Preflight: flags originales no seguros o inesperados; abortar (no sobrescribir)")
-        commit_id = ((deploy or {}).get("commit") or {}).get("id") or ""
-        if deploy.get("status") != "live" or commit_id != EXPECTED_DEPLOY_COMMIT:
+        if deploy.get("status") != "live":
             raise ExecutorError(
-                f"Preflight: deployment no contiene el merge esperado "
-                f"(status={deploy.get('status')!r}, commit={commit_id!r}); abortar"
+                f"Preflight: deployment no está LIVE (status={deploy.get('status')!r}); abortar"
             )
+        _assert_expected_commit(deploy, phase="Preflight")
         # Guardar snapshot observado para detectar TOCTOU antes del primer PUT.
         self._original_flags = dict(flags)
         self._preflight_deploy = dict(deploy)
@@ -403,7 +425,8 @@ class Executor:
         self._activated = True
         self.render.set_flags(TEMP_FLAGS)
         dep_id = self.render.trigger_deploy()
-        self.render.wait_live(dep_id, timeout_s=self.wait_timeout_s, sleep=self._sleep)
+        deploy = self.render.wait_live(dep_id, timeout_s=self.wait_timeout_s, sleep=self._sleep)
+        _assert_expected_commit(deploy, phase="Post-activación")
         status, _ = self.http.request("GET", "/health", timeout=15.0)
         if status != 200:
             raise ExecutorError(f"Post-activación /health HTTP {status}")
@@ -452,11 +475,23 @@ class Executor:
         except TimeoutError as e:
             raise AmbiguousIngest(f"Timeout en ingesta (resultado ambiguo, NO repetir): {e}") from e
         if status != 200:
-            raise ExecutorError(f"Ingesta HTTP {status} {_safe_error_body(json.dumps(body).encode()) if body else ''}")
-        run = body.get("data") or {}
-        if run.get("status") != "ok":
-            raise ExecutorError(f"Ingesta run.status={run.get('status')!r} (se exige ok); error={run.get('error')!r}")
-        return run
+            safe = _safe_error_body(json.dumps(body).encode()) if isinstance(body, dict) else {"code": "http_error"}
+            raise ExecutorError(f"Ingesta HTTP {status} {safe}")
+        if not isinstance(body, dict):
+            raise ExecutorError("Ingesta: respuesta JSON no es objeto")
+        data = body.get("data")
+        if not isinstance(data, dict):
+            raise ExecutorError("Ingesta: campo data ausente o no objeto")
+        status_value = data.get("status")
+        if status_value != "ok":
+            raise ExecutorError(f"Ingesta run.status={status_value!r} (se exige ok); error={data.get('error')!r}")
+        source_key = data.get("sourceKey")
+        if source_key != "madrid_traffic_intensity":
+            raise ExecutorError(f"Ingesta: sourceKey inesperado {source_key!r}")
+        rp = data.get("recordsProcessed")
+        if isinstance(rp, bool) or not isinstance(rp, int) or rp < 0:
+            raise ExecutorError(f"Ingesta: recordsProcessed inválido {rp!r}")
+        return data
 
     # --- E. Restauración ----------------------------------------------
     def _restore_once(self) -> None:
@@ -470,7 +505,11 @@ class Executor:
             raise RestoreFailed("Valores de restauración no son seguros")
         self.render.set_flags(target)
         dep_id = self.render.trigger_deploy()
-        self.render.wait_live(dep_id, timeout_s=self.wait_timeout_s, sleep=self._sleep)
+        deploy = self.render.wait_live(dep_id, timeout_s=self.wait_timeout_s, sleep=self._sleep)
+        try:
+            _assert_expected_commit(deploy, phase="Restauración")
+        except ExecutorError as e:
+            raise RestoreFailed(str(e)) from e
         # Verificación real: releer flags efectivas y health.
         actual = self.render.get_flags()
         if not _flags_are_safe_expected(actual, target):

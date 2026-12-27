@@ -33,7 +33,8 @@ class FakeRender:
     def __init__(self, flags=None, deploy_status="live", commit=None, fail_trigger=False, fail_wait=False,
                  deploy_id="dep-old", next_deploy_id="dep-new", wait_deploy_status=None,
                  fail_get_deploy=False, get_deploy_status=None,
-                 fail_wait_once=False, fail_trigger_once=False):
+                 fail_wait_once=False, fail_trigger_once=False,
+                 wait_commit=None):
         self.flags = flags or {
             "MADRID_TRAFFIC_ENABLED": "false",
             "MADRID_TRAFFIC_CRS_CONFIRMED": "false",
@@ -41,7 +42,7 @@ class FakeRender:
             "ADMIN_INGEST_ENABLED": "false",
         }
         self.deploy_status = deploy_status
-        self.commit = commit or mod.EXPECTED_DEPLOY_COMMIT
+        self.commit = commit if commit is not None else mod.EXPECTED_DEPLOY_COMMIT
         self.fail_trigger = fail_trigger
         self.fail_wait = fail_wait
         self.fail_wait_once = fail_wait_once
@@ -52,6 +53,7 @@ class FakeRender:
         self.wait_deploy_status = wait_deploy_status  # status que devuelve get_deploy durante wait_live
         self.fail_get_deploy = fail_get_deploy
         self.get_deploy_status = get_deploy_status
+        self.wait_commit = wait_commit  # None, string, or list consumed per wait_live/get_deploy
         self.set_calls = []
         self.trigger_calls = 0
         self.wait_calls = []
@@ -70,13 +72,28 @@ class FakeRender:
     def latest_deploy(self):
         return {"id": self.deploy_id, "status": self.deploy_status, "commit": {"id": self.commit}}
 
+    def _commit_for_wait(self):
+        wc = self.wait_commit
+        if isinstance(wc, list):
+            return wc.pop(0) if wc else self.commit
+        if wc is not None:
+            return wc
+        return self.commit
+
     def get_deploy(self, deploy_id):
         if self.fail_get_deploy:
             raise mod.ExecutorError("deploy not found")
         st = self.get_deploy_status or self.wait_deploy_status or "live"
         if isinstance(st, list):
             st = st.pop(0) if st else "live"
-        return {"id": deploy_id, "status": st, "commit": {"id": self.commit}}
+        commit = self._commit_for_wait()
+        if isinstance(commit, dict):
+            # allow injecting malformed commit object
+            d = {"id": deploy_id, "status": st, "commit": commit}
+            return d
+        if commit is None:
+            return {"id": deploy_id, "status": st}
+        return {"id": deploy_id, "status": st, "commit": {"id": commit}}
 
     def trigger_deploy(self):
         self.trigger_calls += 1
@@ -104,7 +121,12 @@ class FakeRender:
             raise mod.ExecutorError(f"Deploy {deploy_id} terminó en estado {st!r}")
         if st and st != "live":
             raise mod.ExecutorError(f"Timeout esperando deploy LIVE {deploy_id}")
-        return {"id": deploy_id, "status": "live", "commit": {"id": self.commit}}
+        commit = self._commit_for_wait()
+        if isinstance(commit, dict):
+            return {"id": deploy_id, "status": "live", "commit": commit}
+        if commit is None:
+            return {"id": deploy_id, "status": "live"}
+        return {"id": deploy_id, "status": "live", "commit": {"id": commit}}
 
 
 def _executor(http_responses, render=None, inputs=None, confirm="INGESTAR MADRID", tty=True):
@@ -150,7 +172,7 @@ def test_happy_path_single_post_and_restore():
         (200, {}),
         (200, {"data": {"username": "u", "authenticated": True}}),
         (200, {"data": {"username": "u", "authenticated": True}}),
-        (200, {"data": {"id": "run1", "status": "ok", "recordsProcessed": 4903}}),
+        (200, {"data": {"id": "run1", "sourceKey": "madrid_traffic_intensity", "status": "ok", "recordsProcessed": 4903}}),
         (200, {}),
     ]
     render = FakeRender()
@@ -207,7 +229,7 @@ def test_wrong_confirmation_zero_posts():
 def test_correct_confirmation_exactly_one_post_and_second_blocked():
     ex, http = _activated_ex([
         (200, {}), (200, {}),
-        (200, {"data": {"id": "r", "status": "ok", "recordsProcessed": 4900}}),
+        (200, {"data": {"id": "r", "sourceKey": "madrid_traffic_intensity", "status": "ok", "recordsProcessed": 4900}}),
     ])
     ex.login()
     assert ex.confirm_ingestion() is True
@@ -626,3 +648,163 @@ def test_activate_tocou_detects_deploy_status_change():
         ex.activate()
     assert render.set_calls == []
     assert render.trigger_calls == 0
+
+
+# --- Fase 29: commit exacto + validación estricta de ingesta -----------
+
+def test_activation_fails_when_deploy_commit_differs_and_restores_no_post():
+    # primer wait_live (activación) devuelve commit distinto; segundo (restore) correcto
+    render = FakeRender(wait_commit=["deadbeefwrong", mod.EXPECTED_DEPLOY_COMMIT])
+    # preflight(3) + restore health(1)
+    ex, http = _executor(_preflight_responses() + [(200, {})], render=render, inputs=["admin"])
+    rc = ex.run()
+    assert rc == 1
+    assert http.ingest_posts == 0
+    # hubo activación de flags + restore
+    assert any(c.get("MADRID_TRAFFIC_ENABLED") == "true" for c in render.set_calls)
+    assert render.flags["MADRID_TRAFFIC_ENABLED"] == "false"
+    assert render.flags["MADRID_TRAFFIC_CRS_CONFIRMED"] == "false"
+
+
+def test_activation_fails_when_deploy_commit_missing_and_restores():
+    render = FakeRender(wait_commit=[None, mod.EXPECTED_DEPLOY_COMMIT])
+    ex, http = _executor(_preflight_responses() + [(200, {})], render=render, inputs=["admin"])
+    rc = ex.run()
+    assert rc == 1
+    assert http.ingest_posts == 0
+    assert render.flags["MADRID_TRAFFIC_ENABLED"] == "false"
+
+
+def test_activation_fails_when_deploy_commit_malformed_and_restores():
+    # commit object presente pero sin id válido
+    render = FakeRender(wait_commit=[{"sha": mod.EXPECTED_DEPLOY_COMMIT}, mod.EXPECTED_DEPLOY_COMMIT])
+    ex, http = _executor(_preflight_responses() + [(200, {})], render=render, inputs=["admin"])
+    rc = ex.run()
+    assert rc == 1
+    assert http.ingest_posts == 0
+    assert render.flags["MADRID_TRAFFIC_ENABLED"] == "false"
+
+
+def test_restore_deploy_wrong_commit_does_not_claim_success():
+    # activación OK, restore devuelve commit incorrecto en ambos intentos
+    render = FakeRender(wait_commit=[mod.EXPECTED_DEPLOY_COMMIT, "wrong1", "wrong2"])
+    # preflight(3) + post-activate health(1) + login no llega? restore se llama manualmente
+    ex, http = _activated_ex([(200, {}), (200, {})], render=render)
+    ex.login()
+    # forzamos restore: el siguiente wait_live (1er intento restore) -> wrong1, 2º -> wrong2
+    with pytest.raises(mod.RestoreFailed):
+        ex.restore()
+    assert ex._activated is True
+
+
+def test_restore_deploy_commit_missing_does_not_claim_success():
+    render = FakeRender(wait_commit=[mod.EXPECTED_DEPLOY_COMMIT, None, None])
+    ex, http = _activated_ex([(200, {}), (200, {})], render=render)
+    ex.login()
+    with pytest.raises(mod.RestoreFailed):
+        ex.restore()
+    assert ex._activated is True
+
+
+def test_activation_accepts_exact_expected_commit():
+    render = FakeRender(wait_commit=[mod.EXPECTED_DEPLOY_COMMIT])
+    ex, http = _executor(_preflight_responses() + [(200, {})], render=render, inputs=["admin"])
+    ex.preflight()
+    ex.activate()  # no debe lanzar
+    assert ex._activated is True
+
+
+def _ingest_response(data):
+    return [(200, {}), (200, {}), (200, data)]
+
+
+def test_ingest_rejects_wrong_source_key():
+    ex, http = _activated_ex(_ingest_response({"data": {"status": "ok", "sourceKey": "other", "recordsProcessed": 1}}))
+    ex.login()
+    with pytest.raises(mod.ExecutorError):
+        ex.ingest_once()
+    assert http.ingest_posts == 1
+
+
+def test_ingest_rejects_missing_source_key():
+    ex, http = _activated_ex(_ingest_response({"data": {"status": "ok", "recordsProcessed": 1}}))
+    ex.login()
+    with pytest.raises(mod.ExecutorError):
+        ex.ingest_once()
+    assert http.ingest_posts == 1
+
+
+def test_ingest_rejects_missing_records_processed():
+    ex, http = _activated_ex(_ingest_response({"data": {"status": "ok", "sourceKey": "madrid_traffic_intensity"}}))
+    ex.login()
+    with pytest.raises(mod.ExecutorError):
+        ex.ingest_once()
+    assert http.ingest_posts == 1
+
+
+def test_ingest_rejects_negative_records_processed():
+    ex, http = _activated_ex(_ingest_response({"data": {"status": "ok", "sourceKey": "madrid_traffic_intensity", "recordsProcessed": -1}}))
+    ex.login()
+    with pytest.raises(mod.ExecutorError):
+        ex.ingest_once()
+    assert http.ingest_posts == 1
+
+
+def test_ingest_rejects_string_records_processed():
+    ex, http = _activated_ex(_ingest_response({"data": {"status": "ok", "sourceKey": "madrid_traffic_intensity", "recordsProcessed": "10"}}))
+    ex.login()
+    with pytest.raises(mod.ExecutorError):
+        ex.ingest_once()
+    assert http.ingest_posts == 1
+
+
+def test_ingest_rejects_bool_records_processed():
+    ex, http = _activated_ex(_ingest_response({"data": {"status": "ok", "sourceKey": "madrid_traffic_intensity", "recordsProcessed": True}}))
+    ex.login()
+    with pytest.raises(mod.ExecutorError):
+        ex.ingest_once()
+    assert http.ingest_posts == 1
+
+
+def test_ingest_rejects_malformed_json_body_not_object():
+    # HttpSession podría devolver {} en JSON inválido; simulamos también no-dict
+    ex, http = _activated_ex([(200, {}), (200, {}), (200, ["not", "object"])])
+    ex.login()
+    with pytest.raises(mod.ExecutorError):
+        ex.ingest_once()
+    assert http.ingest_posts == 1
+
+
+def test_ingest_rejects_missing_data():
+    ex, http = _activated_ex(_ingest_response({"meta": {}}))
+    ex.login()
+    with pytest.raises(mod.ExecutorError):
+        ex.ingest_once()
+    assert http.ingest_posts == 1
+
+
+def test_ingest_rejects_data_not_object():
+    ex, http = _activated_ex(_ingest_response({"data": ["bad"]}))
+    ex.login()
+    with pytest.raises(mod.ExecutorError):
+        ex.ingest_once()
+    assert http.ingest_posts == 1
+
+
+def test_ingest_rejects_status_not_ok():
+    ex, http = _activated_ex(_ingest_response({"data": {"status": "error", "sourceKey": "madrid_traffic_intensity", "recordsProcessed": 0}}))
+    ex.login()
+    with pytest.raises(mod.ExecutorError):
+        ex.ingest_once()
+    assert http.ingest_posts == 1
+
+
+def test_second_post_blocked_after_invalid_response():
+    ex, http = _activated_ex(_ingest_response({"data": {"status": "ok", "sourceKey": "madrid_traffic_intensity", "recordsProcessed": -1}}))
+    ex.login()
+    with pytest.raises(mod.ExecutorError):
+        ex.ingest_once()
+    assert http.ingest_posts == 1
+    with pytest.raises(mod.ExecutorError):
+        ex.ingest_once()
+    assert http.ingest_posts == 1

@@ -65,7 +65,11 @@ El ejecutor realiza, en orden y sin saltos:
    `MADRID_TRAFFIC_ENABLED=true`, `MADRID_TRAFFIC_CRS_CONFIRMED=true`,
    `MADRID_TRAFFIC_POLL_INTERVAL_SECONDS=0`, `ADMIN_INGEST_ENABLED=true`
    (conserva los originales solo en memoria), dispara un redeploy del
-   **mismo commit** para aplicar env vars y espera LIVE.
+   **mismo commit** para aplicar env vars y espera LIVE **del deployment
+   exacto devuelto por Render** (ID exacto). Tras quedar LIVE, verifica
+   que el commit del deployment activado sea exactamente el esperado; si el
+   commit falta, está malformado o difiere → aborta, **no hace login ni
+   POST** y ejecuta restauración segura.
    > El ejecutor **no despliega código nuevo**: solo reinicia el commit ya
    > desplegado para aplicar variables. Tampoco sustituye la autorización
    > para cambiar flags: esa autorización es previa y explícita.
@@ -80,14 +84,18 @@ El ejecutor realiza, en orden y sin saltos:
 6. **Ingesta única (A3):** un solo
    `POST /api/v1/admin/ingest/madrid_traffic_intensity`, sin reintentos.
 7. **Restauración (A4):** restaura los valores originales seguros, redeploy,
-   espera LIVE y verifica `/health`. Se ejecuta también tras error o
-   interrupción (Ctrl-C).
+   espera LIVE **del deployment exacto**, verifica que el commit de
+   restauración sea el esperado, relee/verifica las 4 flags efectivas y
+   verifica `/health`. Solo se declara correcta si todo eso coincide.
+   Se ejecuta también tras error o interrupción (Ctrl-C).
 
 ## 4. Interpretación de resultados
 
-- **Éxito:** la respuesta del POST trae `data.status == "ok"` (no basta
-  HTTP 200: el servicio puede devolver 200 con `run.status=error`). El
-  ejecutor imprime `Ingesta OK run.id=… recordsProcessed=…`.
+- **Éxito:** la respuesta del POST debe ser JSON objeto con `data` objeto,
+  `data.status == "ok"`, `data.sourceKey == "madrid_traffic_intensity"` y
+  `data.recordsProcessed` entero >= 0 (no `bool`). No basta HTTP 200: una
+  respuesta 200 incompleta/malformada o con campos inconsistentes se trata
+  como error, no provoca segundo POST y se restaura.
 - **Error explícito:** HTTP 200 con `run.status=error`, o 401/403/404/409/429,
   o timeout de login. El ejecutor lo reporta sanitizado, **no repite el POST**
   y restaura flags. Comprobar qué ocurrió en logs/estado antes de decidir.
