@@ -22,6 +22,17 @@ export function matchesCameraQuery(camera: Camera, q: string): boolean {
   return values.some((value) => value != null && String(value).toLowerCase().includes(needle));
 }
 
+export interface PossibleDuplicateGroup {
+  key: string;
+  ids: string[];
+  count: number;
+}
+
+export interface PossibleDuplicatesSummary {
+  groups: number;
+  records: number;
+  byId: Record<string, { key: string; groupSize: number }>;}
+
 export interface CamerasViewData {
   cameras: Camera[];
   total: number;
@@ -31,6 +42,9 @@ export interface CamerasViewData {
   apiError?: string;
   isDemoFallback: boolean;
   isEmpty: boolean;
+  possibleDuplicates?: PossibleDuplicatesSummary;
+  timedOut?: boolean;
+  transient?: boolean;
 }
 
 export interface CameraStatusViewData {
@@ -51,6 +65,80 @@ function normalizeLiveCamera(item: Camera): Camera {
   };
 }
 
+function normalizeKeyText(value: string | null | undefined): string {
+  return (value ?? "")
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function hasCoords(camera: Camera): boolean {
+  const rec = camera as unknown as Record<string, unknown>;
+  const latRaw = rec.lat;
+  const lonRaw = rec.lon;
+  if (typeof latRaw === "number" && typeof lonRaw === "number" && Number.isFinite(latRaw) && Number.isFinite(lonRaw)) {
+    if (latRaw >= -90 && latRaw <= 90 && lonRaw >= -180 && lonRaw <= 180) return true;
+  }
+  const geom = rec.geometry as { type?: unknown; coordinates?: unknown } | undefined;
+  const coords = geom?.coordinates;
+  const isValidPair = (pair: unknown): boolean => {
+    if (!Array.isArray(pair) || pair.length < 2) return false;
+    const lon = Number(pair[0]);
+    const lat = Number(pair[1]);
+    return Number.isFinite(lon) && Number.isFinite(lat) && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180;
+  };
+  if (geom?.type === "Point") {
+    return isValidPair(coords);
+  }
+  if (geom?.type === "LineString") {
+    if (!Array.isArray(coords) || coords.length < 2) return false;
+    return coords.some((pair) => isValidPair(pair));
+  }
+  // Fallback defensivo para geometrías sin type pero con forma reconocible.
+  if (Array.isArray(coords) && coords.length >= 2 && typeof coords[0] === "number" && typeof coords[1] === "number") {
+    return isValidPair(coords);
+  }
+  if (Array.isArray(coords) && coords.length >= 1 && Array.isArray(coords[0])) {
+    return coords.some((pair) => isValidPair(pair));
+  }
+  return false;
+}
+
+function cameraDuplicateGroupKey(camera: Camera): string | null {
+  // Solo candidatos sin coordenadas. Con coords no hay señal textual suficiente.
+  if (hasCoords(camera)) return null;
+  const road = normalizeKeyText(camera.road);
+  const name = normalizeKeyText(camera.name);
+  const source = normalizeKeyText(camera.source?.name ?? "");
+  return ["no-coords", source, road, name].join("|");
+}
+
+export function detectPossibleCameraDuplicates(items: Camera[]): PossibleDuplicatesSummary {
+  const groups = new Map<string, string[]>();
+  for (const item of items) {
+    const key = cameraDuplicateGroupKey(item);
+    if (!key) continue;
+    const recId = item as unknown as Record<string, unknown>;
+    const stableId = (typeof recId.id === "string" && recId.id) || (typeof recId.sourceId === "string" && recId.sourceId) || "";
+    if (!stableId) continue;
+    const arr = groups.get(key) ?? [];
+    if (!arr.includes(stableId)) arr.push(stableId);
+    groups.set(key, arr);
+  }
+  const byId: Record<string, { key: string; groupSize: number }> = {};
+  let groupCount = 0;
+  let recordCount = 0;
+  for (const [key, ids] of groups.entries()) {
+    if (ids.length < 2) continue;
+    groupCount += 1;
+    recordCount += ids.length;
+    for (const id of ids) byId[id] = { key, groupSize: ids.length };
+  }
+  return { groups: groupCount, records: recordCount, byId };
+}
+
 export interface SsrLoadOptions {
   timeoutMs?: number;
   retryTransientTimeouts?: boolean;
@@ -61,7 +149,6 @@ export async function loadCameras(query: CamerasQuery = {}, options: SsrLoadOpti
   const retryTransientTimeouts = options.retryTransientTimeouts ?? true;
   const run = () => getCameras({ ...query, timeoutMs });
   const result: CamerasResult = retryTransientTimeouts ? await withTransientTimeoutRetry(run, 1) : await run();
-
   if (result.mode === "demo-fallback") {
     return {
       cameras: [],
@@ -72,17 +159,21 @@ export async function loadCameras(query: CamerasQuery = {}, options: SsrLoadOpti
       apiError: result.error,
       isDemoFallback: true,
       isEmpty: true,
+      timedOut: result.timedOut,
+      transient: result.transient,
     };
   }
 
+  const cameras = result.items.map(normalizeLiveCamera);
   return {
-    cameras: result.items.map(normalizeLiveCamera),
+    cameras,
     total: result.total,
     limit: result.limit,
     offset: result.offset,
     mode: "live",
     isDemoFallback: false,
     isEmpty: result.items.length === 0,
+    possibleDuplicates: detectPossibleCameraDuplicates(cameras),
   };
 }
 
@@ -154,6 +245,8 @@ export async function loadAllCameras(maxItems = 2000, signal?: AbortSignal, opti
       isDemoFallback: true,
       isEmpty: true,
       isTruncated: false,
+      timedOut: first.timedOut,
+      transient: first.transient,
     };
   }
 
@@ -175,16 +268,20 @@ export async function loadAllCameras(maxItems = 2000, signal?: AbortSignal, opti
     );
     for (const next of pages) {
       if (next.mode !== "live") {
+        const cameras = items.map(normalizeLiveCamera);
         return {
-          cameras: items.map(normalizeLiveCamera),
+          cameras,
           total,
-          limit: items.length,
+          limit: cameras.length,
           offset: 0,
           mode: "live",
           apiError: next.error ?? "La carga paginada se interrumpió.",
           isDemoFallback: false,
-          isEmpty: items.length === 0,
+          isEmpty: cameras.length === 0,
           isTruncated: true,
+          possibleDuplicates: detectPossibleCameraDuplicates(cameras),
+          timedOut: next.timedOut,
+          transient: next.transient,
         };
       }
       if (next.items.length === 0) {
@@ -196,16 +293,15 @@ export async function loadAllCameras(maxItems = 2000, signal?: AbortSignal, opti
     if (!done && budgetExhausted()) { budgetStopped = true; break; }
   }
 
-  const truncated = items.length < total || budgetStopped;
-  return {
-    cameras: items.map(normalizeLiveCamera),
+  const cameras = items.map(normalizeLiveCamera);  return {
+    cameras,
     total,
-    limit: items.length,
+    limit: cameras.length,
     offset: 0,
     mode: "live",
     isDemoFallback: false,
-    isEmpty: items.length === 0,
-    isTruncated: truncated,
-    ...(budgetStopped ? { apiError: "Presupuesto de carga agotado: se muestran resultados parciales." } : {}),
-  };
+    isEmpty: cameras.length === 0,
+    isTruncated: items.length < total || budgetStopped,
+    possibleDuplicates: detectPossibleCameraDuplicates(cameras),
+    ...(budgetStopped ? { apiError: "Presupuesto de carga agotado: se muestran resultados parciales." } : {}),  };
 }

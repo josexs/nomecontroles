@@ -6,6 +6,7 @@ import { cn, formatCategory, formatStatus, humanizeIncidentDescription } from "@
 import { describeSourceFreshness, formatFreshnessDate } from "@/lib/freshness";
 import type { Incident } from "@/types/traffic";
 import type { DataMode, SourceStatus } from "@/lib/api";
+import { formatDateTime } from "@/lib/date";
 
 interface Props {
   incidents: Incident[];
@@ -30,10 +31,7 @@ interface Props {
 }
 
 function formatDate(value: string | null | undefined): string {
-  if (!value) return "—";
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return value;
-  return d.toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" });
+  return formatDateTime(value);
 }
 
 function buildHref(query: Props["query"], overrides: Record<string, string | number | undefined>): string {

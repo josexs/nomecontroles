@@ -46,27 +46,35 @@ def test_geocode_provider_error_is_sanitized_502(monkeypatch):
 
 def test_geocode_success_shape(monkeypatch):
     from nomecontroles_api.adapters import photon as photon_module
+    from nomecontroles_api.adapters.photon import GeocodeSearchResult
     from nomecontroles_api.domain.models import Place, SourceRef
 
     def fake_search(self, query, limit=5):
-        return [
-            Place(
-                id="osm:N:1", name="Zaragoza", detail="Zaragoza, Aragón, España",
-                lat=41.65, lon=-0.88, kind="locality",
-                source=SourceRef(name="Photon", kind="demo"),
-            )
-        ]
+        return GeocodeSearchResult(
+            places=[
+                Place(
+                    id="osm:N:1", name="Zaragoza", detail="Zaragoza, Aragón, España",
+                    lat=41.65, lon=-0.88, kind="locality",
+                    source=SourceRef(name="Photon", kind="demo"),
+                )
+            ],
+            coverage="complete",
+            failed_zones=[],
+        )
 
     monkeypatch.setattr(photon_module.PhotonGeocoder, "search", fake_search)
     with TestClient(make_app()) as client:
         res = client.get("/api/v1/geocode", params={"q": "Zaragoza"})
     assert res.status_code == 200
-    item = res.json()["data"][0]
+    body = res.json()
+    item = body["data"][0]
     assert item["name"] == "Zaragoza"
     assert item["lat"] == 41.65
     assert item["kind"] == "locality"
     # Third-party providers are never labeled official traffic sources.
     assert item["source"]["kind"] == "demo"
+    assert body["meta"]["coverage"] == "complete"
+    assert body["meta"].get("failedZones") is None
 
 
 def test_routes_validation():
@@ -89,6 +97,50 @@ def test_routes_provider_error_is_sanitized_502(monkeypatch):
     assert res.status_code == 502
     assert "token" not in res.text
     assert "example.test" not in res.text
+
+
+def test_geocode_partial_coverage_shape(monkeypatch):
+    from nomecontroles_api.adapters import photon as photon_module
+    from nomecontroles_api.adapters.photon import GeocodeSearchResult
+    from nomecontroles_api.domain.models import Place, SourceRef
+
+    def fake_search(self, query, limit=5):
+        return GeocodeSearchResult(
+            places=[
+                Place(
+                    id="osm:N:1", name="Zaragoza", detail="Zaragoza, Aragón, España",
+                    lat=41.65, lon=-0.88, kind="locality",
+                    source=SourceRef(name="Photon", kind="demo"),
+                )
+            ],
+            coverage="partial",
+            failed_zones=["canarias"],
+        )
+
+    monkeypatch.setattr(photon_module.PhotonGeocoder, "search", fake_search)
+    with TestClient(make_app()) as client:
+        res = client.get("/api/v1/geocode", params={"q": "Zaragoza"})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["meta"]["coverage"] == "partial"
+    assert body["meta"]["failedZones"] == ["canarias"]
+    assert body["data"][0]["name"] == "Zaragoza"
+
+
+def test_geocode_empty_legitimate_response(monkeypatch):
+    from nomecontroles_api.adapters import photon as photon_module
+    from nomecontroles_api.adapters.photon import GeocodeSearchResult
+
+    def fake_search(self, query, limit=5):
+        return GeocodeSearchResult(places=[], coverage="complete", failed_zones=[])
+
+    monkeypatch.setattr(photon_module.PhotonGeocoder, "search", fake_search)
+    with TestClient(make_app()) as client:
+        res = client.get("/api/v1/geocode", params={"q": "asdfghjklqwerty"})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["data"] == []
+    assert body["meta"]["coverage"] == "complete"
 
 
 def test_routes_success_shape(monkeypatch):

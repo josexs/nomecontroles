@@ -103,11 +103,13 @@ def test_search_merges_both_boxes_and_dedupes(monkeypatch):
         return _photon_payload(("Duplicada",))
 
     monkeypatch.setattr(PhotonGeocoder, "_fetch_box", fake_fetch)
-    places = adapter.search("Duplicada", limit=5)
+    result = adapter.search("Duplicada", limit=5)
     # Both bias boxes queried; same place id deduped to one.
     assert len(seen_bboxes) == 2
-    assert len(places) == 1
-    assert places[0].name == "Duplicada"
+    assert len(result.places) == 1
+    assert result.places[0].name == "Duplicada"
+    assert result.coverage == "complete"
+    assert result.failed_zones == []
 
 
 def test_second_box_queried_even_when_first_fills_quota(monkeypatch):
@@ -123,15 +125,17 @@ def test_second_box_queried_even_when_first_fills_quota(monkeypatch):
         return _photon_payload((f"Lugar-{tag}-1", f"Lugar-{tag}-2"), id_base=base)
 
     monkeypatch.setattr(PhotonGeocoder, "_fetch_box", fake_fetch)
-    places = adapter.search("Lugar", limit=3)
+    result = adapter.search("Lugar", limit=3)
     # The Canary box is consulted even though the peninsula box alone
     # would fill the quota; results are cut to the requested limit.
     assert calls == ["pen", "can"]
-    assert [p.name for p in places] == ["Lugar-pen-1", "Lugar-pen-2", "Lugar-can-1"]
+    assert [p.name for p in result.places] == ["Lugar-pen-1", "Lugar-pen-2", "Lugar-can-1"]
+    assert result.coverage == "complete"
 
 
-def test_search_fails_when_any_box_fails(monkeypatch):
-    """A partial zone failure is a controlled error, never silent partial data."""
+
+def test_search_fails_when_all_boxes_fail(monkeypatch):
+    """Total provider failure (all zones) is a controlled error, not fake coverage."""
     from nomecontroles_api.adapters.photon import PhotonGeocoder
 
     adapter = PhotonGeocoder(base_url="https://example.test")
@@ -144,7 +148,7 @@ def test_search_fails_when_any_box_fails(monkeypatch):
         adapter.search("Zaragoza")
 
 
-def test_first_box_fails_second_ok_still_errors(monkeypatch):
+def test_first_box_fails_second_ok_returns_partial(monkeypatch):
     from nomecontroles_api.adapters.photon import PhotonGeocoder
 
     adapter = PhotonGeocoder(base_url="https://example.test")
@@ -155,11 +159,13 @@ def test_first_box_fails_second_ok_still_errors(monkeypatch):
         return _photon_payload(("Tenerife",))
 
     monkeypatch.setattr(PhotonGeocoder, "_fetch_box", flaky)
-    with pytest.raises(RuntimeError):
-        adapter.search("Tenerife")
+    result = adapter.search("Tenerife")
+    assert [p.name for p in result.places] == ["Tenerife"]
+    assert result.coverage == "partial"
+    assert result.failed_zones == ["peninsula_baleares"]
 
 
-def test_first_ok_second_fails_still_errors(monkeypatch):
+def test_first_ok_second_fails_returns_partial(monkeypatch):
     from nomecontroles_api.adapters.photon import PhotonGeocoder
 
     adapter = PhotonGeocoder(base_url="https://example.test")
@@ -170,8 +176,10 @@ def test_first_ok_second_fails_still_errors(monkeypatch):
         return _photon_payload(("Zaragoza",))
 
     monkeypatch.setattr(PhotonGeocoder, "_fetch_box", flaky)
-    with pytest.raises(RuntimeError):
-        adapter.search("Zaragoza")
+    result = adapter.search("Zaragoza")
+    assert [p.name for p in result.places] == ["Zaragoza"]
+    assert result.coverage == "partial"
+    assert result.failed_zones == ["canarias"]
 
 
 def test_osrm_parse_sample():

@@ -25,6 +25,8 @@ import { describeSourceFreshness, overallFreshness } from "@/lib/freshness";
 import type { Incident, SpeedControl, Camera as CameraType } from "@/types/traffic";
 import type { SourceStatus, DataMode } from "@/lib/api";
 import { HomeHeroMapClient } from "@/features/dashboard/home-hero-map-client";
+import { formatDateTime } from "@/lib/date";
+import { BackendRecovery } from "@/components/system/backend-recovery";
 
 interface DashboardViewProps {
   incidents: Incident[];
@@ -44,13 +46,12 @@ interface DashboardViewProps {
   camerasTotal: number | null;
   camerasMode: DataMode;
   camerasError?: string;
+  /** True when SSR detected a transient backend cold-start/timeout. */
+  waking?: boolean;
 }
 
 function formatDate(value: string | null | undefined): string {
-  if (!value) return "—";
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return value;
-  return d.toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" });
+  return formatDateTime(value);
 }
 
 function freshnessLabel(status: SourceStatus | undefined): { label: string; tone: string } {
@@ -70,7 +71,7 @@ function SourcePill({ name, label, tone }: { name: string; label: string; tone: 
   );
 }
 
-export function DashboardView({ incidents, total, activeTotal, severityTotals, mode, sourceStatus, error, isEmpty, controls, controlsTotal, controlsMode, controlsError, controlsPartial, cameras, camerasTotal, camerasMode, camerasError }: DashboardViewProps) {
+export function DashboardView({ incidents, total, activeTotal, severityTotals, mode, sourceStatus, error, isEmpty, controls, controlsTotal, controlsMode, controlsError, controlsPartial, cameras, camerasTotal, camerasMode, camerasError, waking }: DashboardViewProps) {
   const incidentsLive = mode === "live";
   const primarySource = sourceStatus.find((s) => s.sourceKey === "dgt_incidents_v37") ?? sourceStatus[0];
   const camerasSource = sourceStatus.find((s) => s.sourceKey === "dgt_cameras_v37");
@@ -104,6 +105,7 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
 
   return (
     <div className="relative overflow-x-clip">
+      <BackendRecovery enabled={!!waking} />
       {/* ambient background */}
       <div className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[900px] overflow-hidden">
         <div className="absolute -left-40 top-[-120px] h-[520px] w-[520px] rounded-full bg-brand/[0.12] blur-[120px]" />

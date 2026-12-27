@@ -31,6 +31,8 @@ from nomecontroles_api.api.schemas import (
     IncidentOut,
     IngestionRunOut,
     Meta,
+    GeocodeEnvelope,
+    GeocodeMeta,
     PlaceOut,
     RouteOut,
     SpeedControlOut,
@@ -1001,11 +1003,11 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         item.freshness = compute_freshness(last_success_at=item.observedAt, stale_after_seconds=stale_after, now=now)
         return Envelope(data=speed_control_to_out(item), meta=Meta(generatedAt=now))
 
-    @app.get("/api/v1/geocode", response_model=Envelope[list[PlaceOut]], tags=["routing"])
+    @app.get("/api/v1/geocode", response_model=GeocodeEnvelope, tags=["routing"])
     def geocode(
         q: str = Query(min_length=1, max_length=200, description="Place name to search (Spain-biased)"),
         limit: int = Query(default=5, ge=1, le=10),
-    ) -> Envelope[list[PlaceOut]]:
+    ) -> GeocodeEnvelope:
         from nomecontroles_api.adapters.photon import PhotonGeocoder
 
         geocoder = PhotonGeocoder(
@@ -1013,12 +1015,15 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
             timeout_seconds=app_settings.routing_photon_timeout_seconds,
         )
         try:
-            places = geocoder.search(q, limit=limit)
+            result = geocoder.search(q, limit=limit)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"Geocoder unavailable: {_safe_error(exc)}")
-        return Envelope(data=[place_to_out(p) for p in places], meta=Meta(generatedAt=_now()))
+        return GeocodeEnvelope(
+            data=[place_to_out(p) for p in result.places],
+            meta=GeocodeMeta(generatedAt=_now(), coverage=result.coverage, failedZones=result.failed_zones or None),
+        )
 
     @app.get("/api/v1/routes", response_model=Envelope[RouteOut], tags=["routing"])
     def get_route(

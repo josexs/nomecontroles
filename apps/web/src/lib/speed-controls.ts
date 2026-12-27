@@ -2,6 +2,18 @@ import { getSpeedControls, getSourceStatus, type SpeedControlsQuery, type SpeedC
 import { formatKilometerPoint } from "@/lib/utils";
 import type { SpeedControl } from "@/types/traffic";
 
+export interface PossibleDuplicateGroup {
+  key: string;
+  ids: string[];
+  count: number;
+}
+
+export interface PossibleDuplicatesSummary {
+  groups: number;
+  records: number;
+  byId: Record<string, { key: string; groupSize: number }>;
+}
+
 export interface SpeedControlsViewData {
   controls: SpeedControl[];
   total: number;
@@ -18,6 +30,9 @@ export interface SpeedControlsViewData {
    * on fully loaded catalogues.
    */
   isPartial: boolean;
+  possibleDuplicates?: PossibleDuplicatesSummary;
+  timedOut?: boolean;
+  transient?: boolean;
 }
 
 export interface SpeedControlStatusViewData {
@@ -35,6 +50,81 @@ export function normalizeLiveSpeedControl(item: SpeedControl): SpeedControl {
     ...item,
     province: item.province ?? null,
   };
+}
+
+function normalizeKeyText(value: string | null | undefined): string {
+  return (value ?? "")
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function hasCoords(control: SpeedControl): boolean {
+  const rec = control as unknown as Record<string, unknown>;
+  const latRaw = rec.lat;
+  const lonRaw = rec.lon;
+  if (typeof latRaw === "number" && typeof lonRaw === "number" && Number.isFinite(latRaw) && Number.isFinite(lonRaw)) {
+    if (latRaw >= -90 && latRaw <= 90 && lonRaw >= -180 && lonRaw <= 180) return true;
+  }
+  const geom = rec.geometry as { type?: unknown; coordinates?: unknown } | undefined;
+  const coords = geom?.coordinates;
+  const isValidPair = (pair: unknown): boolean => {
+    if (!Array.isArray(pair) || pair.length < 2) return false;
+    const lon = Number(pair[0]);
+    const lat = Number(pair[1]);
+    return Number.isFinite(lon) && Number.isFinite(lat) && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180;
+  };
+  if (geom?.type === "Point") {
+    return isValidPair(coords);
+  }
+  if (geom?.type === "LineString") {
+    if (!Array.isArray(coords) || coords.length < 2) return false;
+    return coords.some((pair) => isValidPair(pair));
+  }
+  // Fallback defensivo para geometrías sin type pero con forma reconocible.
+  if (Array.isArray(coords) && coords.length >= 2 && typeof coords[0] === "number" && typeof coords[1] === "number") {
+    return isValidPair(coords);
+  }
+  if (Array.isArray(coords) && coords.length >= 1 && Array.isArray(coords[0])) {
+    return coords.some((pair) => isValidPair(pair));
+  }
+  return false;
+}
+
+function speedControlDuplicateGroupKey(control: SpeedControl): string | null {
+  // Solo candidatos sin coordenadas. Con coords no hay señal textual suficiente.
+  if (hasCoords(control)) return null;
+  const road = normalizeKeyText(control.road);
+  const name = normalizeKeyText(control.name);
+  const kind = normalizeKeyText(control.kind);
+  const source = normalizeKeyText(control.source?.name ?? "");
+  return ["no-coords", source, kind, road, name].join("|");
+}
+
+export function detectPossibleSpeedControlDuplicates(items: SpeedControl[]): PossibleDuplicatesSummary {
+  const groups = new Map<string, string[]>();
+  for (const item of items) {
+    const key = speedControlDuplicateGroupKey(item);
+    if (!key) continue;
+    const recId = item as unknown as Record<string, unknown>;
+    const stableId = (typeof recId.id === "string" && recId.id) || (typeof recId.sourceId === "string" && recId.sourceId) || "";
+    if (!stableId) continue;
+    const arr = groups.get(key) ?? [];
+    if (!arr.includes(stableId)) arr.push(stableId);
+    groups.set(key, arr);
+  }
+  const byId: Record<string, { key: string; groupSize: number }> = {};
+  let groupCount = 0;
+  let recordCount = 0;
+  for (const [key, ids] of groups.entries()) {
+    if (ids.length < 2) continue;
+    groupCount += 1;
+    recordCount += ids.length;
+    for (const id of ids) byId[id] = { key, groupSize: ids.length };
+  }
+  return { groups: groupCount, records: recordCount, byId };
 }
 
 /**
@@ -111,11 +201,14 @@ export async function loadSpeedControls(query: SpeedControlsQuery = {}, options:
       isDemoFallback: true,
       isEmpty: true,
       isPartial: false,
+      timedOut: result.timedOut,
+      transient: result.transient,
     };
   }
 
+  const controls = result.items.map(normalizeLiveSpeedControl);
   return {
-    controls: result.items.map(normalizeLiveSpeedControl),
+    controls,
     total: result.total,
     limit: result.limit,
     offset: result.offset,
@@ -123,6 +216,7 @@ export async function loadSpeedControls(query: SpeedControlsQuery = {}, options:
     isDemoFallback: false,
     isEmpty: result.items.length === 0,
     isPartial: false,
+    possibleDuplicates: detectPossibleSpeedControlDuplicates(controls),
   };
 }
 
@@ -196,6 +290,8 @@ export async function loadAllSpeedControls(maxItems = 2000, signal?: AbortSignal
       isEmpty: true,
       isPartial: false,
       isTruncated: false,
+      timedOut: first.timedOut,
+      transient: first.transient,
     };
   }
 
@@ -217,17 +313,21 @@ export async function loadAllSpeedControls(maxItems = 2000, signal?: AbortSignal
     );
     for (const next of pages) {
       if (next.mode !== "live") {
+        const controls = items.map(normalizeLiveSpeedControl);
         return {
-          controls: items.map(normalizeLiveSpeedControl),
+          controls,
           total,
-          limit: items.length,
+          limit: controls.length,
           offset: 0,
           mode: "live",
           apiError: next.error ?? "La carga paginada se interrumpió.",
           isDemoFallback: false,
-          isEmpty: items.length === 0,
+          isEmpty: controls.length === 0,
           isPartial: true,
           isTruncated: true,
+          possibleDuplicates: detectPossibleSpeedControlDuplicates(controls),
+          timedOut: next.timedOut,
+          transient: next.transient,
         };
       }
       if (next.items.length === 0) {
@@ -239,19 +339,18 @@ export async function loadAllSpeedControls(maxItems = 2000, signal?: AbortSignal
     if (!done && budgetExhausted()) { budgetStopped = true; break; }
   }
 
-  const truncated = items.length < total || budgetStopped;
-  return {
-    controls: items.map(normalizeLiveSpeedControl),
+  const controls = items.map(normalizeLiveSpeedControl);  return {
+    controls,
     total,
-    limit: items.length,
+    limit: controls.length,
     offset: 0,
     mode: "live",
     isDemoFallback: false,
-    isEmpty: items.length === 0,
+    isEmpty: controls.length === 0,
     isPartial: budgetStopped,
-    isTruncated: truncated,
-    ...(budgetStopped ? { apiError: "Presupuesto de carga agotado: se muestran resultados parciales." } : {}),
-  };
+    isTruncated: items.length < total || budgetStopped,
+    possibleDuplicates: detectPossibleSpeedControlDuplicates(controls),
+    ...(budgetStopped ? { apiError: "Presupuesto de carga agotado: se muestran resultados parciales." } : {}),  };
 }
 
 /** Human label for a device kind (matches the DGT device-set semantics). */

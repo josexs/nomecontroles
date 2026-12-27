@@ -71,6 +71,8 @@ export default async function CamerasPage({ searchParams }: PageProps) {
       view={params.vista ?? "grid"}
       cameras={data.cameras}
       total={data.total}
+      loadedCount={data.cameras.length}
+      possibleDuplicateRecords={data.possibleDuplicates?.records ?? 0}
       mode={data.mode}
       error={data.apiError || statusData.apiError}
       sourceStatus={statusData.sources}

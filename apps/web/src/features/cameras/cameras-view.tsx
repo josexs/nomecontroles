@@ -25,6 +25,8 @@ type CamerasViewProps = {
   view: string;
   cameras: CameraType[];
   total: number;
+  loadedCount?: number;
+  possibleDuplicateRecords?: number;
   mode: DataMode;
   error?: string;
   sourceStatus: SourceStatus[];
@@ -49,7 +51,7 @@ function formatClock(value: string | null | undefined): string {
   if (!value) return "—";
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return `${d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: "Europe/Madrid" })} (Madrid)`;
 }
 
 function statusLabel(status: CameraImageStatus | undefined): string {
@@ -67,7 +69,7 @@ function statusLabel(status: CameraImageStatus | undefined): string {
   }
 }
 
-export function CamerasView({ query, road, province = "", status, zone = "", favoritesOnly = false, selectedId, view, cameras, total, mode, error, sourceStatus }: CamerasViewProps) {
+export function CamerasView({ query, road, province = "", status, zone = "", favoritesOnly = false, selectedId, view, cameras, total, mode, error, sourceStatus, possibleDuplicateRecords = 0 }: CamerasViewProps) {
   const isDemo = mode === "demo-fallback";
   const primarySource = sourceStatus.find((s) => s.sourceKey === "dgt_cameras_v37") ?? sourceStatus[0];
   const sourceFreshness = describeSourceFreshness(primarySource?.freshness);
@@ -344,6 +346,15 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
       </section>
 
       {/* STATUS BANNERS */}
+      {possibleDuplicateRecords > 0 && !isDemo && (
+        <div className="flex items-start gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm text-text-secondary" role="status">
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-information" aria-hidden="true" />
+          <span>
+            Se han detectado {possibleDuplicateRecords} registros candidatos a posible duplicado (misma carretera y etiqueta, sin coordenadas, con identificadores distintos). No se han eliminado.
+          </span>
+        </div>
+      )}
+
       {isDemo ? (
         <div className="flex items-start gap-3 rounded-2xl border border-warning/20 bg-warning/[0.06] px-4 py-3.5 text-sm text-text-secondary" role="status">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />

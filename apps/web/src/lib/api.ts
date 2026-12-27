@@ -55,6 +55,8 @@ export interface IncidentsResult {
   error?: string;
   /** True when the request failed due to our own timeout (transient/cold-start candidate). */
   timedOut?: boolean;
+  /** True when failure is transient/recoverable (timeout, network, 502/503/504). */
+  transient?: boolean;
 }
 
 export interface StatusResult {
@@ -63,6 +65,8 @@ export interface StatusResult {
   error?: string;
   /** True when the request failed due to our own timeout (transient/cold-start candidate). */
   timedOut?: boolean;
+  /** True when failure is transient/recoverable (timeout, network, 502/503/504). */
+  transient?: boolean;
 }
 
 const DEFAULT_API_BASE = "http://localhost:8000";
@@ -97,6 +101,20 @@ export async function withTransientTimeoutRetry<T extends { timedOut?: boolean; 
     result = await fn();
   }
   return result;
+}
+
+export function isTransientApiError(err: unknown): boolean {
+  if (isAbortError(err)) return true;
+  if (err instanceof ApiHttpError) return err.status === 502 || err.status === 503 || err.status === 504;
+  // Network/connection errors (TypeError from fetch, etc.). Only treat as transient
+  // when the message looks like a network/fetch failure; programming TypeErrors
+  // (e.g. "Cannot read properties of null") must not be misclassified.
+  if (err instanceof TypeError) {
+    const m = err.message.toLowerCase();
+    return m.includes("fetch") || m.includes("network") || m.includes("load") || m.includes("failed") || m.includes("abort") || m.includes("econn") || m.includes("timeout");
+  }
+  const msg = err instanceof Error ? err.message.toLowerCase() : "";
+  return msg.includes("network") || msg.includes("fetch") || msg.includes("econn") || msg.includes("timeout") || msg.includes("abort") || msg.includes("aborted");
 }
 
 function getApiBaseUrl(): string {
@@ -183,6 +201,7 @@ export async function getIncidents(query: IncidentsQuery = {}): Promise<Incident
       mode: "demo-fallback",
       error: err instanceof Error ? err.message : "No se pudo conectar con la API",
       timedOut,
+      transient: isTransientApiError(err),
     };
   }
 }
@@ -225,6 +244,7 @@ export async function getSourceStatus(signal?: AbortSignal, timeoutMs = 4000): P
       mode: "demo-fallback",
       error: err instanceof Error ? err.message : "No se pudo conectar con la API",
       timedOut,
+      transient: isTransientApiError(err),
     };
   }
 }
@@ -250,6 +270,8 @@ export interface CamerasResult {
   error?: string;
   /** True when the request failed due to our own timeout (transient/cold-start candidate). */
   timedOut?: boolean;
+  /** True when failure is transient/recoverable (timeout, network, 502/503/504). */
+  transient?: boolean;
 }
 
 export async function getCameras(query: CamerasQuery = {}): Promise<CamerasResult> {
@@ -282,6 +304,7 @@ export async function getCameras(query: CamerasQuery = {}): Promise<CamerasResul
       mode: "demo-fallback",
       error: err instanceof Error ? err.message : "No se pudo conectar con la API",
       timedOut,
+      transient: isTransientApiError(err),
     };
   }
 }
@@ -335,6 +358,8 @@ export interface SpeedControlsResult {
   error?: string;
   /** True when the request failed due to our own timeout (transient/cold-start candidate). */
   timedOut?: boolean;
+  /** True when failure is transient/recoverable (timeout, network, 502/503/504). */
+  transient?: boolean;
 }
 
 export async function getSpeedControls(query: SpeedControlsQuery = {}): Promise<SpeedControlsResult> {
@@ -368,6 +393,7 @@ export async function getSpeedControls(query: SpeedControlsQuery = {}): Promise<
       mode: "demo-fallback",
       error: err instanceof Error ? err.message : "No se pudo conectar con la API",
       timedOut,
+      transient: isTransientApiError(err),
     };
   }
 }

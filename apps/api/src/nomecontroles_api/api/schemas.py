@@ -265,6 +265,16 @@ class PlaceOut(BaseModel):
     source: dict[str, Any]
 
 
+class GeocodeMeta(Meta):
+    coverage: Optional[str] = None
+    failedZones: Optional[list[str]] = None
+
+
+class GeocodeEnvelope(BaseModel):
+    data: list[PlaceOut]
+    meta: GeocodeMeta
+
+
 def place_to_out(place: Place) -> PlaceOut:
     return PlaceOut(
         id=place.id,
