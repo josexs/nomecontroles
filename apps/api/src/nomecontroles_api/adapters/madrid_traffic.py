@@ -184,7 +184,11 @@ class MadridTrafficAdapter:
     """Fetch and normalize Madrid municipal traffic intensity (PM) feed.
 
     Source: datos.madrid.es dataset 202087-0-trafico-intensidad (XML).
-    The feed is a snapshot with a global fecha_hora and ~4900 <pm> points.
+    The catalog URL redirects (same host) to the download endpoint, which in
+    turn redirects to the final file host informo.madrid.es
+    (/informo/tmadrid/pm.xml). Both exact hosts are allowlisted; every
+    redirect hop is re-validated. The feed is a snapshot with a global
+    fecha_hora and ~4900 <pm> points.
     Coordinates st_x/st_y are projected meters (configured CRS, default
     EPSG:25830 ETRS89/UTM30N) and are converted to WGS84 for geometry.
     """
@@ -192,19 +196,28 @@ class MadridTrafficAdapter:
     def __init__(
         self,
         url: str = DEFAULT_FEED_URL,
-        timeout_seconds: float = 20.0,
+        timeout_seconds: float = 60.0,
         max_bytes: int = 10 * 1024 * 1024,
         source_crs: str = "EPSG:25830",
         min_records: int = 1,
     ):
+        # Bounded timeout (Fase 23.1): reject zero/negative/<5s/>120s and
+        # non-finite/non-numeric values so no caller can disable fetch timing.
+        if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float)):
+            raise ValueError("Madrid traffic timeout_seconds must be a number between 5 and 120")
+        if not math.isfinite(float(timeout_seconds)) or not (5.0 <= float(timeout_seconds) <= 120.0):
+            raise ValueError("Madrid traffic timeout_seconds must be between 5 and 120 seconds")
         self.url = url
-        self.timeout_seconds = timeout_seconds
+        self.timeout_seconds = float(timeout_seconds)
         self.max_bytes = max_bytes
         self.source_crs = source_crs
         self.min_records = max(1, min_records)
         self.source = SourceRef(name=SOURCE_NAME, kind="official", url=SOURCE_URL)
 
-    _ALLOWED_HOSTS = {"datos.madrid.es"}
+    # Exact hosts only. datos.madrid.es serves the catalog/download redirects;
+    # informo.madrid.es serves the final pm.xml file. Lookalike subdomains,
+    # bare IPs (incl. private/loopback), and any other host are rejected.
+    _ALLOWED_HOSTS = {"datos.madrid.es", "informo.madrid.es"}
 
     def _validate_fetch_url(self, url: str) -> str:
         parsed = urlparse(url)
