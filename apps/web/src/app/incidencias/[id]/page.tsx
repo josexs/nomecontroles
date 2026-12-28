@@ -167,7 +167,6 @@ export default async function IncidentDetailPage({ params }: PageProps) {
           {incident.resolvedAt ? <Field label="Resuelta" value={formatDate(incident.resolvedAt)} /> : null}
           <Field label="Fuente" value={formatSourceName(incident.source?.name)} />
           <Field label="Severidad (fuente)" value={formatSeverity(String(incident.severity))} />
-          <Field label="ID fuente" value={incident.id} />
           <Field label="Coordenadas aproximadas" value={coords ? `${coords[1]?.toLocaleString("es-ES", { maximumFractionDigits: 4 })}, ${coords[0]?.toLocaleString("es-ES", { maximumFractionDigits: 4 })}` : "No disponible"} />
         </dl>
         <div className="border-t border-white/[0.06] px-4 py-3 sm:px-5">

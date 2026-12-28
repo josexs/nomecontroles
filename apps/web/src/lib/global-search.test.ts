@@ -6,6 +6,7 @@ import {
   resultMapHref,
   mergeSearchResults,
   searchAll,
+  canonicalRoadQuery,
 } from "./global-search";
 import type { GlobalSearchResults } from "./global-search";
 
@@ -65,8 +66,27 @@ describe("searchAll", () => {
     expect(res.incidents.items.map((i) => i.id)).toEqual(["i1"]);
     expect(res.cameras.items.map((i) => i.id)).toEqual(["c1", "c2"]);
     expect(res.speedControls.items.map((i) => i.id)).toEqual(["s1"]);
-    for (const url of calls) expect(url).toContain("q=A-6");
+    for (const url of calls) expect(url).toContain("road=A-6");
     expect(new Set(calls.map((u) => u.split("?")[0])).size).toBe(3);
+  });
+
+  it("uses exact road filters for road-shaped searches and free text otherwise", async () => {
+    const calls: string[] = [];
+    global.fetch = vi.fn().mockImplementation((input: unknown) => {
+      calls.push(String(input));
+      return Promise.resolve(okJson([], 0));
+    }) as unknown as typeof fetch;
+
+    expect(canonicalRoadQuery("a6")).toBe("A-6");
+    expect(canonicalRoadQuery("AP-7")).toBe("AP-7");
+  expect(canonicalRoadQuery("n 340")).toBe("N-340");
+    expect(canonicalRoadQuery("Móstoles")).toBeNull();
+
+    await searchAll("a6");
+    expect(calls.every((url) => url.includes("road=A-6"))).toBe(true);
+    calls.length = 0;
+    await searchAll("Móstoles");
+    expect(calls.every((url) => url.includes("q=M%C3%B3stoles"))).toBe(true);
   });
 
   it("keeps available categories when one fails (partial availability)", async () => {

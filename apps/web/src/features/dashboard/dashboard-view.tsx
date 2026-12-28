@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { Panel, PanelHeader, EmptyState } from "@/components/ui/panel";
 import { SeverityBadge } from "@/components/ui/status";
-import { cn, formatCategory, formatKilometerText, formatSeverity, humanizeIncidentDescription } from "@/lib/utils";
+import { cn, formatCategory, formatKilometerText, formatSeverity, humanizeIncidentDescription, userFacingServiceError } from "@/lib/utils";
 import { SPEED_CONTROLS_SOURCE_KEY } from "@/lib/speed-controls";
 import { canPresentSourceDataAsCurrent, describeSourceFreshness, overallFreshness } from "@/lib/freshness";
 import type { Incident, SpeedControl, Camera as CameraType } from "@/types/traffic";
@@ -172,7 +172,7 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
                 <p className={cn("mt-2 font-display text-3xl font-semibold tracking-tight", (activeTotal ?? 0) > 0 ? "text-text-primary" : "text-success")}>
                   {incidentsCurrent && activeTotal !== null ? activeTotal : "—"}
                 </p>
-                <p className="mt-1 text-xs text-text-secondary">{incidentsCurrent ? `${total} en catálogo` : "Esperando lectura actualizada"}</p>
+                <p className="mt-1 text-xs text-text-secondary">{incidentsCurrent ? `${total} registros publicados` : "Esperando lectura actualizada"}</p>
               </div>
               <div>
                 <p className="text-[11px] uppercase tracking-[0.16em] text-text-secondary">Vías afectadas</p>
@@ -182,12 +182,12 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
               <div>
                 <p className="text-[11px] uppercase tracking-[0.16em] text-text-secondary">Cámaras DGT</p>
                 <p className="mt-2 font-display text-3xl font-semibold tracking-tight text-text-primary">{camerasLive && camerasTotal !== null ? camerasTotal : "—"}</p>
-                <p className="mt-1 text-xs text-text-secondary">{camerasLive ? "Catálogo oficial" : (camerasError || "Fuente no disponible")}</p>
+                <p className="mt-1 text-xs text-text-secondary">{camerasLive ? "Catálogo oficial" : userFacingServiceError(camerasError, "Fuente no disponible temporalmente")}</p>
               </div>
               <div>
                 <p className="text-[11px] uppercase tracking-[0.16em] text-text-secondary">Radares y tramos</p>
                 <p className="mt-2 font-display text-3xl font-semibold tracking-tight text-text-primary">{controlsLive ? controlsTotal : "—"}</p>
-                <p className="mt-1 text-xs text-text-secondary">{!controlsLive ? (controlsError || "Fuente no disponible") : controlsPartial ? `${controls.length} de ${controlsTotal} cargados` : "Publicados por DGT"}</p>
+                <p className="mt-1 text-xs text-text-secondary">{!controlsLive ? userFacingServiceError(controlsError, "Fuente no disponible temporalmente") : controlsPartial ? `${controls.length} de ${controlsTotal} cargados` : "Publicados por DGT"}</p>
               </div>
             </div>
           </div>
@@ -276,7 +276,7 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
 
             <div className="grid gap-4 sm:grid-cols-2 lg:col-span-7">
               {[
-                { href: "/incidencias", icon: AlertTriangle, title: "Incidencias", desc: "Listado filtrable por carretera, provincia, severidad y estado.", meta: incidentsCurrent ? `${total} en catálogo` : "Esperando lectura actualizada", color: "text-critical bg-critical/10 ring-critical/20" },
+                { href: "/incidencias", icon: AlertTriangle, title: "Incidencias", desc: "Listado filtrable por carretera, provincia, severidad y estado.", meta: incidentsCurrent ? `${total} registros publicados` : "Esperando lectura actualizada", color: "text-critical bg-critical/10 ring-critical/20" },
                 { href: "/camaras", icon: Camera, title: "Cámaras DGT", desc: "Catálogo visual con acceso a la imagen oficial y ubicación.", meta: camerasLive && camerasTotal !== null ? `${camerasTotal} cámaras` : "Datos no disponibles", color: "text-information bg-information/10 ring-information/20" },
                 { href: "/controles", icon: Radar, title: "Radares y tramos", desc: "Radares fijos y tramos de velocidad media publicados por DGT.", meta: controlsLive ? `${controlsTotal} publicados` : "Datos no disponibles", color: "text-brand bg-brand/10 ring-brand/20" },
                 { href: "/rutas", icon: Route, title: "Planificador de ruta", desc: "Contexto de tráfico sobre tu trayecto antes de salir.", meta: "Abrir planificador", color: "text-success bg-success/10 ring-success/20" },
@@ -307,7 +307,7 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
                   Incidencias recientes
                 </h2>
                 <p className="mt-2 text-sm text-text-secondary">
-                  {!incidentsCurrent ? "Esperando una lectura actualizada de incidencias." : `${visibleIncidents.length} mostradas · ${total} en catálogo.`}
+                  {!incidentsCurrent ? "Esperando una lectura actualizada de incidencias." : `${visibleIncidents.length} mostradas · ${total} registros publicados por DGT. Mapa y estadísticas consolidan registros repetidos de una misma situación.`}
                 </p>
               </div>
               <Link href="/incidencias" className="hidden items-center gap-1.5 text-sm font-medium text-brand hover:text-brand-soft sm:inline-flex">

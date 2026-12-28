@@ -64,6 +64,13 @@ function rankItems<T extends { road?: string | null; title?: string | null; name
   });
 }
 
+/** Canonical road identifier for road-shaped searches (A6 and A-6 both mean A-6). */
+export function canonicalRoadQuery(query: string): string | null {
+  const match = query.trim().match(/^([a-z]{1,3})[-\s]?(\d{1,4}[a-z]?)$/i);
+  if (!match) return null;
+  return `${match[1].toUpperCase()}-${match[2].toUpperCase()}`;
+}
+
 export async function searchAll(
   query: string,
   signal?: AbortSignal,
@@ -71,16 +78,18 @@ export async function searchAll(
   offset = 0,
 ): Promise<GlobalSearchResults> {
   const q = query.trim();
+  const road = canonicalRoadQuery(q);
+  const catalogQuery = road ? { road } : { q };
   signal?.throwIfAborted();
   const [incidents, cameras, speedControls] = await Promise.all([
-    getIncidents({ q, limit: limitPerCategory, offset, signal }).then((r) => {
+    getIncidents({ ...catalogQuery, limit: limitPerCategory, offset, signal }).then((r) => {
       const items = rankItems(dedupeDgtIncidentRecords(r.items), q);
       return { items, total: offset === 0 && r.items.length >= r.total ? items.length : r.total, mode: r.mode, error: r.error, hasMore: offset + r.items.length < r.total } as CategoryResult<Incident>;
     }),
-    getCameras({ q, limit: limitPerCategory, offset, signal }).then(
+    getCameras({ ...catalogQuery, limit: limitPerCategory, offset, signal }).then(
       (r) => ({ items: rankItems(dedupeById(r.items), q), total: offset === 0 && r.items.length >= r.total ? dedupeById(r.items).length : r.total, mode: r.mode, error: r.error, hasMore: offset + r.items.length < r.total }) as CategoryResult<Camera>,
     ),
-    getSpeedControls({ q, limit: limitPerCategory, offset, signal }).then((r) => {
+    getSpeedControls({ ...catalogQuery, limit: limitPerCategory, offset, signal }).then((r) => {
       const items = rankItems(dedupePublishedSpeedControls(r.items), q);
       return { items, total: offset === 0 && r.items.length >= r.total ? items.length : r.total, mode: r.mode, error: r.error, hasMore: offset + r.items.length < r.total } as CategoryResult<SpeedControl>;
     }),

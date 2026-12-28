@@ -323,7 +323,7 @@ export function StatsView({ stats, generatedAt, sourceStatus, sourceStatusError,
             <KpiMain
               label="Incidencias vigentes"
               value={String(incidentsTotal)}
-              detail="Incidencias cargadas en la vista actual de incidencias. Foto del momento de consulta, no acumulado histórico."
+              detail="Incidencias únicas tras consolidar registros repetidos de una misma situación. Foto del momento de consulta, no acumulado histórico."
               icon={<AlertTriangle className="h-5 w-5" />}
               accent="bg-warning/20"
               available={incidentsAvailable}

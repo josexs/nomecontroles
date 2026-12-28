@@ -172,12 +172,19 @@ export function createCoordinator(
   };
 }
 
-async function defaultProbe(signal: AbortSignal): Promise<boolean> {
+export async function defaultProbe(signal: AbortSignal): Promise<boolean> {
   const url = getBackendHealthUrl();
   if (!url) return false;
   try {
     const res = await fetch(url, { signal, cache: "no-store", headers: { Accept: "application/json" } });
-    return res.ok;
+    if (!res.ok) return false;
+    // Health alone can turn green before the data endpoints answer. Treat the
+    // service as ready only when the incident catalog also responds, so the
+    // automatic refresh does not reload the same cold-start error.
+    const dataUrl = url.replace(/\/health$/, "/api/v1/incidents?limit=1");
+    if (dataUrl === url) return true;
+    const dataRes = await fetch(dataUrl, { signal, cache: "no-store", headers: { Accept: "application/json" } });
+    return dataRes.ok;
   } catch {
     return false;
   }

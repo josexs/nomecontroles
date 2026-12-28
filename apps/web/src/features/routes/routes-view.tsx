@@ -44,7 +44,7 @@ type CorridorData = {
   controls: CorridorCategory<SpeedControl>;
 };
 
-function PlaceField({
+export function PlaceField({
   label,
   text,
   onText,
@@ -64,9 +64,15 @@ function PlaceField({
   const [error, setError] = useState<string | null>(null);
   const [fallback, setFallback] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
+  const autoRetriesRef = useRef(0);
+  const lastQueryRef = useRef("");
 
   useEffect(() => {
     const q = debounced.trim();
+    if (lastQueryRef.current !== q) {
+      lastQueryRef.current = q;
+      autoRetriesRef.current = 0;
+    }
     if (q.length < 2) {
       setOptions([]);
       setSearching(false);
@@ -75,6 +81,12 @@ function PlaceField({
       return;
     }
     const ctrl = new AbortController();
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleAutoRetry = () => {
+      if (autoRetriesRef.current >= 2) return;
+      autoRetriesRef.current += 1;
+      retryTimer = setTimeout(() => setRetryKey((key) => key + 1), autoRetriesRef.current * 2000);
+    };
     setSearching(true);
     setError(null);
     getPlaces(q, ctrl.signal)
@@ -82,15 +94,26 @@ function PlaceField({
         setOptions(res.items);
         setSearching(false);
         setFallback(!!res.fallback);
-        if (res.error) setError("La búsqueda de localidades no respondió. Elige una sugerencia habitual o vuelve a intentarlo.");
+        if (res.error) {
+          setError(autoRetriesRef.current >= 2
+            ? "La búsqueda de localidades no respondió. Pulsa Reintentar o escribe otra localidad."
+            : "La búsqueda de localidades no respondió. Seguimos reintentando automáticamente; también puedes elegir una sugerencia habitual.");
+          scheduleAutoRetry();
+        }
       })
-      .catch((err) => {
+      .catch(() => {
         if (ctrl.signal.aborted) return;
-        setError("No se pudieron cargar las localidades. Elige una sugerencia habitual o vuelve a intentarlo.");
+        setError(autoRetriesRef.current >= 2
+          ? "No se pudieron cargar las localidades. Pulsa Reintentar o escribe otra localidad."
+          : "No se pudieron cargar las localidades. Seguimos reintentando automáticamente; también puedes elegir una sugerencia habitual.");
         setFallback(false);
         setSearching(false);
+        scheduleAutoRetry();
       });
-    return () => ctrl.abort();
+    return () => {
+      ctrl.abort();
+      if (retryTimer) clearTimeout(retryTimer);
+    };
   }, [debounced, retryKey]);
 
   const showList = open && !place && (searching || error || options.length > 0 || (debounced.trim().length >= 2 && !searching));
@@ -146,7 +169,10 @@ function PlaceField({
               <button
                 type="button"
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => setRetryKey((k) => k + 1)}
+                onClick={() => {
+                  autoRetriesRef.current = 0;
+                  setRetryKey((k) => k + 1);
+                }}
                 className="shrink-0 text-xs font-medium text-brand hover:text-brand-soft"
               >
                 Reintentar
@@ -191,6 +217,7 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
   const [originPlace, setOriginPlace] = useState<RoutePlace | null>(null);
   const [destPlace, setDestPlace] = useState<RoutePlace | null>(null);
   const [route, setRoute] = useState<RoutePath | null>(null);
+  const [routeEndpoints, setRouteEndpoints] = useState<{ origin: string; destination: string } | null>(null);
   const [calculating, setCalculating] = useState(false);
   const [routeError, setRouteError] = useState<string | null>(null);
   const [corridor, setCorridor] = useState<CorridorData | null>(null);
@@ -333,6 +360,7 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
       return;
     }
     setRoute(res.route);
+    setRouteEndpoints({ origin: originPlace.name, destination: destPlace.name });
     // Corridor context: real catalogues filtered spatially around the geometry.
     setCorridorLoading(true);
     try {
@@ -468,7 +496,7 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
                 <div>
                   <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-text-secondary">Trazado calculado</p>
                   <h2 className="mt-1 font-display text-xl font-semibold tracking-tight text-text-primary">
-                    {originPlace?.name} → {destPlace?.name}
+                    {routeEndpoints ? `${routeEndpoints.origin} → ${routeEndpoints.destination}` : "Ruta calculada"}
                   </h2>
                 </div>
                 <div className="flex items-center gap-4 text-sm">

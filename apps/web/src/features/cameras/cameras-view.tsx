@@ -77,7 +77,7 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
   const lastCorrect = formatFreshnessDate(primarySource?.lastSuccessAt);
   const { favoriteIds, isFavorite, toggleFavorite, hasLoaded: favoritesLoaded } = useCameraFavorites();
   const [favoriteCameras, setFavoriteCameras] = useState<CameraType[]>([]);
-  const [favoritesFetchLoading, setFavoritesFetchLoading] = useState(false);
+  const [favoritesFetchLoading, setFavoritesFetchLoading] = useState(favoritesOnly);
   const attemptedFavoriteIdsRef = useRef<Set<string>>(new Set());
   const catalog = useMemo(() => dedupeCameraRecords([...cameras, ...favoriteCameras]), [cameras, favoriteCameras]);
 
@@ -323,7 +323,7 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
   const d2ResultCount = catalog.filter((c) => c.imageAvailability != null).length;
   const d2AvailableCount = catalog.filter((c) => c.imageAvailability?.status === "available").length;
   const hasD2Data = d2ResultCount > 0;
-  const withImageCount = catalog.filter((c) => !!c.imageUrl).length;
+  const withImageCount = filtered.filter((c) => !!c.imageUrl).length;
   const hasFilters = !!(query || road || province || status || activeZone || favoritesOnly);
 
   return (
@@ -380,7 +380,7 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
             </div>
             <div className="rounded-2xl border border-white/[0.08] bg-black/20 p-4 backdrop-blur-sm">
               <p className="text-[10px] uppercase tracking-[0.16em] text-text-secondary">Con imagen</p>
-              <p className="mt-2 font-display text-3xl font-semibold tracking-tight text-brand">{isDemo ? "—" : withImageCount}</p>
+              <p className="mt-2 font-display text-3xl font-semibold tracking-tight text-brand">{isDemo || favoritesLoading ? "—" : withImageCount}</p>
               <p className="mt-1 text-[11px] text-text-secondary">URL oficial publicada</p>
             </div>
           </div>

@@ -36,7 +36,7 @@ export function BackendStatusBanner({ status, onRetry, onRefresh, canRetry = tru
         <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden="true" />
         <div className="min-w-0 flex-1">
           <p className="font-medium text-text-primary">Servicio de datos disponible</p>
-          <p className="mt-0.5 text-xs leading-relaxed">{message ?? "La conexión se ha restablecido. Actualiza los datos cuando quieras."}</p>
+          <p className="mt-0.5 text-xs leading-relaxed">{message ?? "La conexión se ha restablecido. Los datos se actualizan automáticamente."}</p>
         </div>
         {onRefresh && (
           <button type="button" onClick={onRefresh} className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium text-text-primary hover:bg-surface-raised">

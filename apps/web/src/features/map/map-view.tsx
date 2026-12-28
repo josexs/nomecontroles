@@ -835,7 +835,7 @@ export function MapView(initial: MapViewProps) {
       <div className="flex items-start gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm text-text-secondary">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-information" aria-hidden="true" />
         <span>
-          Incidencias: {isDemo ? "no disponibles" : `${viewportCounts.incidents} en vista (${filteredIncidents.length} cargadas de ${total} en catálogo)`}.
+          Incidencias: {isDemo ? "no disponibles" : `${viewportCounts.incidents} en vista (${filteredIncidents.length} cargadas de ${total} ${isTruncated ? "registros publicados" : "incidencias únicas consolidadas"})`}.
           {incidentsWithoutGeometry > 0 && (
             <> {incidentsWithoutGeometry} sin geometría solo en <Link href="/incidencias" className="font-medium text-brand hover:text-brand-soft">listado</Link>.</>
           )}

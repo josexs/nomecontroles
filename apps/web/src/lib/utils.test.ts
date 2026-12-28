@@ -13,6 +13,7 @@ import {
   humanizeIncidentDescription,
   filterValuesEqual,
   matchingFilterOption,
+  userFacingServiceError,
 } from "./utils";
 
 describe("safeDecodePathParam", () => {
@@ -145,6 +146,14 @@ describe("user-facing labels", () => {
   it("shows published speed limits or an explicit missing-value label", () => {
     expect(formatSpeedLimit(120)).toBe("120 km/h");
     expect(formatSpeedLimit(null)).toBe("Límite no publicado");
+  });
+});
+
+describe("userFacingServiceError", () => {
+  it("hides transport jargon and preserves product-copy errors", () => {
+    expect(userFacingServiceError("API error 502", "Servicio no disponible")).toBe("Servicio no disponible");
+    expect(userFacingServiceError("Failed to fetch", "Servicio no disponible")).toBe("Servicio no disponible");
+    expect(userFacingServiceError("Presupuesto de carga agotado", "Servicio no disponible")).toBe("Presupuesto de carga agotado");
   });
 });
 

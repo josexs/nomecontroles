@@ -28,7 +28,7 @@ vi.mock("@/data/demo", () => ({
 }));
 
 import { getCameras } from "./api";
-import { detectPossibleCameraDuplicates, loadAllCameras, loadCameras } from "./cameras";
+import { cameraPositionDetails, detectPossibleCameraDuplicates, loadAllCameras, loadCameras } from "./cameras";
 const mockedGetCameras = vi.mocked(getCameras);
 
 function liveCamera(id: string) {
@@ -50,6 +50,18 @@ function liveCamera(id: string) {
 }
 
 afterEach(() => vi.clearAllMocks());
+
+describe("cameraPositionDetails", () => {
+  it("uses the real DGT code to distinguish same-kilometre cameras", () => {
+    const camera = {
+      ...liveCamera("dgtcam:870"),
+      sourceId: "870",
+      kilometerPoint: 3.9,
+      direction: "both",
+    } as Camera;
+    expect(cameraPositionDetails(camera)).toEqual(["km 3,9", "Ambos sentidos", "Código DGT 870"]);
+  });
+});
 
 describe("loadCameras", () => {
   it("returns live cameras on success", async () => {

@@ -32,7 +32,8 @@ export function cameraPositionDetails(camera: Camera): string[] {
       ? formatCameraDirection(direction)
       : null,
   ].filter((value): value is string => Boolean(value));
-  if (details.length > 0) return details;
+  const sourceId = typeof camera.sourceId === "string" && camera.sourceId.trim() ? camera.sourceId.trim() : null;
+  if (details.length > 0) return sourceId ? [...details, `Código DGT ${sourceId}`] : details;
 
   const coordinates = camera.geometry?.type === "Point" ? camera.geometry.coordinates : null;
   if (Array.isArray(coordinates) && coordinates.length >= 2) {

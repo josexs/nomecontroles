@@ -487,6 +487,7 @@ describe("CamerasView favorites", () => {
     await act(async () => {});
     expect(screen.getByRole("link", { name: /Camara 1/ })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /Camara 2/ })).not.toBeInTheDocument();
+    expect(screen.getByText("Con imagen").nextElementSibling).toHaveTextContent("1");
     await act(async () => {
       fireEvent.click(screen.getAllByRole("button", { name: "Quitar Camara 1 de favoritas" })[0]);
     });
@@ -494,6 +495,7 @@ describe("CamerasView favorites", () => {
     expect(screen.queryByRole("link", { name: /Camara 1/ })).not.toBeInTheDocument();
     expect(screen.queryByText("Ficha de cámara")).not.toBeInTheDocument();
     expect(screen.getByText("No hay cámaras con esos filtros")).toBeInTheDocument();
+    expect(screen.getByText("Con imagen").nextElementSibling).toHaveTextContent("0");
   });
 
   it("filters only favorites and combines with search/zone filters", async () => {

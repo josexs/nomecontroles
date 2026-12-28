@@ -252,7 +252,7 @@ export function IncidentsListView({ incidents, total, limit, offset, mode, isEmp
               <div>
                 <h2 className="font-display text-lg font-semibold tracking-tight text-text-primary">Resultados</h2>
                 <p className="mt-1 text-sm text-text-secondary">
-                  {isUnavailable ? "Sin datos disponibles." : <>{total} incidencia{total === 1 ? "" : "s"}{hasFilters ? " (filtradas)" : ""} · Página {page} de {totalPages}</>}
+                  {isUnavailable ? "Sin datos disponibles." : <>{total} incidencia{total === 1 ? "" : "s"}{hasFilters ? " (filtradas)" : ""} · Página {page} de {totalPages}. La DGT puede publicar varios registros de una misma situación; mapa y estadísticas los consolidan.</>}
                 </p>
               </div>
               <Link href="/mapa" className="inline-flex items-center gap-2 rounded-xl border border-white/[0.10] bg-white/[0.03] px-3.5 py-2 text-sm font-medium text-text-primary transition-colors hover:bg-white/[0.06]">

@@ -117,7 +117,8 @@ describe("getRoute", () => {
     global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 502 }) as unknown as typeof fetch;
     const res = await getRoute({ lon: 0, lat: 0 }, { lon: 1, lat: 1 });
     expect(res.route).toBeNull();
-    expect(res.error).toContain("502");
+    expect(res.error).toBe("El servicio de rutas no está disponible temporalmente");
+    expect(res.error).not.toContain("502");
   });
 });
 

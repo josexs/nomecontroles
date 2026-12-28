@@ -36,6 +36,14 @@ export function uniqueFilterOptions(values: Array<string | null | undefined>, ki
   return Array.from(options.values()).sort((a, b) => a.localeCompare(b, "es"));
 }
 
+/** Convert technical transport failures into language a user can act on. */
+export function userFacingServiceError(error: string | null | undefined, fallback = "Servicio de datos no disponible temporalmente"): string {
+  const value = (error ?? "").trim();
+  if (!value) return fallback;
+  if (/(api error|failed to fetch|networkerror|\beconn|\b(?:502|503|504)\b|timeout|timed out|abort)/i.test(value)) return fallback;
+  return value;
+}
+
 export function formatSourceName(name: string | null | undefined): string {
   const value = (name ?? "").trim();
   const normalized = value.toLocaleLowerCase("es");

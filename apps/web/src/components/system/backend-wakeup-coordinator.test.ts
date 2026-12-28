@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createCoordinator } from "./backend-wakeup-coordinator";
+import { createCoordinator, defaultProbe } from "./backend-wakeup-coordinator";
 
 describe("backend-wakeup coordinator", () => {
   beforeEach(() => { vi.useFakeTimers(); });
@@ -163,6 +163,28 @@ describe("backend-wakeup coordinator", () => {
     c.acquire();
     expect(c.getSnapshot().attempt).toBe(attempts);
     c.destroy();
+  });
+
+  it("12b. health is not enough: data endpoint must answer before recovery", async () => {
+    const previousApiBase = process.env.NEXT_PUBLIC_API_BASE_URL;
+    process.env.NEXT_PUBLIC_API_BASE_URL = "https://api.example";
+    const calls: string[] = [];
+    global.fetch = vi.fn().mockImplementation((input: unknown) => {
+      const url = String(input);
+      calls.push(url);
+      return Promise.resolve({ ok: !url.includes("/api/v1/incidents") });
+    }) as unknown as typeof fetch;
+
+    try {
+      await expect(defaultProbe(new AbortController().signal)).resolves.toBe(false);
+      expect(calls).toEqual([
+        "/api/backend/health",
+        "/api/backend/api/v1/incidents?limit=1",
+      ]);
+    } finally {
+      if (previousApiBase === undefined) delete process.env.NEXT_PUBLIC_API_BASE_URL;
+      else process.env.NEXT_PUBLIC_API_BASE_URL = previousApiBase;
+    }
   });
 
   it("12. explicit update action not duplicated", async () => {

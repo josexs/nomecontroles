@@ -1,4 +1,5 @@
 import { isAbortError } from "./api";
+import { userFacingServiceError } from "./utils";
 import { searchFallbackPlaces } from "./route-fallback-places";
 
 export interface RoutePlace {
@@ -125,7 +126,7 @@ export async function getRoute(
     return json.data ? { route: json.data } : { route: null, error: "El proveedor no devolvió trazado" };
   } catch (err) {
     if (isAbortError(err) && signal?.aborted) throw err;
-    return { route: null, error: err instanceof Error ? err.message : "No se pudo calcular la ruta" };
+    return { route: null, error: userFacingServiceError(err instanceof Error ? err.message : undefined, "El servicio de rutas no está disponible temporalmente") };
   }
 }
 
