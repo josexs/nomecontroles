@@ -160,6 +160,9 @@ describe("GET /api/geocode", () => {
     const body = await response.json();
     expect(response.status).toBe(200);
     expect(body.data).toHaveLength(2);
+    expect(body.data[0].detail).toContain("Zona aprox. lat 28,050, lon -15,620");
+    expect(body.data[1].detail).toContain("Zona aprox. lat 28,050, lon -15,420");
+    expect(body.data[0].detail).not.toBe(body.data[1].detail);
   });
 
   it("serves a repeated query from cache without calling Photon again inside the TTL", async () => {

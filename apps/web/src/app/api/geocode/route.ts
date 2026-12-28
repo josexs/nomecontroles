@@ -77,6 +77,11 @@ function distanceMeters(a: { lat: number; lon: number }, b: { lat: number; lon: 
 
 const SAME_PRESENTATION_RADIUS_M = 1500;
 
+function formatApproximateCoordinate(value: number): string {
+  return value.toLocaleString("es-ES", { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+}
+
+
 function isSpainFeature(feature: unknown): boolean {
   const props = (feature as PhotonFeature).properties;
   if (!props) return false;
@@ -204,6 +209,14 @@ export async function GET(request: Request): Promise<NextResponse> {
       representatives.push(place);
       presentedPlaces.set(presentationKey, representatives);
       places.set(place.id, place);
+    }
+  }
+
+  for (const representatives of presentedPlaces.values()) {
+    if (representatives.length < 2) continue;
+    for (const place of representatives) {
+      const reference = `Zona aprox. lat ${formatApproximateCoordinate(place.lat)}, lon ${formatApproximateCoordinate(place.lon)}`;
+      place.detail = place.detail ? `${reference} · ${place.detail}` : reference;
     }
   }
 
