@@ -124,6 +124,18 @@ def test_list_incidents_and_filters():
         assert body["meta"]["offset"] == 0
         assert len(body["data"]) == 1
 
+        incident_repo: InMemoryIncidentRepository = app.state.services.incident_repo
+        first = incident_repo.list_incidents(limit=1, offset=0)[0][0]
+        incident_repo.upsert_incidents(
+            "dgt_incidents_v37",
+            [first.model_copy(update={"id": "dgt:3", "sourceId": "sit:1:rec:3", "road": "A-66"})],
+        )
+        res = client.get("/api/v1/incidents", params={"road": "A-6", "lifecycle": "all"})
+        assert res.json()["meta"]["total"] == 1
+        assert {item["road"] for item in res.json()["data"]} == {"A-6"}
+        res = client.get("/api/v1/incidents", params={"road": "A-66", "lifecycle": "all"})
+        assert res.json()["meta"]["total"] == 1
+
 
 
 def test_get_incident_by_id_and_404():
