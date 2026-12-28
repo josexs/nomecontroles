@@ -1,4 +1,5 @@
 import { isAbortError } from "./api";
+import { searchFallbackPlaces } from "./route-fallback-places";
 
 export interface RoutePlace {
   id: string;
@@ -53,13 +54,21 @@ async function fetchJson<T>(path: string, timeoutMs: number, signal?: AbortSigna
 
 interface Envelope<T> {
   data: T;
+  meta?: { coverage?: string; failedZones?: string[] };
 }
 
-/** Geocode a place name (Spain-biased). Aborts reject; failures are live:null + error. */
+export type PlacesResult = {
+  items: RoutePlace[];
+  error?: string;
+  fallback?: boolean;
+  partial?: boolean;
+};
+
+/** Geocode a place name (Spain-biased). Aborts reject; failures fall back to local list. */
 export async function getPlaces(
   query: string,
   signal?: AbortSignal,
-): Promise<{ items: RoutePlace[]; error?: string }> {
+): Promise<PlacesResult> {
   const q = query.trim();
   if (!q) return { items: [] };
   try {
@@ -68,10 +77,32 @@ export async function getPlaces(
       8000,
       signal,
     );
-    return { items: Array.isArray(json.data) ? json.data : [] };
+    const items = Array.isArray(json.data) ? json.data : [];
+    const coverage = json.meta?.coverage;
+    if (coverage === "partial") {
+      const zones = Array.isArray(json.meta?.failedZones) ? json.meta!.failedZones : [];
+      const zoneLabel = zones.includes("canarias") ? "Canarias" : zones.includes("peninsula_baleares") ? "Península/Baleares" : "alguna zona";
+      return {
+        items,
+        partial: true,
+        error: `Resultados parciales: no se pudo consultar ${zoneLabel}. Puedes reintentar.`,
+      };
+    }
+    return { items };
   } catch (err) {
     if (isAbortError(err) && signal?.aborted) throw err;
-    return { items: [], error: err instanceof Error ? err.message : "No se pudo completar la geocodificación" };
+    const fallback = searchFallbackPlaces(q, 5);
+    if (fallback.length > 0) {
+      return {
+        items: fallback,
+        fallback: true,
+        error: "El buscador de localidades no está disponible ahora mismo. Se muestran ciudades frecuentes.",
+      };
+    }
+    return {
+      items: [],
+      error: "No se pudieron cargar sugerencias ahora mismo. Reintenta o escribe otra localidad.",
+    };
   }
 }
 

@@ -42,6 +42,7 @@ import {
 } from "@/lib/geo";
 import { formatSpeedControlKind } from "@/lib/speed-controls";
 import { useGeolocation, GPS_PRIVACY_NOTE, tileProviderNote } from "@/lib/geolocation";
+import { formatDateTime } from "@/lib/date";
 
 type LayerKey = "incidents" | "cameras" | "radars";
 
@@ -120,10 +121,7 @@ function laneLabel(laneInfo: string | null | undefined): string | null {
 }
 
 function formatDate(value: string | null | undefined): string {
-  if (!value) return "—";
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return value;
-  return d.toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" });
+  return formatDateTime(value);
 }
 
 function formatAgo(iso: string | null): string {

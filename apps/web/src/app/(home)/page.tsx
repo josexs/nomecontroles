@@ -96,6 +96,10 @@ export default async function HomePage() {
   const incidentsLive = incidentsData.mode === "live";
   const camerasLive = camerasData.mode === "live";
 
+  const waking = [incidentsData, statusData, speedControlsData, camerasData].some(
+    (r) => r.mode === "demo-fallback" && (((r as { transient?: boolean }).transient === true) || ((r as { timedOut?: boolean }).timedOut === true)),
+  );
+
   return (
     <DashboardView
       incidents={incidentsLive ? incidentsData.incidents : []}
@@ -115,6 +119,7 @@ export default async function HomePage() {
       camerasTotal={camerasLive ? camerasData.total : null}
       camerasMode={camerasData.mode}
       camerasError={camerasData.apiError}
+      waking={waking}
     />
   );
 }

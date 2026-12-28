@@ -3,21 +3,21 @@ import Link from "next/link";
 import { describeSourceFreshness } from "@/lib/freshness";
 import type { SourceStatus } from "@/lib/api";
 import type { StatItem, TrafficStats, StatsDatasetMeta } from "@/lib/stats";
+import { formatDateTime, formatDateTimeShort } from "@/lib/date";
 import { StatsMapClient } from "@/features/stats/stats-map-client";
 import type { StatsMapPoint } from "@/features/stats/stats-map";
+import { BackendRecovery } from "@/components/system/backend-recovery";
 
 function fmtDate(iso: string | null | undefined): string {
   if (!iso) return "Sin dato";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "Sin dato";
-  return d.toLocaleString("es-ES", { dateStyle: "medium", timeStyle: "short" });
+  const v = formatDateTime(iso, "medium");
+  return v === "—" ? "Sin dato" : v;
 }
 
 function fmtDateShort(iso: string | null | undefined): string {
   if (!iso) return "sin registro";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "sin registro";
-  return d.toLocaleString("es-ES", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+  const v = formatDateTimeShort(iso);
+  return v === "—" ? "sin registro" : v;
 }
 
 function pctLabel(value: number, total: number): string {
@@ -226,7 +226,7 @@ function CuriosityCard({ title, value, detail, available }: { title: string; val
   );
 }
 
-export function StatsView({ stats, generatedAt, sourceStatus, sourceStatusError, mapPoints = [] }: { stats: TrafficStats; generatedAt: string; sourceStatus: SourceStatus[]; sourceStatusError?: string; mapPoints?: StatsMapPoint[] }) {
+export function StatsView({ stats, generatedAt, sourceStatus, sourceStatusError, mapPoints = [], waking }: { stats: TrafficStats; generatedAt: string; sourceStatus: SourceStatus[]; sourceStatusError?: string; mapPoints?: StatsMapPoint[]; waking?: boolean }) {
   const incidentSource = sourceByKey(sourceStatus, "dgt_incidents_v37");
   const cameraSource = sourceByKey(sourceStatus, "dgt_cameras_v37");
   const radarSource = sourceByKey(sourceStatus, "dgt_radars_v1");
@@ -250,6 +250,7 @@ export function StatsView({ stats, generatedAt, sourceStatus, sourceStatusError,
 
   return (
     <div className="mx-auto max-w-[1600px] space-y-10 px-4 py-5 sm:px-6 sm:py-8">
+      <BackendRecovery enabled={!!waking} message="El servidor está arrancando. Las estadísticas se cargarán automáticamente cuando esté disponible." />
       {/* HERO */}
       <section className="relative overflow-hidden rounded-[30px] border border-white/[0.08] bg-[#0A1017] shadow-[0_20px_80px_rgba(0,0,0,0.35)]">
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_70%_60%_at_80%_20%,rgba(255,107,53,0.18),transparent_60%),radial-gradient(ellipse_50%_50%_at_10%_90%,rgba(76,201,255,0.10),transparent_55%)]" aria-hidden="true" />

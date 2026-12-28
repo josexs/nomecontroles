@@ -25,6 +25,43 @@ export interface GlobalSearchResults {
  * category). An aborted signal rejects outright — cancellation is user
  * intent, never an outage state.
  */
+function norm(s: string): string {
+  return s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().trim();
+}
+
+function isRoadQuery(q: string): boolean {
+  return /^[a-z]{1,3}-?\d{1,4}[a-z]?$/i.test(q.trim());
+}
+
+function roadMatchRank(road: string | null | undefined, q: string): number {
+  const r = norm(road ?? "");
+  const nq = norm(q).replace(/\s+/g, "");
+  if (!r) return 9;
+  const rNoSpace = r.replace(/\s+/g, "");
+  if (rNoSpace === nq) return 0; // exact
+  // exact road token (A-6 but not A-66)
+  const boundary = new RegExp(`(^|[^a-z0-9])${nq.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![0-9])([^a-z0-9]|$)`, "i");
+  if (boundary.test(rNoSpace) || boundary.test(r)) return 1;
+  if (rNoSpace.includes(nq) || r.includes(nq)) return 2;
+  return 3;
+}
+
+function rankItems<T extends { road?: string | null; title?: string | null; name?: string | null }>(items: T[], q: string): T[] {
+  const roadLike = isRoadQuery(q);
+  return [...items].sort((a, b) => {
+    const ra = roadMatchRank(a.road, q);
+    const rb = roadMatchRank(b.road, q);
+    if (ra !== rb) return ra - rb;
+    if (roadLike) {
+      // for road query, keep road-matched items ahead of incidental text matches
+      const aRoady = ra <= 1 ? 0 : 1;
+      const bRoady = rb <= 1 ? 0 : 1;
+      if (aRoady !== bRoady) return aRoady - bRoady;
+    }
+    return 0;
+  });
+}
+
 export async function searchAll(
   query: string,
   signal?: AbortSignal,
@@ -34,13 +71,13 @@ export async function searchAll(
   signal?.throwIfAborted();
   const [incidents, cameras, speedControls] = await Promise.all([
     getIncidents({ q, limit: limitPerCategory, offset: 0, signal }).then(
-      (r) => ({ items: r.items, total: r.total, mode: r.mode, error: r.error }) as CategoryResult<Incident>,
+      (r) => ({ items: rankItems(r.items, q), total: r.total, mode: r.mode, error: r.error }) as CategoryResult<Incident>,
     ),
     getCameras({ q, limit: limitPerCategory, offset: 0, signal }).then(
-      (r) => ({ items: r.items, total: r.total, mode: r.mode, error: r.error }) as CategoryResult<Camera>,
+      (r) => ({ items: rankItems(r.items, q), total: r.total, mode: r.mode, error: r.error }) as CategoryResult<Camera>,
     ),
     getSpeedControls({ q, limit: limitPerCategory, offset: 0, signal }).then(
-      (r) => ({ items: r.items, total: r.total, mode: r.mode, error: r.error }) as CategoryResult<SpeedControl>,
+      (r) => ({ items: rankItems(r.items, q), total: r.total, mode: r.mode, error: r.error }) as CategoryResult<SpeedControl>,
     ),
   ]).catch((err) => {
     // Only aborts collapse the whole search; anything else is impossible

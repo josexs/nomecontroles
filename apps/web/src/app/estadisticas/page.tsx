@@ -133,6 +133,10 @@ export default async function EstadisticasPage() {
     if (p) mapPoints.push({ id: i.id, kind: "incidents", lng: p.lng, lat: p.lat, label: i.road || i.title || "Incidencia", province: i.province, road: i.road });
   }
 
+  const waking = [incidentsData, camerasData, controlsData, statusData].some(
+    (r) => r.mode === "demo-fallback" && ((r as { transient?: boolean }).transient === true || (r as { timedOut?: boolean }).timedOut === true),
+  );
+
   return (
     <StatsView
       stats={stats}
@@ -140,6 +144,7 @@ export default async function EstadisticasPage() {
       sourceStatus={statusData.sources}
       sourceStatusError={statusData.apiError}
       mapPoints={mapPoints}
+      waking={waking}
     />
   );
 }

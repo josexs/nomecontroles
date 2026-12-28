@@ -133,3 +133,98 @@ def test_q_does_not_leak_across_categories():
         # "rozas" only exists on the camera; incidents/speed-controls stay empty.
         assert client.get("/api/v1/incidents", params={"q": "rozas"}).json()["meta"]["total"] == 0
         assert client.get("/api/v1/speed-controls", params={"q": "rozas"}).json()["meta"]["total"] == 0
+
+
+def test_road_identifier_query_does_not_match_other_road_numbers():
+    app = make_app()
+    with TestClient(app) as client:
+        incident_repo = app.state.services.incident_repo
+        incident_repo.upsert_incidents(
+            "k",
+            [
+                Incident(
+                    id="inc-a66", sourceId="a66", road="A-66", title="Obra A-66",
+                    description="desc", location="León", province="León", severity="minor",
+                    status="active", category="works", source=SOURCE, observedAt=NOW,
+                    freshness="live", raw={},
+                ),
+                Incident(
+                    id="inc-a67", sourceId="a67", road="A-67", title="Obra A-67",
+                    description="desc", location="Palencia", province="Palencia", severity="minor",
+                    status="active", category="works", source=SOURCE, observedAt=NOW,
+                    freshness="live", raw={},
+                ),
+                Incident(
+                    id="inc-a6b", sourceId="a6b", road="A-6", title="Obra A-6",
+                    description="desc", location="Madrid", province="Madrid", severity="minor",
+                    status="active", category="works", source=SOURCE, observedAt=NOW,
+                    freshness="live", raw={},
+                ),
+            ],
+        )
+        for q in ("A-6", "A6", "a 6", "a-6"):
+            res = client.get("/api/v1/incidents", params={"q": q})
+            assert res.status_code == 200
+            ids = {item["id"] for item in res.json()["data"]}
+            assert "inc-a6b" in ids
+            assert "inc-a66" not in ids
+            assert "inc-a67" not in ids
+            assert res.json()["meta"]["total"] == 1
+
+        # A-66 still finds A-66
+        res = client.get("/api/v1/incidents", params={"q": "A-66"})
+        ids = {item["id"] for item in res.json()["data"]}
+        assert ids == {"inc-a66"}
+
+        # M-506 must not match M-50
+        incident_repo.upsert_incidents("k", [
+            Incident(
+                id="inc-m50", sourceId="m50", road="M-50", title="Obra M-50",
+                description="desc", location="Madrid", province="Madrid", severity="minor",
+                status="active", category="works", source=SOURCE, observedAt=NOW,
+                freshness="live", raw={},
+            ),
+            Incident(
+                id="inc-m506", sourceId="m506", road="M-506", title="Obra M-506",
+                description="desc", location="Madrid", province="Madrid", severity="minor",
+                status="active", category="works", source=SOURCE, observedAt=NOW,
+                freshness="live", raw={},
+            ),
+        ])
+        res = client.get("/api/v1/incidents", params={"q": "M-50"})
+        ids = {item["id"] for item in res.json()["data"]}
+        assert "inc-m50" in ids
+        assert "inc-m506" not in ids
+
+
+def test_road_identifier_roman_numerals_closed_set():
+    app = make_app()
+    with TestClient(app) as client:
+        incident_repo = app.state.services.incident_repo
+        incident_repo.upsert_incidents(
+            "k",
+            [
+                Incident(id="inc-n1", sourceId="n1", road="N-I", title="Obra N-I", description="desc", location="Madrid", province="Madrid", severity="minor", status="active", category="works", source=SOURCE, observedAt=NOW, freshness="live", raw={}),
+                Incident(id="inc-n2", sourceId="n2", road="N-II", title="Obra N-II", description="desc", location="Madrid", province="Madrid", severity="minor", status="active", category="works", source=SOURCE, observedAt=NOW, freshness="live", raw={}),
+                Incident(id="inc-n2a", sourceId="n2a", road="N-IIA", title="Obra N-IIA", description="desc", location="Madrid", province="Madrid", severity="minor", status="active", category="works", source=SOURCE, observedAt=NOW, freshness="live", raw={}),
+                Incident(id="inc-n3", sourceId="n3", road="N-III", title="Obra N-III", description="desc", location="Madrid", province="Madrid", severity="minor", status="active", category="works", source=SOURCE, observedAt=NOW, freshness="live", raw={}),
+                Incident(id="inc-n4", sourceId="n4", road="N-IV", title="Obra N-IV", description="desc", location="Madrid", province="Madrid", severity="minor", status="active", category="works", source=SOURCE, observedAt=NOW, freshness="live", raw={}),
+                Incident(id="inc-n6", sourceId="n6", road="N-VI", title="Obra N-VI", description="desc", location="Madrid", province="Madrid", severity="minor", status="active", category="works", source=SOURCE, observedAt=NOW, freshness="live", raw={}),
+            ],
+        )
+
+        def ids_for(q):
+            res = client.get("/api/v1/incidents", params={"q": q})
+            assert res.status_code == 200
+            return {item["id"] for item in res.json()["data"]}
+
+        assert ids_for("N-II") == {"inc-n2"}
+        assert ids_for("N-III") == {"inc-n3"}
+        assert ids_for("N-IV") == {"inc-n4"}
+        assert ids_for("N-VI") == {"inc-n6"}
+        assert ids_for("N-I") == {"inc-n1"}
+        # N-II must not match N-IIA (not equivalent unless explicit rule)
+        assert "inc-n2a" not in ids_for("N-II")
+        # N-IIA as query is not recognized as road-id pattern; text fallback may match literally
+        # but must not be treated as equivalent to N-II.
+        assert "inc-n2" not in ids_for("N-IIA")

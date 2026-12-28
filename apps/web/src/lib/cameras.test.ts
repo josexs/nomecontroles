@@ -28,8 +28,7 @@ vi.mock("@/data/demo", () => ({
 }));
 
 import { getCameras } from "./api";
-import { loadAllCameras, loadCameras, matchesCameraQuery } from "./cameras";
-
+import { detectPossibleCameraDuplicates, loadAllCameras, loadCameras } from "./cameras";
 const mockedGetCameras = vi.mocked(getCameras);
 
 function liveCamera(id: string) {
@@ -196,45 +195,88 @@ describe("loadAllCameras", () => {
 });
 
 
-describe("matchesCameraQuery", () => {
-  const cam = {
-    ...liveCamera("163994"),
-    id: "dgtcam:163994",
-    sourceId: "163994",
-    name: "M-601 · MADRID",
-    road: "M-601",
-    roadDestination: "MADRID",
-    province: "MADRID",
-    direction: "positive",
-    kilometerPoint: 12.5,
-  } satisfies Camera & { sourceId?: string; roadDestination?: string | null };
-
-  it("matches by sourceId", () => {
-    expect(matchesCameraQuery(cam, "163994")).toBe(true);
+describe("detectPossibleCameraDuplicates", () => {
+  it("keeps distinct IDs as candidates only when no coords and same normalized label", () => {
+    const a = { ...liveCamera("c1"), geometry: undefined, name: "A-1 · Madrid", road: "A-1" };
+    const b = { ...liveCamera("c2"), geometry: undefined, name: "A-1 · MADRID", road: "A-1" };
+    const c = { ...liveCamera("c3"), geometry: undefined, name: "A-2 · MADRID", road: "A-2" };
+    const r = detectPossibleCameraDuplicates([a, b, c]);
+    expect(r.groups).toBe(1);
+    expect(r.records).toBe(2);
+    expect(r.byId["c1"]).toBeTruthy();
+    expect(r.byId["c3"]).toBeUndefined();
   });
 
-  it("matches by internal id", () => {
-    expect(matchesCameraQuery(cam, "dgtcam:163994")).toBe(true);
+  it("does not flag same label when coordinates are present", () => {
+    const a = { ...liveCamera("c1"), name: "A-1 · MADRID", road: "A-1" }; // has geometry
+    const b = { ...liveCamera("c2"), name: "A-1 · MADRID", road: "A-1" };
+    const r = detectPossibleCameraDuplicates([a, b]);
+    expect(r.groups).toBe(0);
+    expect(r.records).toBe(0);
   });
 
-  it("matches by kilometer point", () => {
-    expect(matchesCameraQuery(cam, "12.5")).toBe(true);
+  it("does not group across different sources", () => {
+    const a = { ...liveCamera("c1"), geometry: undefined, name: "A-1 · MADRID", road: "A-1", source: { name: "S1", kind: "official" as const } };
+    const b = { ...liveCamera("c2"), geometry: undefined, name: "A-1 · MADRID", road: "A-1", source: { name: "S2", kind: "official" as const } };
+    const r = detectPossibleCameraDuplicates([a, b]);
+    expect(r.groups).toBe(0);
   });
 
-  it("matches integer-valued kilometer point by both forms", () => {
-    const camInt = { ...cam, kilometerPoint: 24 } satisfies Camera & { sourceId?: string; roadDestination?: string | null };
-    expect(matchesCameraQuery(camInt, "24")).toBe(true);
-    expect(matchesCameraQuery(camInt, "24.0")).toBe(true);
+  it("does not flag valid Point geometry as no-coords candidate", () => {
+    const a = { ...liveCamera("c1"), geometry: { type: "Point" as const, coordinates: [-3.7, 40.4] }, name: "A-1 · MADRID", road: "A-1" };
+    const b = { ...liveCamera("c2"), geometry: { type: "Point" as const, coordinates: [-3.7, 40.4] }, name: "A-1 · MADRID", road: "A-1" };
+    const r = detectPossibleCameraDuplicates([a, b]);
+    expect(r.groups).toBe(0);
   });
 
-  it("matches by destination and direction", () => {
-    expect(matchesCameraQuery(cam, "madrid")).toBe(true);
-    expect(matchesCameraQuery(cam, "positive")).toBe(true);
+  it("treats missing geometry as no-coords (candidate only with other criteria)", () => {
+    const a = { ...liveCamera("c1"), geometry: undefined, name: "A-1 · MADRID", road: "A-1" };
+    const b = { ...liveCamera("c2"), geometry: undefined, name: "A-1 · MADRID", road: "A-1" };
+    const r = detectPossibleCameraDuplicates([a, b]);
+    expect(r.groups).toBe(1);
   });
 
-  it("returns false for no match and true for empty query", () => {
-    expect(matchesCameraQuery(cam, "999999")).toBe(false);
-    expect(matchesCameraQuery(cam, "")).toBe(true);
-    expect(matchesCameraQuery(cam, "   ")).toBe(true);
+  it("treats malformed geometry as no-coords", () => {
+    const a = { ...liveCamera("c1"), geometry: { type: "Point", coordinates: ["x", "y"] } as unknown as import("@/types/traffic").GeoJSONGeometry, name: "A-1 · MADRID", road: "A-1" };
+    const b = { ...liveCamera("c2"), geometry: { type: "Point", coordinates: [999, 999] } as unknown as import("@/types/traffic").GeoJSONGeometry, name: "A-1 · MADRID", road: "A-1" };
+    const r = detectPossibleCameraDuplicates([a, b]);
+    expect(r.groups).toBe(1);
   });
+
+  it("does not create a group when ID is missing", () => {
+    const a = { ...liveCamera(""), id: "", sourceId: "", geometry: undefined, name: "A-1 · MADRID", road: "A-1" } as unknown as ReturnType<typeof liveCamera>;
+    const b = { ...liveCamera("c2"), geometry: undefined, name: "A-1 · MADRID", road: "A-1" };
+    const r = detectPossibleCameraDuplicates([a, b]);
+    expect(r.groups).toBe(0);
+  });
+
+  it("does not inflate group when IDs are repeated", () => {
+    const a = { ...liveCamera("c1"), geometry: undefined, name: "A-1 · MADRID", road: "A-1" };
+    const a2 = { ...liveCamera("c1"), geometry: undefined, name: "A-1 · MADRID", road: "A-1" };
+    const r = detectPossibleCameraDuplicates([a, a2]);
+    expect(r.groups).toBe(0);
+    expect(r.records).toBe(0);
+  });
+});
+
+
+describe("P0.3 no-collapse", () => {
+  it("loadAllCameras keeps both records with same label/no coords/different IDs", async () => {
+    const a = { ...liveCamera("dgtcam:1"), geometry: undefined, name: "A-1 · MADRID", road: "A-1" };
+    const b = { ...liveCamera("dgtcam:2"), geometry: undefined, name: "A-1 · MADRID", road: "A-1" };
+    mockedGetCameras.mockResolvedValue({ items: [a, b], total: 2, limit: 100, offset: 0, mode: "live" });
+    const res = await loadAllCameras();
+    expect(res.cameras).toHaveLength(2);
+    expect(res.total).toBe(2); // total origen conservado
+    expect(res.possibleDuplicates?.records).toBe(2);
+  });
+
+  it("loadCameras (paged) also keeps candidates and reports diagnostics", async () => {
+    const a = { ...liveCamera("dgtcam:1"), geometry: undefined, name: "A-1 · MADRID", road: "A-1" };
+    const b = { ...liveCamera("dgtcam:2"), geometry: undefined, name: "A-1 · MADRID", road: "A-1" };
+    mockedGetCameras.mockResolvedValue({ items: [a, b], total: 2, limit: 50, offset: 0, mode: "live" });
+    const res = await loadCameras({});
+    expect(res.cameras).toHaveLength(2);
+    expect(res.total).toBe(2);
+    expect(res.possibleDuplicates?.groups).toBe(1);  });
 });

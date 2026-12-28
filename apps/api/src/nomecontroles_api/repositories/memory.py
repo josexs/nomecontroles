@@ -18,19 +18,77 @@ from nomecontroles_api.domain.models import (
 from nomecontroles_api.repositories.merge import merge_incident_docs
 
 
+_ROMAN_ROAD_NUMERALS = ("VIII", "VII", "III", "IX", "IV", "VI", "II", "X", "V", "I")
+
+
+def _parse_road_id(value: str) -> tuple[str, str, str] | None:
+    """Parse a road identifier into (prefix, number_token, suffix).
+
+    Supports numeric ids (A-6, M-506, A-92M) and a closed roman set
+    (N-I..N-X). Returns None when not a recognized road identifier.
+    """
+    import re
+    raw = (value or "").strip().upper().replace(" ", "").replace("-", "")
+    m = re.fullmatch(r"([A-Z]{1,3})(\d{1,4})([A-Z]?)", raw)
+    if m:
+        return m.group(1), m.group(2), m.group(3)
+    # Roman numerals (closed set), longest-first to avoid prefix ambiguity.
+    for roman in _ROMAN_ROAD_NUMERALS:
+        if raw.endswith(roman):
+            prefix = raw[: -len(roman)]
+            if re.fullmatch(r"[A-Z]{1,3}", prefix):
+                return prefix, roman, ""
+    return None
+
+
+def _normalize_road_id(value: str) -> str | None:
+    """Normalize a road identifier for exact matching (A-6/A6/a 6 -> A-6)."""
+    parsed = _parse_road_id(value)
+    if not parsed:
+        return None
+    prefix, num, suffix = parsed
+    return f"{prefix}-{num}{suffix}"
+
+
+def _road_query_regex(q: str):
+    """Boundary-safe regex for road identifiers.
+
+    Matches the normalized road token without matching a different number
+    (e.g. A-6 must not match A-66, N-II must not match N-III).
+    """
+    import re
+    parsed = _parse_road_id(q)
+    if not parsed:
+        return None
+    prefix, num, suffix = parsed
+    sep = r"[- ]?"
+    return re.compile(rf"(^|[^A-Z0-9]){re.escape(prefix)}{sep}{re.escape(num)}{re.escape(suffix)}(?![0-9A-Z])", re.IGNORECASE)
+
+
 def _match_text(items: list, q: Optional[str], fields: list[str]) -> list:
-    """Case-insensitive substring match over the given model fields.
+    """Case-insensitive match over the given model fields.
 
     Blank queries match everything (no filter). Field values may be None.
+    For road-identifier queries, road field uses boundary-safe matching so
+    A-6 does not match A-66/A-67.
     """
     if not q or not q.strip():
         return items
     needle = q.strip().lower()
+    road_re = _road_query_regex(q)
     out = []
     for item in items:
         for field in fields:
             value = getattr(item, field, None)
-            if value and needle in str(value).lower():
+            if not value:
+                continue
+            text = str(value)
+            if road_re:
+                # Road-identifier query: boundary-safe match prevents A-6 matching A-66.
+                if road_re.search(text):
+                    out.append(item)
+                    break
+            elif needle in text.lower():
                 out.append(item)
                 break
     return out

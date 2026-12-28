@@ -17,6 +17,7 @@ import {
 } from "@/lib/global-search";
 import { formatSpeedControlKind } from "@/lib/speed-controls";
 import type { Camera, Incident, SpeedControl } from "@/types/traffic";
+import { formatDateTime } from "@/lib/date";
 
 const CATEGORY_META: Record<SearchCategory, { title: string; description: string }> = {
   incidents: { title: "Incidencias", description: "Tráfico en tiempo real (DGT)." },
@@ -25,10 +26,7 @@ const CATEGORY_META: Record<SearchCategory, { title: string; description: string
 };
 
 function formatDate(value: string | null | undefined): string {
-  if (!value) return "—";
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return value;
-  return d.toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" });
+  return formatDateTime(value);
 }
 
 function SectionShell({
@@ -182,6 +180,7 @@ export function BuscarView({ initialQuery }: { initialQuery: string }) {
     ? (["incidents", "cameras", "speedControls"] as const).filter((c) => results[c].mode === "live")
     : [];
   const totalHits = results ? succeeded.reduce((n, c) => n + results[c].items.length, 0) : 0;
+  const totalFound = results ? succeeded.reduce((n, c) => n + (results[c].total || 0), 0) : 0;
 
   return (
     <div className="mx-auto max-w-[1600px] space-y-5 px-4 py-5 sm:px-6 sm:py-6">
@@ -260,7 +259,7 @@ export function BuscarView({ initialQuery }: { initialQuery: string }) {
               <p className="text-xs text-text-secondary" role="status">
                 {totalHits === 0
                   ? `Sin resultados para «${q}». Prueba con una carretera (A-6), una provincia o una palabra del título.`
-                  : `${totalHits} resultado${totalHits === 1 ? "" : "s"} para «${q}»${searching ? " (actualizando…)" : ""}.`}
+                  : `Mostrando ${totalHits} resultado${totalHits === 1 ? "" : "s"} en esta vista${totalFound > totalHits ? ` (de ${totalFound} encontrados en total)` : ""} para «${q}»${searching ? " (actualizando…)" : ""}. Los totales por categoría se indican en cada bloque.`}
               </p>
 
               {results.incidents.mode === "live" && (

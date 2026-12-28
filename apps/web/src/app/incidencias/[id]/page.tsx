@@ -7,6 +7,7 @@ import { LifecycleBadge, SeverityBadge } from "@/components/ui/status";
 import { getIncidentById, withTransientTimeoutRetry } from "@/lib/api";
 import { describeSourceFreshness } from "@/lib/freshness";
 import { formatCategory, formatStatus, formatSeverity, formatDirection, humanizeIncidentDescription, cn, safeDecodePathParam } from "@/lib/utils";
+import { formatDateTime } from "@/lib/date";
 
 export const dynamic = "force-dynamic";
 
@@ -48,10 +49,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 }
 
 function formatDate(value: string | null | undefined): string {
-  if (!value) return "—";
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return value;
-  return d.toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" });
+  return formatDateTime(value);
 }
 
 function Field({ label, value }: { label: string; value: string }) {

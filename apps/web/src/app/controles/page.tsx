@@ -72,6 +72,8 @@ export default async function ControlesPage({ searchParams }: PageProps) {
       selectedId={params.control ?? ""}
       controls={data.controls}
       total={data.total}
+      loadedCount={data.controls.length}
+      possibleDuplicateRecords={data.possibleDuplicates?.records ?? 0}
       mode={data.mode}
       error={data.apiError || statusData.apiError}
       partial={data.isPartial}

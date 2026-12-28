@@ -5,6 +5,7 @@ import { FreshnessLabel } from "@/components/ui/status";
 import { cn, formatCameraDirection, formatKilometerPoint } from "@/lib/utils";
 import { formatSpeedControlKind, getRadarsSource, describeRadarsFreshness, buildSpeedControlsHref } from "@/lib/speed-controls";
 import { describeSourceFreshness, formatFreshnessDate } from "@/lib/freshness";
+import { formatDateTime } from "@/lib/date";
 import type { SpeedControl } from "@/types/traffic";
 import type { DataMode, SourceStatus } from "@/lib/api";
 import { SpeedControlsMap } from "./speed-controls-map";
@@ -17,6 +18,8 @@ type SpeedControlsViewProps = {
   selectedId: string;
   controls: SpeedControl[];
   total: number;
+  loadedCount?: number;
+  possibleDuplicateRecords?: number;
   mode: DataMode;
   error?: string;
   /** True when the shown records are real but the paged load failed partway. */
@@ -31,10 +34,7 @@ function matchesQuery(control: SpeedControl, q: string) {
 }
 
 function formatDate(value: string | null | undefined): string {
-  if (!value) return "—";
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return value;
-  return d.toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" });
+  return formatDateTime(value);
 }
 
 function KindIcon({ kind, className }: { kind: SpeedControl["kind"]; className?: string }) {
@@ -57,7 +57,7 @@ function KindBadge({ kind }: { kind: SpeedControl["kind"] }) {
   );
 }
 
-export function SpeedControlsView({ query, road, province, kind, selectedId, controls, total, mode, error, partial, sourceStatus }: SpeedControlsViewProps) {
+export function SpeedControlsView({ query, road, province, kind, selectedId, controls, total, loadedCount, possibleDuplicateRecords = 0, mode, error, partial, sourceStatus }: SpeedControlsViewProps) {
   const isDemo = mode === "demo-fallback";
   const primarySource = getRadarsSource(sourceStatus);
   const radarsFreshness = describeRadarsFreshness(primarySource);
@@ -154,7 +154,7 @@ export function SpeedControlsView({ query, road, province, kind, selectedId, con
       ) : partial ? (
         <div className="flex items-start gap-3 rounded-2xl border border-warning/20 bg-warning/[0.06] px-4 py-3.5 text-sm text-text-secondary" role="status">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
-          <span><span className="font-medium text-text-primary">Carga parcial del catálogo.</span> Se muestran {controls.length} de {total} ubicaciones publicadas. No es el catálogo completo por un problema de actualización.</span>
+          <span><span className="font-medium text-text-primary">Carga parcial del catálogo.</span> Catálogo (backend): {total}. Cargados: {typeof loadedCount === "number" ? loadedCount : controls.length}. Mostrados: {controls.length}. No es el catálogo completo por un problema de actualización.</span>
         </div>
       ) : (
         <div className={cn("flex items-start gap-3 rounded-2xl border px-4 py-3.5 text-sm text-text-secondary", sourceFreshness.isStale ? "border-warning/20 bg-warning/[0.06]" : "border-white/[0.08] bg-white/[0.03]")} role="status">
@@ -242,6 +242,15 @@ export function SpeedControlsView({ query, road, province, kind, selectedId, con
               </form>
             </div>
           </div>
+
+      {possibleDuplicateRecords > 0 && !isDemo && (
+        <div className="flex items-start gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm text-text-secondary" role="status">
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-information" aria-hidden="true" />
+          <span>
+            Se han detectado {possibleDuplicateRecords} registros candidatos a posible duplicado (misma carretera, tipo y etiqueta, sin coordenadas, con identificadores distintos). No se han eliminado.
+          </span>
+        </div>
+      )}
 
           <SpeedControlsMap controls={filtered} selectedId={selected?.id} />
         </div>

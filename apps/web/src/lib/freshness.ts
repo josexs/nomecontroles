@@ -1,4 +1,5 @@
 import type { SourceStatus } from "@/lib/api";
+import { formatDateTime } from "@/lib/date";
 
 export type FreshnessTone = "success" | "warning" | "neutral";
 
@@ -40,9 +41,8 @@ export function describeSourceFreshness(
 
 export function formatFreshnessDate(value: string | null | undefined): string | null {
   if (!value) return null;
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return null;
-  return d.toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" });
+  const formatted = formatDateTime(value);
+  return formatted === "—" ? null : formatted;
 }
 
 /**

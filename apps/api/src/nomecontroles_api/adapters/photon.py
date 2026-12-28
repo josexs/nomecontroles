@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass, field
 from typing import Optional
 from urllib.parse import urlparse
 
@@ -19,6 +20,17 @@ SOURCE_URL = "https://photon.komoot.io/"
 IBERIA_BALEARES_BBOX = (-9.5, 35.5, 4.5, 44.0)
 CANARIAS_BBOX = (-18.5, 27.5, -13.0, 29.6)
 SPAIN_BBOXES = (IBERIA_BALEARES_BBOX, CANARIAS_BBOX)
+BBOX_ZONE_NAMES = {
+    IBERIA_BALEARES_BBOX: "peninsula_baleares",
+    CANARIAS_BBOX: "canarias",
+}
+
+
+@dataclass
+class GeocodeSearchResult:
+    places: list[Place]
+    coverage: str  # "complete" | "partial"
+    failed_zones: list[str] = field(default_factory=list)
 
 
 def _place_id(props: dict) -> Optional[str]:
@@ -76,7 +88,7 @@ class PhotonGeocoder:
         self.max_bytes = max_bytes
         self.source = SourceRef(name=SOURCE_NAME, kind="demo", url=SOURCE_URL)
 
-    def search(self, query: str, *, limit: int = 5) -> list[Place]:
+    def search(self, query: str, *, limit: int = 5) -> GeocodeSearchResult:
         q = (query or "").strip()
         if not q:
             raise ValueError("Empty query")
@@ -88,13 +100,17 @@ class PhotonGeocoder:
             raise ValueError("Only http/https URLs are allowed")
         seen_ids: set[str] = set()
         merged: list[Place] = []
-        errors: list[str] = []
+        failed_zones: list[str] = []
+        succeeded = 0
         for bbox in SPAIN_BBOXES:
+            zone = BBOX_ZONE_NAMES.get(bbox, "unknown")
             try:
                 payload = self._fetch_box(q, limit, bbox)
             except Exception as exc:
-                errors.append(type(exc).__name__)
+                logger.warning("Geocoder bbox failed zone=%s error_type=%s", zone, type(exc).__name__)
+                failed_zones.append(zone)
                 continue
+            succeeded += 1
             # Both boxes are always queried: stopping at the first box's
             # quota would hide the other territory (e.g. Canarian cities
             # behind peninsular homonyms). Merge, dedupe, then cut.
@@ -103,11 +119,16 @@ class PhotonGeocoder:
                     continue
                 seen_ids.add(place.id)
                 merged.append(place)
-        if errors:
-            # A failed zone must never present as a complete search: callers
-            # (and users) would read partial results as full coverage.
-            raise RuntimeError(f"Geocoder request failed: {errors[0]}")
-        return merged[:limit]
+        if failed_zones and succeeded == 0:
+            # No zone returned a usable response: fail clearly.
+            raise RuntimeError(f"Geocoder request failed: {','.join(failed_zones)}")
+        coverage = "partial" if failed_zones else "complete"
+        if failed_zones:
+            logger.warning(
+                "Geocoder partial coverage failed_zones=%s returned=%s",
+                ",".join(failed_zones), len(merged),
+            )
+        return GeocodeSearchResult(places=merged[:limit], coverage=coverage, failed_zones=failed_zones)
 
     def _fetch_box(self, q: str, limit: int, bbox: tuple[float, float, float, float]) -> bytes:
         params = {

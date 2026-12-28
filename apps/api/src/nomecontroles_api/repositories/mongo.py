@@ -502,17 +502,77 @@ def _escape_regex(value: str) -> str:
     return re.escape(value)
 
 
+_ROMAN_ROAD_NUMERALS = ("VIII", "VII", "III", "IX", "IV", "VI", "II", "X", "V", "I")
+
+
+def _parse_road_id(value: str) -> tuple[str, str, str] | None:
+    """Parse a road identifier into (prefix, number_token, suffix).
+
+    Supports numeric ids (A-6, M-506, A-92M) and a closed roman set
+    (N-I..N-X). Returns None when not a recognized road identifier.
+    """
+    import re
+    raw = (value or "").strip().upper().replace(" ", "").replace("-", "")
+    m = re.fullmatch(r"([A-Z]{1,3})(\d{1,4})([A-Z]?)", raw)
+    if m:
+        return m.group(1), m.group(2), m.group(3)
+    # Roman numerals (closed set), longest-first to avoid prefix ambiguity.
+    for roman in _ROMAN_ROAD_NUMERALS:
+        if raw.endswith(roman):
+            prefix = raw[: -len(roman)]
+            if re.fullmatch(r"[A-Z]{1,3}", prefix):
+                return prefix, roman, ""
+    return None
+
+
+def _normalize_road_id(value: str) -> str | None:
+    """Normalize a road identifier for exact matching (A-6/A6/a 6 -> A-6)."""
+    parsed = _parse_road_id(value)
+    if not parsed:
+        return None
+    prefix, num, suffix = parsed
+    return f"{prefix}-{num}{suffix}"
+
+
+def _road_query_regex(q: str) -> str | None:
+    """Boundary-safe regex for road identifiers.
+
+    Matches the normalized road token without matching a different number
+    (e.g. A-6 must not match A-66, N-II must not match N-III).
+    """
+    import re
+    parsed = _parse_road_id(q)
+    if not parsed:
+        return None
+    prefix, num, suffix = parsed
+    sep = r"[- ]?"
+    # Forbid trailing alnum that would change the number/token.
+    return rf"(^|[^A-Z0-9]){re.escape(prefix)}{sep}{re.escape(num)}{re.escape(suffix)}(?![0-9A-Z])"
+
+
 def _apply_text_query(query: dict[str, Any], q: Optional[str], fields: list[str]) -> None:
-    """Add a case-insensitive substring match over the given fields.
+    """Add a case-insensitive match over the given fields.
 
     Blank queries leave the query untouched (no filter). The needle is
     regex-escaped so characters like ``-`` or ``/`` in road names ("A-6",
     "AP-7") match literally and can never alter the query shape.
+
+    For road-identifier queries (e.g. A-6), the road field uses a
+    boundary-safe token match so A-6 does not match A-66/A-67.
     """
+    import re
     if not q or not q.strip():
         return
     needle = _escape_regex(q.strip())
-    query["$or"] = [{field: {"$regex": needle, "$options": "i"}} for field in fields]
+    road_re = _road_query_regex(q)
+    ors = []
+    for field in fields:
+        if road_re:
+            # Road-identifier query: boundary-safe match prevents A-6 matching A-66.
+            ors.append({field: {"$regex": road_re, "$options": "i"}})
+        else:
+            ors.append({field: {"$regex": needle, "$options": "i"}})
+    query["$or"] = ors
 
 
 def _apply_camera_text_query(query: dict[str, Any], q: Optional[str]) -> None:

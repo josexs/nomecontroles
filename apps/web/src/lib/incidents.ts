@@ -10,6 +10,8 @@ export interface IncidentsViewData {
   apiError?: string;
   isDemoFallback: boolean;
   isEmpty: boolean;
+  timedOut?: boolean;
+  transient?: boolean;
 }
 
 export interface StatusViewData {
@@ -17,6 +19,8 @@ export interface StatusViewData {
   mode: DataMode;
   apiError?: string;
   isDemoFallback: boolean;
+  timedOut?: boolean;
+  transient?: boolean;
 }
 
 export interface SsrLoadOptions {
@@ -42,6 +46,8 @@ export async function loadIncidents(query: IncidentsQuery = {}, options: SsrLoad
       apiError: result.error,
       isDemoFallback: true,
       isEmpty: true,
+      timedOut: result.timedOut,
+      transient: result.transient,
     };
   }
 
@@ -71,6 +77,8 @@ export async function loadSourceStatus(options: { timeoutMs?: number; retryTrans
     mode: result.mode,
     apiError: result.error,
     isDemoFallback: result.mode === "demo-fallback",
+    timedOut: result.timedOut,
+    transient: result.transient,
   };
 }
 
@@ -134,6 +142,8 @@ export async function loadAllIncidentsForMap(maxItems = 1500, signal?: AbortSign
       isDemoFallback: true,
       isEmpty: true,
       isTruncated: false,
+      timedOut: first.timedOut,
+      transient: first.transient,
     };
   }
 
@@ -165,6 +175,8 @@ export async function loadAllIncidentsForMap(maxItems = 1500, signal?: AbortSign
           isDemoFallback: false,
           isEmpty: items.length === 0,
           isTruncated: true,
+          timedOut: next.timedOut,
+          transient: next.transient,
         };
       }
       if (next.items.length === 0) {

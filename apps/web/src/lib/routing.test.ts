@@ -37,11 +37,13 @@ describe("getPlaces", () => {
     expect(spy).not.toHaveBeenCalled();
   });
 
-  it("surfaces provider failures as error (never fake places)", async () => {
+  it("falls back to local frequent places when provider fails", async () => {
     global.fetch = vi.fn().mockRejectedValue(new Error("geocoder down")) as unknown as typeof fetch;
     const res = await getPlaces("Zaragoza");
-    expect(res.items).toEqual([]);
-    expect(res.error).toContain("geocoder down");
+    expect(res.items.length).toBeGreaterThan(0);
+    expect(res.items[0].name).toBe("Zaragoza");
+    expect(res.fallback).toBe(true);
+    expect(res.error).toContain("no está disponible");
   });
 
   it("aborted autocomplete rejects (superseded keystrokes are not errors)", async () => {
@@ -56,6 +58,21 @@ describe("getPlaces", () => {
     const pending = getPlaces("Zar", ctrl.signal);
     ctrl.abort();
     await expect(pending).rejects.toThrow();
+  });
+
+  it("returns partial coverage warning when backend reports partial coverage", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({
+        data: [{ id: "1", name: "Zaragoza", detail: "Aragón", lat: 41.65, lon: -0.88, kind: "locality", source: { name: "Photon", kind: "demo" } }],
+        meta: { coverage: "partial", failedZones: ["canarias"] },
+      }),
+    }) as unknown as typeof fetch;
+    const res = await getPlaces("Zaragoza");
+    expect(res.items[0].name).toBe("Zaragoza");
+    expect(res.partial).toBe(true);
+    expect(res.error).toContain("parciales");
+    expect(res.error).toContain("Canarias");
   });
 });
 
