@@ -5,7 +5,7 @@ const DEFAULT_PHOTON_URL = "https://photon.komoot.io";
 const PROVIDER_TIMEOUT_MS = 5000;
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;
-const RATE_LIMIT_REQUESTS = 30;
+const RATE_LIMIT_REQUESTS = 60;
 const SPAIN_BOXES = [
   { name: "peninsula_baleares", bbox: "-9.5,35.5,4.5,44.0" },
   { name: "canarias", bbox: "-18.5,27.5,-13.0,29.6" },
@@ -144,6 +144,10 @@ export async function GET(request: Request): Promise<NextResponse> {
   const requestedLimit = Number(url.searchParams.get("limit") ?? "5");
   const limit = Number.isFinite(requestedLimit) ? Math.max(1, Math.min(Math.trunc(requestedLimit), 10)) : 5;
 
+  const key = cacheKey(query, limit);
+  const cached = responseCache.get(key);
+  if (cached && cached.expiresAt > now) return jsonResponse(cached.body, "hit");
+
   const retryAfter = consumeRateLimit(clientRateKey(request), now);
   if (retryAfter > 0) {
     return NextResponse.json({ error: "Demasiadas consultas. Inténtalo de nuevo en unos segundos." }, {
@@ -151,10 +155,6 @@ export async function GET(request: Request): Promise<NextResponse> {
       headers: { "Retry-After": String(retryAfter) },
     });
   }
-
-  const key = cacheKey(query, limit);
-  const cached = responseCache.get(key);
-  if (cached && cached.expiresAt > now) return jsonResponse(cached.body, "hit");
 
   const results = await Promise.all(SPAIN_BOXES.map(async (zone) => {
     try {

@@ -147,16 +147,27 @@ describe("GET /api/geocode", () => {
     expect(global.fetch).toHaveBeenCalledTimes(2);
   });
 
-  it("applies a light per-IP rate limit without blocking normal autocomplete use", async () => {
+  it("does not spend rate-limit quota on cached autocomplete responses", async () => {
     mockPhotonByBox([feature("Móstoles", [-3.86, 40.32], { osm_id: 1 })]);
-    const url = "https://nomecontroles.test/api/geocode?q=rate-limit&limit=5";
+    const url = "https://nomecontroles.test/api/geocode?q=cache-rate-limit&limit=5";
     const init = { headers: { "x-forwarded-for": "203.0.113.10" } };
 
-    for (let index = 0; index < 30; index += 1) {
+    for (let index = 0; index < 65; index += 1) {
       const response = await GET(new Request(url, init));
       expect(response.status).toBe(200);
     }
-    const limited = await GET(new Request(url, init));
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("applies a light per-IP rate limit to uncached provider lookups", async () => {
+    mockPhotonByBox([feature("Móstoles", [-3.86, 40.32], { osm_id: 1 })]);
+    const init = { headers: { "x-forwarded-for": "203.0.113.11" } };
+
+    for (let index = 0; index < 60; index += 1) {
+      const response = await GET(new Request(`https://nomecontroles.test/api/geocode?q=rate-limit-${index}&limit=5`, init));
+      expect(response.status).toBe(200);
+    }
+    const limited = await GET(new Request("https://nomecontroles.test/api/geocode?q=rate-limit-60&limit=5", init));
     expect(limited.status).toBe(429);
     expect(limited.headers.get("Retry-After")).toBeTruthy();
   });
