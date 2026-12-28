@@ -91,6 +91,26 @@ describe("GET /api/geocode", () => {
     expect(body.meta).toEqual({ coverage: "partial", failedZones: ["canarias"] });
   });
 
+  it("does not cache partial coverage, so retry can recover a failed zone", async () => {
+    const mostoles = feature("Móstoles", [-3.86, 40.32], { osm_id: 1 });
+    let canariasFails = true;
+    global.fetch = vi.fn().mockImplementation((input: unknown) => {
+      const url = new URL(String(input));
+      const isCanarias = url.searchParams.get("bbox")?.startsWith("-18.5");
+      return Promise.resolve(isCanarias && canariasFails ? photonResponse([], 503) : photonResponse([mostoles]));
+    }) as unknown as typeof fetch;
+    const url = "https://nomecontroles.test/api/geocode?q=retry-mostoles";
+
+    const first = await GET(new Request(url));
+    expect((await first.json()).meta.coverage).toBe("partial");
+    canariasFails = false;
+    const second = await GET(new Request(url));
+    const secondBody = await second.json();
+    expect(second.status).toBe(200);
+    expect(secondBody.meta.coverage).toBe("complete");
+    expect(global.fetch).toHaveBeenCalledTimes(4);
+  });
+
   it("filters out Portuguese border localities instead of presenting them as Spanish", async () => {
     mockPhotonByBox([
       feature("Valença", [-8.645, 42.03], { country: "Portugal", countrycode: "PT", state: "Viana do Castelo" }),

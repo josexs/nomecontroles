@@ -188,6 +188,8 @@ export async function GET(request: Request): Promise<NextResponse> {
     data: Array.from(places.values()).slice(0, limit),
     meta: { coverage: failedZones.length ? "partial" : "complete", failedZones: failedZones.length ? failedZones : null },
   };
-  responseCache.set(key, { expiresAt: now + CACHE_TTL_MS, body });
+  if (body.meta.coverage === "complete") {
+    responseCache.set(key, { expiresAt: now + CACHE_TTL_MS, body });
+  }
   return jsonResponse(body, "miss");
 }
