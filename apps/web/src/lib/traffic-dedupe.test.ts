@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Camera, Incident, SpeedControl } from "@/types/traffic";
 import { cameraPositionDetails } from "./cameras";
-import { dedupeDgtIncidentRecords, dedupePublishedSpeedControls } from "./traffic-dedupe";
+import { dedupeDgtIncidentRecords, dedupePublishedSpeedControls, speedControlMatchesId } from "./traffic-dedupe";
 
 function radar(id: string, direction = "positive"): SpeedControl {
   return {
@@ -52,6 +52,15 @@ describe("source-aware traffic deduplication", () => {
 
     const oppositeDirections = dedupePublishedSpeedControls([radar("dgrad:one"), radar("dgrad:two", "negative")]);
     expect(oppositeDirections).toHaveLength(2);
+  });
+
+  it("keeps merged radar ids as aliases for saved links", () => {
+    const [canonical] = dedupePublishedSpeedControls([radar("dgrad:one"), radar("dgrad:two")]);
+
+    expect(canonical.id).toBe("dgrad:one");
+    expect(canonical.mergedIds).toEqual(["dgrad:one", "dgrad:two"]);
+    expect(speedControlMatchesId(canonical, "dgrad:two")).toBe(true);
+    expect(speedControlMatchesId(canonical, "dgrad:other")).toBe(false);
   });
 
   it("collapses identical records in one DGT situation and retains lane/direction differences", () => {

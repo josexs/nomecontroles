@@ -4,6 +4,7 @@ import { EmptyState } from "@/components/ui/panel";
 import { FreshnessLabel } from "@/components/ui/status";
 import { cn, formatCameraDirection, formatKilometerPoint, formatKilometerText, formatSpeedLimit } from "@/lib/utils";
 import { formatSpeedControlKind, getRadarsSource, describeRadarsFreshness, buildSpeedControlsHref } from "@/lib/speed-controls";
+import { speedControlMatchesId } from "@/lib/traffic-dedupe";
 import { describeSourceFreshness, formatFreshnessDate } from "@/lib/freshness";
 import { formatDateTime } from "@/lib/date";
 import type { SpeedControl } from "@/types/traffic";
@@ -77,7 +78,7 @@ export function SpeedControlsView({ query, road, province, kind, selectedId, vis
 
   const fixedCount = filtered.filter((c) => c.kind === "fixed").length;
   const sectionCount = filtered.filter((c) => c.kind === "section").length;
-  const selected = controls.find((c) => c.id === selectedId) ?? filtered[0] ?? controls[0];
+  const selected = controls.find((c) => speedControlMatchesId(c, selectedId)) ?? filtered[0] ?? controls[0];
   const hasFilters = !!(query || road || province || kind);
 
   const listLimit = Math.min(2000, Math.max(100, visibleLimit));
