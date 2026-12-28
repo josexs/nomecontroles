@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detectPossibleSpeedControlDuplicates } from "./speed-controls";
+import { buildSpeedControlsHref, detectPossibleSpeedControlDuplicates, normalizeLiveSpeedControl } from "./speed-controls";
 import type { SpeedControl } from "@/types/traffic";
 
 function fixed(id: string, overrides: Partial<SpeedControl> = {}): SpeedControl {
@@ -29,6 +29,22 @@ function section(id: string, overrides: Partial<SpeedControl> = {}): SpeedContro
     ...overrides,
   } as SpeedControl;
 }
+
+describe("normalizeLiveSpeedControl", () => {
+  it("uses the numeric kilometre field as the single rounding source in display names", () => {
+    const control = normalizeLiveSpeedControl(fixed("c1", { name: "A-2 · km 272,9", kilometerPoint: 272.95 }));
+    expect(control.name).toBe("A-2 · km 273,0");
+  });
+
+  it("uses both numeric endpoints as the rounding source in section names", () => {
+    const control = normalizeLiveSpeedControl(section("s1", {
+      name: "A-397 · tramo km 28,0–30,1",
+      kilometerPoint: 28.02,
+      kilometerPointEnd: 30.04,
+    }));
+    expect(control.name).toBe("A-397 · tramo km 28,0–30,0");
+  });
+});
 
 describe("detectPossibleSpeedControlDuplicates", () => {
   it("does not flag valid Point geometry", () => {
@@ -87,5 +103,15 @@ describe("detectPossibleSpeedControlDuplicates", () => {
     expect(r.records).toBe(2);
     expect(r.byId["c1"]).toBeTruthy();
     expect(r.byId["c3"]).toBeUndefined();
+  });
+});
+
+describe("speed controls pagination links", () => {
+  it("preserves filters and selection while increasing the visible limit", () => {
+    const href = buildSpeedControlsHref(
+      { q: "A-6", road: "A-6", province: "Madrid", kind: "section", selectedId: "dgrad:one", mostrar: "100" },
+      { mostrar: "200" },
+    );
+    expect(href).toBe("/controles?q=A-6&carretera=A-6&provincia=Madrid&tipo=section&control=dgrad%3Aone&mostrar=200");
   });
 });

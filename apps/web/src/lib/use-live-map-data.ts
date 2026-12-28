@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getSourceStatus, type DataMode, type SourceStatus } from "./api";
 import { loadAllCameras } from "./cameras";
 import { loadAllIncidentsForMap } from "./incidents";
-import { MAP_REFRESH_INTERVALS, lastSuccessOf, runRefreshCycle, INCIDENTS_SOURCE_KEY, CAMERAS_SOURCE_KEY } from "./live-refresh";
+import { MAP_REFRESH_INTERVALS, lastSuccessOf, latestSourceSuccessAt, runRefreshCycle, INCIDENTS_SOURCE_KEY, CAMERAS_SOURCE_KEY } from "./live-refresh";
 import type { Camera, Incident, SpeedControl } from "@/types/traffic";
 
 export interface LiveMapSnapshot {
@@ -48,7 +48,7 @@ export interface LiveMapState extends LiveMapSnapshot {
 export function useLiveMapData(initial: LiveMapSnapshot): LiveMapState & { refreshNow: () => void } {
   const [state, setState] = useState<LiveMapState>(() => ({
     ...initial,
-    lastUpdated: new Date().toISOString(),
+    lastUpdated: latestSourceSuccessAt(initial.sourceStatus, [INCIDENTS_SOURCE_KEY, CAMERAS_SOURCE_KEY, "dgt_radars_v1"]),
     refreshing: false,
   }));
   const aliveRef = useRef(true);

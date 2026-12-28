@@ -2,7 +2,7 @@ import Link from "next/link";
 import { AlertTriangle, Clock, MapPin, Filter, X, ChevronLeft, ChevronRight, Info, ArrowUpRight, Search } from "lucide-react";
 import { Panel, PanelHeader, EmptyState } from "@/components/ui/panel";
 import { LifecycleBadge, SeverityBadge } from "@/components/ui/status";
-import { cn, formatCategory, formatStatus, humanizeIncidentDescription } from "@/lib/utils";
+import { cn, formatCategory, formatKilometerText, formatSeverity, formatSourceName, formatStatus, humanizeIncidentDescription } from "@/lib/utils";
 import { describeSourceFreshness, formatFreshnessDate } from "@/lib/freshness";
 import type { Incident } from "@/types/traffic";
 import type { DataMode, SourceStatus } from "@/lib/api";
@@ -142,7 +142,7 @@ export function IncidentsListView({ incidents, total, limit, offset, mode, isEmp
               <p className="mt-1.5 text-xs text-text-secondary">En esta página</p>
             </div>
             <div className="min-w-0">
-              <p className="flex items-center gap-2 text-[11px] uppercase tracking-[0.16em] text-text-secondary"><span className="h-1.5 w-1.5 rounded-full bg-warning" aria-hidden />Leves / info</p>
+              <p className="flex items-center gap-2 text-[11px] uppercase tracking-[0.16em] text-text-secondary"><span className="h-1.5 w-1.5 rounded-full bg-warning" aria-hidden />Leves, información y sin dato</p>
               <p className="mt-2 font-display text-4xl font-semibold tracking-tight text-text-primary">{isUnavailable ? "—" : severityCounts.minor + severityCounts.info}</p>
               <p className="mt-1.5 text-xs text-text-secondary">En esta página</p>
             </div>
@@ -220,7 +220,7 @@ export function IncidentsListView({ incidents, total, limit, offset, mode, isEmp
                 <label className="block text-sm">
                   <span className="mb-1.5 block text-text-secondary">Severidad</span>
                   <select name="severity" defaultValue={query.severity ?? ""} className="w-full rounded-xl border border-white/[0.08] bg-black/20 px-3 py-2.5 text-sm text-text-primary focus:border-brand/50 focus:outline-none">
-                    {severityOptions.map((v) => <option key={v || "all"} value={v}>{v ? (v === "critical" ? "Crítica" : v === "moderate" ? "Moderada" : v === "minor" ? "Leve" : v === "info" ? "Informativa" : "Sin datos") : "Todas las severidades"}</option>)}
+                    {severityOptions.map((v) => <option key={v || "all"} value={v}>{v ? formatSeverity(v) : "Todas las severidades"}</option>)}
                   </select>
                 </label>
                 <label className="block text-sm">
@@ -252,7 +252,7 @@ export function IncidentsListView({ incidents, total, limit, offset, mode, isEmp
               <div>
                 <h2 className="font-display text-lg font-semibold tracking-tight text-text-primary">Resultados</h2>
                 <p className="mt-1 text-sm text-text-secondary">
-                  {isUnavailable ? "Sin datos disponibles." : <>{total} incidencia{total === 1 ? "" : "s"}{hasFilters ? " (filtradas)" : ""} · Página {page} de {totalPages}</>}
+                  {isUnavailable ? "Sin datos disponibles." : <>{total} incidencia{total === 1 ? "" : "s"}{hasFilters ? " (filtradas)" : ""} · Página {page} de {totalPages}. La DGT puede publicar varios registros de una misma situación; mapa y estadísticas los consolidan.</>}
                 </p>
               </div>
               <Link href="/mapa" className="inline-flex items-center gap-2 rounded-xl border border-white/[0.10] bg-white/[0.03] px-3.5 py-2 text-sm font-medium text-text-primary transition-colors hover:bg-white/[0.06]">
@@ -288,14 +288,14 @@ export function IncidentsListView({ incidents, total, limit, offset, mode, isEmp
                         </div>
                         <h3 className="mt-3 text-base font-medium text-text-primary">
                           <Link href={`/incidencias/${encodeURIComponent(incident.id)}`} className="transition-colors hover:text-brand">
-                            {incident.title}
+                            {humanizeIncidentDescription(incident.title)}
                           </Link>
                         </h3>
                         <p className="mt-1.5 text-sm leading-relaxed text-text-secondary line-clamp-2">{humanizeIncidentDescription(incident.description) || "Sin descripción adicional."}</p>
                         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-text-secondary">
-                          <span className="inline-flex items-center gap-1.5"><MapPin className="h-3.5 w-3.5" aria-hidden />{incident.location || incident.province || "Ubicación no disponible"}</span>
+                          <span className="inline-flex items-center gap-1.5"><MapPin className="h-3.5 w-3.5" aria-hidden />{formatKilometerText(incident.location || incident.province || "Ubicación no disponible")}</span>
                           <span className="inline-flex items-center gap-1.5"><Clock className="h-3.5 w-3.5" aria-hidden />{formatDate(incident.updatedAt)}</span>
-                          {incident.source?.name && <span className="text-text-secondary/70">Fuente: {incident.source.name}</span>}
+                          {incident.source?.name && <span className="text-text-secondary/70">Fuente: {formatSourceName(incident.source.name)}</span>}
                         </div>
                         <ObservationLine incident={incident} />
                       </div>

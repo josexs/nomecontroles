@@ -46,6 +46,7 @@ type PageProps = {
     provincia?: string;
     tipo?: string;
     control?: string;
+    mostrar?: string;
   }>;
 };
 
@@ -60,6 +61,8 @@ export default async function ControlesPage({ searchParams }: PageProps) {
   const road = params.carretera ?? "";
   const province = params.provincia ?? "";
   const kind = params.tipo ?? "";
+  const requestedVisible = Number.parseInt(params.mostrar ?? "", 10);
+  const visibleLimit = Number.isFinite(requestedVisible) ? Math.min(2000, Math.max(100, requestedVisible)) : 100;
 
   // The full catalogue (~740 records) is loaded once; road/province/kind
   // and text search filter client-side in the view (same pattern as /camaras).
@@ -70,6 +73,7 @@ export default async function ControlesPage({ searchParams }: PageProps) {
       province={province}
       kind={kind}
       selectedId={params.control ?? ""}
+      visibleLimit={visibleLimit}
       controls={data.controls}
       total={data.total}
       loadedCount={data.controls.length}

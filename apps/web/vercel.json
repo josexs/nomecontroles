@@ -1,0 +1,4 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "ignoreCommand": "sh -c '[ \"$VERCEL_ENV\" = preview ] && exit 1 || exit 0'"
+}

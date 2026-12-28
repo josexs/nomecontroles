@@ -63,6 +63,18 @@ export function lastSuccessOf(sources: SourceStatus[], key: string): string | nu
   return sources.find((s) => s.sourceKey === key)?.lastSuccessAt ?? null;
 }
 
+export function latestSourceSuccessAt(sources: SourceStatus[], sourceKeys?: readonly string[]): string | null {
+  let latest: { value: string; timestamp: number } | null = null;
+  for (const source of sources) {
+    if (sourceKeys && !sourceKeys.includes(source.sourceKey)) continue;
+    const value = source.lastSuccessAt;
+    if (!value) continue;
+    const timestamp = Date.parse(value);
+    if (Number.isFinite(timestamp) && (!latest || timestamp > latest.timestamp)) latest = { value, timestamp };
+  }
+  return latest?.value ?? null;
+}
+
 /**
  * One refresh cycle: single `/status` request, then per-source reload only
  * when that source's `lastSuccessAt` moved since the last load.

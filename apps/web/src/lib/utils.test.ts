@@ -4,7 +4,16 @@ import {
   formatDirection,
   formatCameraDirection,
   formatLaneInfo,
+  formatDgtToken,
+  formatKilometerPoint,
+  formatKilometerText,
+  formatSeverity,
+  formatSpeedLimit,
+  formatSourceName,
   humanizeIncidentDescription,
+  filterValuesEqual,
+  matchingFilterOption,
+  userFacingServiceError,
 } from "./utils";
 
 describe("safeDecodePathParam", () => {
@@ -79,6 +88,12 @@ describe("formatDgtCause / humanizeIncidentDescription", () => {
 
   it("humanizes cause-only description", () => {
     expect(humanizeIncidentDescription("Causa: roadworks")).toBe("Obras.");
+    expect(humanizeIncidentDescription("Obras / mantenimiento: roadworks")).toBe("Obras / mantenimiento");
+  });
+
+  it("translates the DGT object-on-road enum", () => {
+    expect(formatDgtToken("objectOnTheRoad")).toBe("Objeto en la calzada");
+    expect(humanizeIncidentDescription("Causa: objectOnTheRoad")).toBe("Objeto en la calzada.");
   });
 
   it("returns readable fallback for unknown cause code without leaking raw token style to UI", () => {
@@ -98,6 +113,47 @@ describe("formatDgtCause / humanizeIncidentDescription", () => {
     const out = humanizeIncidentDescription("Incidencia por vehicleObstruction en calzada");
     expect(out).not.toContain("vehicleObstruction");
     expect(out).toContain("Obstáculo por vehículo");
+  });
+});
+
+describe("filterValuesEqual", () => {
+  it("matches canonical road identifiers when the published code contains spaces", () => {
+    expect(filterValuesEqual("N 340", "N340")).toBe(true);
+    expect(filterValuesEqual("ma 20", "MA20")).toBe(true);
+    expect(filterValuesEqual("N 340", "N341")).toBe(false);
+  });
+
+  it("maps a saved filter variant back to the canonical selector option", () => {
+    expect(matchingFilterOption(["A-6", "N340"], "n 340")).toBe("N340");
+    expect(matchingFilterOption(["Madrid", "Segovia"], "segovia")).toBe("Segovia");
+    expect(matchingFilterOption(["A-6"], "missing")).toBe("missing");
+  });
+});
+
+describe("user-facing labels", () => {
+  it("formats kilometer points and text to one decimal in Spanish", () => {
+    expect(formatKilometerPoint(19.158)).toBe("km 19,2");
+    expect(formatKilometerText("A-6 km 19.158 – km 20")).toBe("A-6 km 19,2 – km 20,0");
+  });
+
+  it("uses the same severity and source labels throughout the app", () => {
+    expect(formatSeverity("info")).toBe("Información");
+    expect(formatSeverity("unknown")).toBe("Sin dato");
+    expect(formatSeverity("unmappedCode")).toBe("Sin dato");
+    expect(formatSourceName("DGT (NAP DATEX2 v3.7 incidents)")).toBe("DGT · incidencias");
+  });
+
+  it("shows published speed limits or an explicit missing-value label", () => {
+    expect(formatSpeedLimit(120)).toBe("120 km/h");
+    expect(formatSpeedLimit(null)).toBe("Límite no publicado");
+  });
+});
+
+describe("userFacingServiceError", () => {
+  it("hides transport jargon and preserves product-copy errors", () => {
+    expect(userFacingServiceError("API error 502", "Servicio no disponible")).toBe("Servicio no disponible");
+    expect(userFacingServiceError("Failed to fetch", "Servicio no disponible")).toBe("Servicio no disponible");
+    expect(userFacingServiceError("Presupuesto de carga agotado", "Servicio no disponible")).toBe("Presupuesto de carga agotado");
   });
 });
 

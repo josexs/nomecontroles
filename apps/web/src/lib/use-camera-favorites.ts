@@ -1,12 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import {
   CAMERA_FAVORITES_STORAGE_KEY,
+  cameraMatchesFavorite,
   getCameraFavoriteId,
-  isCameraFavorite,
   readCameraFavoriteIds,
-  toggleCameraFavoriteId,
+  toggleCameraFavorite,
   writeCameraFavoriteIds,
 } from "@/lib/camera-favorites";
 
@@ -16,12 +16,17 @@ type CameraFavoriteLike = {
 };
 
 const CHANGE_EVENT = "nomecontroles:favorites:cameras";
+const useIsomorphicLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 export function useCameraFavorites() {
   const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
+  const [hasLoaded, setHasLoaded] = useState(false);
 
-  useEffect(() => {
-    const sync = () => setFavoriteIds(readCameraFavoriteIds(window.localStorage));
+  useIsomorphicLayoutEffect(() => {
+    const sync = () => {
+      setFavoriteIds(readCameraFavoriteIds(window.localStorage));
+      setHasLoaded(true);
+    };
     sync();
     const onStorage = (event: StorageEvent) => {
       if (event.key && event.key !== CAMERA_FAVORITES_STORAGE_KEY) return;
@@ -37,21 +42,17 @@ export function useCameraFavorites() {
   }, []);
 
   const toggleFavorite = useCallback((camera: CameraFavoriteLike | null | undefined) => {
-    const id = getCameraFavoriteId(camera);
-    if (!id || typeof window === "undefined") return;
-    const next = toggleCameraFavoriteId(readCameraFavoriteIds(window.localStorage), id);
+    if (!getCameraFavoriteId(camera) || typeof window === "undefined") return;
+    const next = toggleCameraFavorite(readCameraFavoriteIds(window.localStorage), camera);
     writeCameraFavoriteIds(next, window.localStorage);
     setFavoriteIds(next);
     window.dispatchEvent(new Event(CHANGE_EVENT));
   }, []);
 
   const isFavorite = useCallback(
-    (camera: CameraFavoriteLike | null | undefined) => {
-      const id = getCameraFavoriteId(camera);
-      return isCameraFavorite(favoriteIds, id);
-    },
+    (camera: CameraFavoriteLike | null | undefined) => cameraMatchesFavorite(favoriteIds, camera),
     [favoriteIds],
   );
 
-  return { favoriteIds, isFavorite, toggleFavorite, getCameraFavoriteId };
+  return { favoriteIds, hasLoaded, isFavorite, toggleFavorite, getCameraFavoriteId };
 }

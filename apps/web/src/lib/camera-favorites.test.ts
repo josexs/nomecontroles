@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   CAMERA_FAVORITES_STORAGE_KEY,
+  cameraMatchesFavorite,
+  getCameraFavoriteAliases,
   getCameraFavoriteId,
   isCameraFavorite,
   parseCameraFavoriteIds,
   readCameraFavoriteIds,
   serializeCameraFavoriteIds,
+  toggleCameraFavorite,
   toggleCameraFavoriteId,
   writeCameraFavoriteIds,
 } from "./camera-favorites";
@@ -66,5 +69,20 @@ describe("camera-favorites storage", () => {
     expect(isCameraFavorite(["163994"], "163994")).toBe(true);
     expect(isCameraFavorite(["163994"], "161042")).toBe(false);
     expect(isCameraFavorite(["163994"], null)).toBe(false);
+  });
+
+  it("matches canonical and legacy prefixed camera identifiers", () => {
+    const camera = { sourceId: "1667", id: "dgtcam:1667" };
+    expect(getCameraFavoriteAliases(camera)).toEqual(["1667", "dgtcam:1667"]);
+    expect(cameraMatchesFavorite(["1667"], camera)).toBe(true);
+    expect(cameraMatchesFavorite(["dgtcam:1667"], camera)).toBe(true);
+    expect(cameraMatchesFavorite(["dgtcam:1668"], camera)).toBe(false);
+  });
+
+  it("stores the canonical sourceId but removes every alias when unfavoriting", () => {
+    const camera = { sourceId: "1667", id: "dgtcam:1667" };
+    expect(toggleCameraFavorite([], camera)).toEqual(["1667"]);
+    expect(toggleCameraFavorite(["dgtcam:1667"], camera)).toEqual([]);
+    expect(toggleCameraFavorite(["dgtcam:1667", "1667", "1668"], camera)).toEqual(["1668"]);
   });
 });

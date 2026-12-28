@@ -2,6 +2,7 @@ import type { Camera, FreshnessState, Incident, SpeedControl } from "@/types/tra
 import { dedupeCameraMarkers } from "./camera-geo";
 import { dedupeIncidentMarkers } from "./incident-geo";
 import { dedupeSpeedControlMarkers, getSpeedControlMarkerPoint } from "./speed-control-geo";
+import { filterValuesEqual, uniqueFilterOptions } from "./utils";
 
 export interface IncidentMapFilter {
   category?: string;
@@ -16,15 +17,11 @@ export interface CameraMapFilter {
   road?: string;
 }
 
-function equalsIgnoreCase(a: string | null | undefined, b: string): boolean {
-  return (a ?? "").toLowerCase() === b.toLowerCase();
-}
-
 export function filterIncidents(incidents: Incident[], filter: IncidentMapFilter): Incident[] {
   return incidents.filter((i) => {
     if (filter.category && i.category !== filter.category) return false;
-    if (filter.province && !equalsIgnoreCase(i.province, filter.province)) return false;
-    if (filter.road && !equalsIgnoreCase(i.road, filter.road)) return false;
+    if (filter.province && !filterValuesEqual(i.province, filter.province)) return false;
+    if (filter.road && !filterValuesEqual(i.road, filter.road)) return false;
     if (filter.freshness && i.freshness !== filter.freshness) return false;
     return true;
   });
@@ -32,16 +29,14 @@ export function filterIncidents(incidents: Incident[], filter: IncidentMapFilter
 
 export function filterCameras(cameras: Camera[], filter: CameraMapFilter): Camera[] {
   return cameras.filter((c) => {
-    if (filter.province && !equalsIgnoreCase(c.province, filter.province)) return false;
-    if (filter.road && !equalsIgnoreCase(c.road, filter.road)) return false;
+    if (filter.province && !filterValuesEqual(c.province, filter.province)) return false;
+    if (filter.road && !filterValuesEqual(c.road, filter.road)) return false;
     return true;
   });
 }
 
-function sortedUnique(values: Array<string | null | undefined>): string[] {
-  return Array.from(new Set(values.filter((v): v is string => !!v && v.trim().length > 0))).sort((a, b) =>
-    a.localeCompare(b, "es"),
-  );
+function sortedUnique(values: Array<string | null | undefined>, kind: "label" | "road" = "label"): string[] {
+  return uniqueFilterOptions(values, kind);
 }
 
 export function incidentFilterOptions(incidents: Incident[]): {
@@ -52,14 +47,14 @@ export function incidentFilterOptions(incidents: Incident[]): {
   return {
     categories: sortedUnique(incidents.map((i) => i.category)),
     provinces: sortedUnique(incidents.map((i) => i.province)),
-    roads: sortedUnique(incidents.map((i) => i.road)),
+    roads: sortedUnique(incidents.map((i) => i.road), "road"),
   };
 }
 
 export function cameraFilterOptions(cameras: Camera[]): { provinces: string[]; roads: string[] } {
   return {
     provinces: sortedUnique(cameras.map((c) => c.province)),
-    roads: sortedUnique(cameras.map((c) => c.road)),
+    roads: sortedUnique(cameras.map((c) => c.road), "road"),
   };
 }
 
@@ -70,10 +65,97 @@ export interface SpeedControlMapFilter {
   kind?: SpeedControl["kind"];
 }
 
+export interface MapViewportBounds {
+  west: number;
+  south: number;
+  east: number;
+  north: number;
+}
+
+export interface MapViewportCounts {
+  incidents: number;
+  cameras: number;
+  radars: number;
+}
+
+export interface MapLayerVisibility {
+  incidents: boolean;
+  cameras: boolean;
+  radars: boolean;
+}
+
+export function activeViewportCounts(counts: MapViewportCounts, layers: MapLayerVisibility): MapViewportCounts {
+  return {
+    incidents: layers.incidents ? counts.incidents : 0,
+    cameras: layers.cameras ? counts.cameras : 0,
+    radars: layers.radars ? counts.radars : 0,
+  };
+}
+
+type MapGeometry = { type: string; coordinates: unknown };
+
+function coordinate(value: unknown): [number, number] | null {
+  if (!Array.isArray(value) || value.length < 2) return null;
+  const lon = Number(value[0]);
+  const lat = Number(value[1]);
+  return Number.isFinite(lon) && Number.isFinite(lat) && lon >= -180 && lon <= 180 && lat >= -90 && lat <= 90
+    ? [lon, lat]
+    : null;
+}
+
+function pointInViewport(point: [number, number], bounds: MapViewportBounds): boolean {
+  return point[0] >= bounds.west && point[0] <= bounds.east && point[1] >= bounds.south && point[1] <= bounds.north;
+}
+
+function segmentIntersectsViewport(a: [number, number], b: [number, number], bounds: MapViewportBounds): boolean {
+  let t0 = 0;
+  let t1 = 1;
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const p = [-dx, dx, -dy, dy];
+  const q = [a[0] - bounds.west, bounds.east - a[0], a[1] - bounds.south, bounds.north - a[1]];
+  for (let i = 0; i < p.length; i += 1) {
+    if (p[i] === 0) {
+      if (q[i] < 0) return false;
+      continue;
+    }
+    const ratio = q[i] / p[i];
+    if (p[i] < 0) {
+      if (ratio > t1) return false;
+      t0 = Math.max(t0, ratio);
+    } else {
+      if (ratio < t0) return false;
+      t1 = Math.min(t1, ratio);
+    }
+  }
+  return t0 <= t1;
+}
+
+/** True when a point or line intersects the current map viewport. */
+export function geometryIntersectsViewport(geometry: MapGeometry | null | undefined, bounds: MapViewportBounds): boolean {
+  if (!geometry || !Number.isFinite(bounds.west) || !Number.isFinite(bounds.south) || !Number.isFinite(bounds.east) || !Number.isFinite(bounds.north)) return false;
+  if (bounds.west > bounds.east || bounds.south > bounds.north) return false;
+  if (geometry.type === "Point") {
+    const point = coordinate(geometry.coordinates);
+    return point !== null && pointInViewport(point, bounds);
+  }
+  if (geometry.type !== "LineString" || !Array.isArray(geometry.coordinates)) return false;
+  for (let i = 1; i < geometry.coordinates.length; i += 1) {
+    const a = coordinate(geometry.coordinates[i - 1]);
+    const b = coordinate(geometry.coordinates[i]);
+    if (a && b && segmentIntersectsViewport(a, b, bounds)) return true;
+  }
+  return false;
+}
+
+export function countFeaturesInViewport<T extends { geometry: MapGeometry }>(features: T[], bounds: MapViewportBounds): number {
+  return features.filter((feature) => geometryIntersectsViewport(feature.geometry, bounds)).length;
+}
+
 export function filterSpeedControls(controls: SpeedControl[], filter: SpeedControlMapFilter): SpeedControl[] {
   return controls.filter((c) => {
-    if (filter.province && !equalsIgnoreCase(c.province, filter.province)) return false;
-    if (filter.road && !equalsIgnoreCase(c.road, filter.road)) return false;
+    if (filter.province && !filterValuesEqual(c.province, filter.province)) return false;
+    if (filter.road && !filterValuesEqual(c.road, filter.road)) return false;
     if (filter.kind && c.kind !== filter.kind) return false;
     return true;
   });
@@ -82,7 +164,7 @@ export function filterSpeedControls(controls: SpeedControl[], filter: SpeedContr
 export function speedControlFilterOptions(controls: SpeedControl[]): { provinces: string[]; roads: string[] } {
   return {
     provinces: sortedUnique(controls.map((c) => c.province)),
-    roads: sortedUnique(controls.map((c) => c.road)),
+    roads: sortedUnique(controls.map((c) => c.road), "road"),
   };
 }
 

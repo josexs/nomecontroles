@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { formatRouteDistance, formatRouteDuration, getPlaces, getRoute } from "./routing";
+import { formatRouteDistance, formatRouteDuration, formatRoutePlaceKind, getPlaces, getRoute } from "./routing";
 
 const originalFetch = global.fetch;
 const originalEnv = process.env.API_BASE_URL;
@@ -15,6 +15,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("formatRoutePlaceKind", () => {
+  it("translates geocoder kinds shown in suggestions", () => {
+    expect(formatRoutePlaceKind("locality")).toBe("Localidad");
+    expect(formatRoutePlaceKind("road")).toBe("Carretera");
+    expect(formatRoutePlaceKind("place")).toBe("Lugar");
+  });
+});
+
 describe("getPlaces", () => {
   it("returns normalized places", async () => {
     global.fetch = vi.fn().mockResolvedValue({
@@ -27,6 +35,22 @@ describe("getPlaces", () => {
     expect(res.items).toHaveLength(1);
     expect(res.items[0].lat).toBe(41.65);
     expect(res.error).toBeUndefined();
+  });
+
+  it("queries the same-origin geocoder route for localities outside the frequent-city list", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        data: [{ id: "osm:R:340288", name: "Móstoles", detail: "Comunidad de Madrid, España", lat: 40.3238, lon: -3.8649, kind: "locality", source: { name: "Photon", kind: "demo" } }],
+        meta: { coverage: "complete" },
+      }),
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const res = await getPlaces("Móstoles");
+    expect(res.items[0].name).toBe("Móstoles");
+    expect(res.fallback).toBeUndefined();
+    expect(String(fetchMock.mock.calls[0][0])).toBe("/api/geocode?q=M%C3%B3stoles&limit=5");
   });
 
   it("returns empty without error on blank query and no fetch", async () => {
@@ -93,7 +117,8 @@ describe("getRoute", () => {
     global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 502 }) as unknown as typeof fetch;
     const res = await getRoute({ lon: 0, lat: 0 }, { lon: 1, lat: 1 });
     expect(res.route).toBeNull();
-    expect(res.error).toContain("502");
+    expect(res.error).toBe("El servicio de rutas no está disponible temporalmente");
+    expect(res.error).not.toContain("502");
   });
 });
 

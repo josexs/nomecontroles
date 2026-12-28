@@ -6,11 +6,12 @@ import { Camera, Filter, Grid2X2, LayoutGrid, MapPin, Clock, ShieldCheck, AlertT
 import { Panel, PanelHeader, EmptyState } from "@/components/ui/panel";
 import { CameraStatusBadge } from "@/components/ui/status";
 import { CameraImage, type CameraImageStatus } from "@/components/ui/camera-image";
-import { cn, formatCameraStatus, formatCameraDirection } from "@/lib/utils";
+import { cn, filterValuesEqual, formatCameraStatus, formatCameraDirection, formatSourceName, uniqueFilterOptions } from "@/lib/utils";
 import { describeSourceFreshness, formatFreshnessDate } from "@/lib/freshness";
+import { formatDateTime } from "@/lib/date";
 import type { Camera as CameraType } from "@/types/traffic";
-import type { DataMode, SourceStatus } from "@/lib/api";
-import { matchesCameraQuery } from "@/lib/cameras";
+import { getCameraById, type DataMode, type SourceStatus } from "@/lib/api";
+import { cameraPositionDetails, dedupeCameraRecords, matchesCameraQuery, normalizeLiveCamera } from "@/lib/cameras";
 import { CAMERA_ZONES, cameraBelongsToZone, getCameraZone, isCameraZoneId } from "@/lib/camera-zones";
 import { useCameraFavorites } from "@/lib/use-camera-favorites";
 
@@ -74,8 +75,51 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
   const primarySource = sourceStatus.find((s) => s.sourceKey === "dgt_cameras_v37") ?? sourceStatus[0];
   const sourceFreshness = describeSourceFreshness(primarySource?.freshness);
   const lastCorrect = formatFreshnessDate(primarySource?.lastSuccessAt);
-  const roads = Array.from(new Set(cameras.map((c) => c.road))).sort();
-  const provinces = Array.from(new Set(cameras.map((c) => c.province).filter(Boolean))).sort((a,b)=>a.localeCompare(b,'es'));
+  const { favoriteIds, isFavorite, toggleFavorite, hasLoaded: favoritesLoaded } = useCameraFavorites();
+  const [favoriteCameras, setFavoriteCameras] = useState<CameraType[]>([]);
+  const [favoritesFetchLoading, setFavoritesFetchLoading] = useState(favoritesOnly);
+  const attemptedFavoriteIdsRef = useRef<Set<string>>(new Set());
+  const catalog = useMemo(() => dedupeCameraRecords([...cameras, ...favoriteCameras]), [cameras, favoriteCameras]);
+
+  useEffect(() => {
+    if (!favoritesOnly || !favoritesLoaded) return;
+    const known = new Set<string>();
+    for (const camera of catalog) {
+      const sourceId = typeof camera.sourceId === "string" ? camera.sourceId.trim() : "";
+      if (camera.id) known.add(camera.id);
+      if (sourceId) {
+        known.add(sourceId);
+        known.add(`dgtcam:${sourceId}`);
+      }
+    }
+    const missing = favoriteIds.filter((id) => !known.has(id) && !attemptedFavoriteIdsRef.current.has(id));
+    if (missing.length === 0) {
+      setFavoritesFetchLoading(false);
+      return;
+    }
+    for (const id of missing) attemptedFavoriteIdsRef.current.add(id);
+    let cancelled = false;
+    setFavoritesFetchLoading(true);
+    void Promise.all(missing.map(async (storedId) => {
+      const candidate = storedId.startsWith("dgtcam:") ? storedId : `dgtcam:${storedId}`;
+      const result = await getCameraById(candidate, undefined, 8000);
+      if (result.item) return normalizeLiveCamera(result.item);
+      return null;
+    })).then((results) => {
+      if (cancelled) return;
+      const found = results.filter((camera): camera is CameraType => Boolean(camera));
+      setFavoriteCameras((current) => dedupeCameraRecords([...current, ...found]));
+    }).finally(() => {
+      if (!cancelled) setFavoritesFetchLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [favoritesOnly, favoritesLoaded, favoriteIds, catalog]);
+
+  const favoritesLoading = favoritesOnly && (!favoritesLoaded || favoritesFetchLoading);
+  const roads = uniqueFilterOptions(catalog.map((c) => c.road), "road");
+  const provinces = uniqueFilterOptions(catalog.map((c) => c.province));
   const statuses = ["available", "unavailable", "unknown"] as const;
   const activeZone = isCameraZoneId(zone) ? zone : "";
   const activeZoneDef = getCameraZone(activeZone);
@@ -86,22 +130,24 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
       : activeZoneDef?.kind === "conjunto"
         ? "Conjunto (puertos y accesos)"
         : null;
-  const { isFavorite, toggleFavorite } = useCameraFavorites();
 
-  const filtered = useMemo(() => cameras.filter((camera) => {
+  const filtered = useMemo(() => catalog.filter((camera) => {
     if (!matchesQuery(camera, query)) return false;
-    if (road && camera.road !== road) return false;
-    if (province && camera.province !== province) return false;
+    if (road && !filterValuesEqual(camera.road, road)) return false;
+    if (province && !filterValuesEqual(camera.province, province)) return false;
     if (status && camera.status !== status) return false;
     if (activeZone && !cameraBelongsToZone((camera as { sourceId?: string }).sourceId, activeZone)) return false;
-    if (favoritesOnly && !isFavorite(camera)) return false;
+    if (favoritesOnly && (!favoritesLoaded || !isFavorite(camera))) return false;
     return true;
-  }), [cameras, query, road, province, status, activeZone, favoritesOnly, isFavorite]);
+  }), [catalog, query, road, province, status, activeZone, favoritesOnly, favoritesLoaded, isFavorite]);
 
-  const selected = cameras.find((c) => c.id === selectedId) ?? filtered[0] ?? cameras[0];
+  const selected = favoritesOnly
+    ? (catalog.find((c) => c.id === selectedId && isFavorite(c)) ?? filtered[0] ?? null)
+    : (catalog.find((c) => c.id === selectedId) ?? filtered[0] ?? catalog[0]);
   const isMosaic = view === "mosaic";
 
   const [mosaicSize, setMosaicSize] = useState<MosaicSize>(4);
+  const [visibleLimit, setVisibleLimit] = useState(100);
   const [autoRefreshSec, setAutoRefreshSec] = useState<RefreshInterval>(120);
   const [refreshTokens, setRefreshTokens] = useState<Record<string, number>>({});
   const [lastConsultedById, setLastConsultedById] = useState<Record<string, string>>({});
@@ -115,11 +161,7 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
   const refreshInFlightRef = useRef(false);
   const mountedRef = useRef(true);
 
-  // The full catalog is needed for the road dropdown and counts, but
-  // rendering ~2000 rows at once stalls the browser. Show the first
-  // chunk and ask for narrower filters instead of silent truncation.
-  const maxListRows = 100;
-  const visibleList = filtered.slice(0, maxListRows);
+  const visibleList = filtered.slice(0, visibleLimit);
   const mosaicItems = filtered.slice(0, mosaicSize);
   const mosaicIdsKey = useMemo(() => mosaicItems.map((c) => c.id).join("|"), [mosaicItems]);
 
@@ -278,10 +320,10 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
 
   const selectedLastConsulted = selected ? lastConsultedById[selected.id] : undefined;
   const selectedStatus = selected ? statusById[selected.id] : undefined;
-  const d2ResultCount = cameras.filter((c) => c.imageAvailability != null).length;
-  const d2AvailableCount = cameras.filter((c) => c.imageAvailability?.status === "available").length;
+  const d2ResultCount = catalog.filter((c) => c.imageAvailability != null).length;
+  const d2AvailableCount = catalog.filter((c) => c.imageAvailability?.status === "available").length;
   const hasD2Data = d2ResultCount > 0;
-  const withImageCount = cameras.filter((c) => !!c.imageUrl).length;
+  const withImageCount = filtered.filter((c) => !!c.imageUrl).length;
   const hasFilters = !!(query || road || province || status || activeZone || favoritesOnly);
 
   return (
@@ -327,18 +369,18 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
             </div>
             <div className="rounded-2xl border border-white/[0.08] bg-black/20 p-4 backdrop-blur-sm">
               <p className="text-[10px] uppercase tracking-[0.16em] text-text-secondary">En vista</p>
-              <p className="mt-2 font-display text-3xl font-semibold tracking-tight text-information">{isDemo ? "—" : filtered.length}</p>
+              <p className="mt-2 font-display text-3xl font-semibold tracking-tight text-information">{isDemo || favoritesLoading ? "—" : filtered.length}</p>
               <p className="mt-1 text-[11px] text-text-secondary">{hasFilters ? "Con filtros aplicados" : "Resultado actual"}</p>
             </div>
             <div className="rounded-2xl border border-white/[0.08] bg-black/20 p-4 backdrop-blur-sm">
-              <p className="text-[10px] uppercase tracking-[0.16em] text-text-secondary">Disponibles (D2)</p>
-              <p className={cn("mt-2 font-display font-semibold tracking-tight", hasD2Data ? "text-3xl text-success" : "text-xl text-text-secondary")}>{isDemo ? "—" : hasD2Data ? d2AvailableCount : "Sin datos D2"}</p>
-              <p className="mt-1 text-[11px] text-text-secondary">{hasD2Data ? `Monitorización D2 (${d2ResultCount} con resultado)` : "Sin comprobaciones monitorizadas"}</p>
+              <p className="text-[10px] uppercase tracking-[0.16em] text-text-secondary">Imágenes disponibles</p>
+              <p className={cn("mt-2 font-display font-semibold tracking-tight", hasD2Data ? "text-3xl text-success" : "text-xl text-text-secondary")}>{isDemo ? "—" : hasD2Data ? d2AvailableCount : "Sin comprobación reciente"}</p>
+              <p className="mt-1 text-[11px] text-text-secondary">{hasD2Data ? `Comprobaciones de imagen (${d2ResultCount} con resultado)` : "Sin comprobaciones recientes"}</p>
               <p className="mt-1 text-[10px] text-text-secondary/70">Disponibilidad de imagen; no confirma captura reciente.</p>
             </div>
             <div className="rounded-2xl border border-white/[0.08] bg-black/20 p-4 backdrop-blur-sm">
               <p className="text-[10px] uppercase tracking-[0.16em] text-text-secondary">Con imagen</p>
-              <p className="mt-2 font-display text-3xl font-semibold tracking-tight text-brand">{isDemo ? "—" : withImageCount}</p>
+              <p className="mt-2 font-display text-3xl font-semibold tracking-tight text-brand">{isDemo || favoritesLoading ? "—" : withImageCount}</p>
               <p className="mt-1 text-[11px] text-text-secondary">URL oficial publicada</p>
             </div>
           </div>
@@ -395,7 +437,7 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
               <p className="mt-1 text-sm text-text-secondary">Busca por carretera, provincia o nombre.</p>
             </div>
             <div className="p-5">
-              <form action="/camaras" method="get" className="space-y-4">
+              <form key={[query, road, province, status, activeZone, favoritesOnly ? "1" : ""].join("|")} action="/camaras" method="get" className="space-y-4">
                 {view && <input type="hidden" name="vista" value={view} />}
                 {selectedId && <input type="hidden" name="camara" value={selectedId} />}
                 <div>
@@ -419,7 +461,7 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
                         <p><span className="text-text-secondary/70">Cámaras incluidas:</span> {activeZoneDef.sourceIds.length}.</p>
                         <p><span className="text-text-secondary/70">POV/orientación:</span> no verificada.</p>
                         <p><span className="text-text-secondary/70">Hora de captura DGT:</span> no confirmada.</p>
-                        <p><span className="text-text-secondary/70">Monitorización D2:</span> {hasD2Data ? "hay datos de disponibilidad (no confirma captura reciente)." : "sin datos/comprobaciones activas."}</p>
+                        <p><span className="text-text-secondary/70">Comprobaciones de imagen:</span> {hasD2Data ? "hay datos de disponibilidad (no confirma captura reciente)." : "sin comprobaciones activas."}</p>
                       </div>
                     </details>
                   )}
@@ -468,10 +510,15 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
             <div className="border-b border-white/[0.06] px-5 py-4">
               <h2 className="font-display text-base font-semibold text-text-primary">Resultados</h2>
               <p className="mt-1 text-sm text-text-secondary">
-                {isDemo ? `${filtered.length} cámara${filtered.length === 1 ? "" : "s"} en la vista actual.` : `${filtered.length} en vista · ${total} en catálogo.`}
+                {favoritesLoading ? "Cargando favoritas guardadas en este navegador…" : isDemo ? `${filtered.length} cámara${filtered.length === 1 ? "" : "s"} en la vista actual.` : `${filtered.length} en vista · ${total} en catálogo.`}
               </p>
             </div>
-            {filtered.length === 0 ? (
+            {favoritesLoading ? (
+              <EmptyState
+                title="Cargando favoritas"
+                description="Comprobando las cámaras guardadas en este navegador."
+              />
+            ) : filtered.length === 0 ? (
               <EmptyState
                 title={isDemo ? "Cámaras no disponibles" : hasFilters ? "No hay cámaras con esos filtros" : "No hay cámaras para mostrar"}
                 description={isDemo ? "La fuente oficial no está disponible ahora mismo. No se muestran datos inventados." : hasFilters ? "Prueba a ampliar la búsqueda o limpia los filtros." : "No hay cámaras en el catálogo cargado en este momento."}
@@ -497,7 +544,7 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
                           </span>
                           <span className="min-w-0 flex-1">
                             <span className="block truncate text-sm font-medium text-text-primary">{camera.name}</span>
-                            <span className="mt-0.5 block text-xs text-text-secondary">{camera.road}{camera.province ? ` · ${camera.province}` : ""}{camera.km ? ` · ${camera.km}` : ""}</span>
+                            <span className="mt-0.5 block text-xs text-text-secondary">{camera.road}{camera.province ? ` · ${camera.province}` : ""}{cameraPositionDetails(camera).length ? ` · ${cameraPositionDetails(camera).join(" · ")}` : ""}</span>
                             <span className="mt-2 flex flex-wrap items-center gap-2">
                               <CameraStatusBadge status={camera.status} />
                               {camera.imageUrl ? <span className="text-[10px] uppercase tracking-[0.08em] text-text-secondary/70">Imagen oficial</span> : <span className="text-[10px] uppercase tracking-[0.08em] text-text-secondary/50">Sin imagen</span>}
@@ -507,7 +554,8 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
                         <button
                           type="button"
                           onClick={() => toggleFavorite(camera)}
-                          className={cn("absolute right-3 top-3 inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors", fav ? "border-brand/30 bg-brand/10 text-brand" : "border-white/[0.08] bg-black/10 text-text-secondary hover:text-text-primary")}
+                          disabled={!favoritesLoaded}
+                          className={cn("absolute right-3 top-3 inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors disabled:cursor-not-allowed disabled:opacity-50", fav ? "border-brand/30 bg-brand/10 text-brand" : "border-white/[0.08] bg-black/10 text-text-secondary hover:text-text-primary")}
                           aria-label={fav ? `Quitar ${camera.name} de favoritas` : `Guardar ${camera.name} en favoritas`}
                           aria-pressed={fav}
                           title={fav ? "Quitar de favoritas" : "Guardar en favoritas"}
@@ -519,9 +567,16 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
                   })}
                 </ul>
                 {filtered.length > visibleList.length && (
-                  <p className="border-t border-white/[0.06] px-4 py-3 text-xs text-text-secondary sm:px-5">
-                    Mostrando {visibleList.length} de {filtered.length} cámaras. Afina los filtros para ver el resto.
-                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] px-4 py-3 sm:px-5">
+                    <p className="text-xs text-text-secondary">Mostrando {visibleList.length} de {filtered.length} cámaras con los filtros actuales; {total} en el catálogo.</p>
+                    <button
+                      type="button"
+                      onClick={() => setVisibleLimit((current) => Math.min(current + 100, filtered.length))}
+                      className="rounded-lg border border-white/[0.10] bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-text-primary hover:bg-white/[0.07]"
+                    >
+                      Cargar más cámaras
+                    </button>
+                  </div>
                 )}
               </>
             )}
@@ -535,7 +590,7 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
               <div className="px-4 py-12 sm:px-5">
                 <EmptyState
                   title="No hay cámaras para mostrar"
-                  description={isDemo ? "El backend no está disponible y no hay fichas que mostrar." : "La fuente aún no ha publicado cámaras o los filtros excluyen todo el catálogo."}
+                  description={isDemo ? "Los datos no están disponibles y no hay fichas que mostrar." : "La fuente aún no ha publicado cámaras o los filtros excluyen todo el catálogo."}
                 />
               </div>
             ) : (
@@ -554,7 +609,8 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
                   <button
                     type="button"
                     onClick={() => toggleFavorite(selected)}
-                    className={cn("inline-flex h-9 items-center gap-2 rounded-xl border px-3 text-xs font-medium transition-colors", isFavorite(selected) ? "border-brand/30 bg-brand/10 text-brand" : "border-white/[0.10] bg-white/[0.03] text-text-secondary hover:bg-white/[0.06] hover:text-text-primary")}
+                    disabled={!favoritesLoaded}
+                    className={cn("inline-flex h-9 items-center gap-2 rounded-xl border px-3 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50", isFavorite(selected) ? "border-brand/30 bg-brand/10 text-brand" : "border-white/[0.10] bg-white/[0.03] text-text-secondary hover:bg-white/[0.06] hover:text-text-primary")}
                     aria-label={isFavorite(selected) ? `Quitar ${selected.name} de favoritas` : `Guardar ${selected.name} en favoritas`}
                     aria-pressed={isFavorite(selected)}
                     title={isFavorite(selected) ? "Quitar de favoritas" : "Guardar en favoritas"}
@@ -641,11 +697,11 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
                           <p className="mt-1 text-xs text-text-secondary/80">{selectedStatus === "ready" ? "La imagen se ha podido cargar en el navegador." : selectedStatus === "error" ? "La imagen no se ha podido cargar ahora mismo." : selectedStatus === "no-image" ? "No hay imagen publicada para esta cámara." : "Comprobando la carga de la imagen."}</p>
                           {selected.imageAvailability ? (
                             <p className="mt-1 text-xs text-text-secondary/80">
-                              Disponibilidad monitorizada (D2): {selected.imageAvailability.status === "available" ? "disponible" : selected.imageAvailability.status === "unavailable" ? "no disponible" : selected.imageAvailability.status === "stale_check" ? "comprobación antigua" : "desconocida"}
-                              {selected.imageAvailability.checkedAt ? ` (${new Date(selected.imageAvailability.checkedAt).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" })})` : ""}. No confirma captura reciente.
+                              Comprobación de imagen: {selected.imageAvailability.status === "available" ? "disponible" : selected.imageAvailability.status === "unavailable" ? "no disponible" : selected.imageAvailability.status === "stale_check" ? "comprobación antigua" : "desconocida"}
+                              {selected.imageAvailability.checkedAt ? ` (${formatDateTime(selected.imageAvailability.checkedAt)})` : ""}. No confirma captura reciente.
                             </p>
                           ) : (
-                            <p className="mt-1 text-xs text-text-secondary/80">Sin comprobación monitorizada D2 (D2 desactivado o sin datos).</p>
+                            <p className="mt-1 text-xs text-text-secondary/80">No hay una comprobación reciente de la imagen.</p>
                           )}
                         </div>
                       </div>
@@ -659,13 +715,13 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
                       <div>
                         <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-text-secondary">Catálogo de cámara</p>
                         <div className="mt-2 space-y-1.5 text-[11px] text-text-secondary">
-                          <p>Fuente: {selected.source.name}</p>
-                          {selected.updatedAt ? <p>Información de catálogo observada: {selected.updatedAt}</p> : <p>Información de catálogo observada: sin fecha disponible</p>}
+                          <p>Fuente: {formatSourceName(selected.source.name)}</p>
+                          {selected.updatedAt ? <p>Información de catálogo observada: {formatDateTime(selected.updatedAt)}</p> : <p>Información de catálogo observada: sin fecha disponible</p>}
                           <p className="text-text-secondary/80">La actualización del catálogo no indica la hora de captura de la imagen.</p>
                         </div>
                       </div>
                       <div className="rounded-2xl border border-white/[0.06] bg-black/15 px-4 py-3 text-xs leading-relaxed text-text-secondary">
-                        <span className="font-medium text-text-primary">Nota:</span> imagen oficial cargada directamente desde DGT (hotlink, sin almacenamiento). Si no carga, la fuente no la publica en este momento. No es vídeo en directo. La hora de captura no está confirmada por DGT.
+                        <span className="font-medium text-text-primary">Nota:</span> la imagen oficial se carga directamente desde la DGT; Nomecontroles no la almacena. Si no aparece, la fuente puede no estar publicándola. No es vídeo en directo y la hora de captura no está confirmada por DGT.
                       </div>
                       {selected.imageUrl && (
                         <a href={selected.imageUrl} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-2 text-xs font-medium text-information hover:text-information/80">
@@ -704,7 +760,7 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
                               <Link href={buildHref({ camara: camera.id, vista: "grid" })} className="block truncate text-sm font-medium text-text-primary transition-colors group-hover:text-brand">
                                 {camera.name}
                               </Link>
-                              <p className="mt-0.5 truncate text-[11px] text-text-secondary">{camera.road}{camera.province ? ` · ${camera.province}` : ""}</p>
+                              <p className="mt-0.5 truncate text-[11px] text-text-secondary">{camera.road}{camera.province ? ` · ${camera.province}` : ""}{cameraPositionDetails(camera).length ? ` · ${cameraPositionDetails(camera).join(" · ")}` : ""}</p>
                               <p className="mt-1 text-[10px] text-text-secondary/70">{statusLabel(statusById[camera.id])} · Consulta: {formatClock(lastConsultedById[camera.id])}</p>
                             </div>
                             <div className="flex items-center gap-2">

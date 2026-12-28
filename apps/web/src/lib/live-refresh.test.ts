@@ -1,11 +1,23 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  latestSourceSuccessAt,
   runRefreshCycle,
   type CycleDeps,
   type CyclePatch,
   type RefreshKnown,
 } from "./live-refresh";
+
+describe("latestSourceSuccessAt", () => {
+  it("returns the actual newest successful source timestamp, or null without one", () => {
+    expect(latestSourceSuccessAt(sources("2026-12-28T01:00:00Z", "2026-12-28T02:00:00Z"))).toBe("2026-12-28T02:00:00Z");
+    expect(latestSourceSuccessAt(sources(null, null))).toBeNull();
+    expect(latestSourceSuccessAt([
+      ...sources("2026-12-28T01:00:00Z", "2026-12-28T02:00:00Z"),
+      { sourceKey: "route-provider", lastSuccessAt: "2026-12-28T03:00:00Z" } as never,
+    ], ["dgt_incidents_v37", "dgt_cameras_v37"])).toBe("2026-12-28T02:00:00Z");
+  });
+});
 
 function sources(inc: string | null, cam: string | null) {
   const mk = (key: string, lastSuccessAt: string | null) =>

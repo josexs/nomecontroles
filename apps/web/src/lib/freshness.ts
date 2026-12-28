@@ -39,6 +39,14 @@ export function describeSourceFreshness(
   };
 }
 
+export function canPresentSourceDataAsCurrent(
+  mode: "live" | "demo-fallback",
+  source: SourceStatus | undefined,
+  waking = false,
+): boolean {
+  return mode === "live" && !waking && describeSourceFreshness(source?.freshness).isLive;
+}
+
 export function formatFreshnessDate(value: string | null | undefined): string | null {
   if (!value) return null;
   const formatted = formatDateTime(value);

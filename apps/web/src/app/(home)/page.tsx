@@ -60,15 +60,16 @@ export default async function HomePage() {
 
   // Avoid 5 extra severity queries when the loaded page already contains the full active set.
   const incidentsComplete = liveTotals && incidentsData.incidents.length >= incidentsData.total;
-  let severityTotals = { critical: null as number | null, moderate: null as number | null, minor: null as number | null, info: null as number | null };
+  let severityTotals = { critical: null as number | null, moderate: null as number | null, minor: null as number | null, info: null as number | null, unknown: null as number | null };
   if (incidentsComplete) {
-    const counts = { critical: 0, moderate: 0, minor: 0, info: 0 };
+    const counts = { critical: 0, moderate: 0, minor: 0, info: 0, unknown: 0 };
     for (const inc of incidentsData.incidents) {
       const sev = inc.severity;
       if (sev === "critical") counts.critical += 1;
       else if (sev === "moderate") counts.moderate += 1;
       else if (sev === "minor") counts.minor += 1;
-      else counts.info += 1; // info + unknown
+      else if (sev === "info") counts.info += 1;
+      else counts.unknown += 1;
     }
     severityTotals = counts;
   } else if (incidentsData.mode === "live") {
@@ -86,15 +87,15 @@ export default async function HomePage() {
       critical: pickCount(criticalData),
       moderate: pickCount(moderateData),
       minor: pickCount(minorData),
-      info: (infoData.mode === "live" && unknownData.mode === "live")
-        ? infoData.total + unknownData.total
-        : null,
+      info: pickCount(infoData),
+      unknown: pickCount(unknownData),
     };
   }
   // Si la carga principal es demo-fallback, no lanzar 5 consultas extra: totales quedan null.
 
   const incidentsLive = incidentsData.mode === "live";
   const camerasLive = camerasData.mode === "live";
+  const controlsLive = speedControlsData.mode === "live";
 
   const waking = [incidentsData, statusData, speedControlsData, camerasData].some(
     (r) => r.mode === "demo-fallback" && (((r as { transient?: boolean }).transient === true) || ((r as { timedOut?: boolean }).timedOut === true)),
@@ -110,8 +111,8 @@ export default async function HomePage() {
       sourceStatus={statusData.sources}
       error={incidentsData.apiError || statusData.apiError}
       isEmpty={!incidentsLive || incidentsData.isEmpty}
-      controls={speedControlsData.controls}
-      controlsTotal={speedControlsData.total}
+      controls={controlsLive ? speedControlsData.controls : []}
+      controlsTotal={controlsLive ? speedControlsData.total : 0}
       controlsMode={speedControlsData.mode}
       controlsError={speedControlsData.apiError}
       controlsPartial={speedControlsData.isPartial}

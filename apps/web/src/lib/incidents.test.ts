@@ -9,7 +9,7 @@ vi.mock("./api", async (importOriginal) => {
   };
 });
 
-import { loadIncidents } from "./incidents";
+import { loadAllIncidentsForMap, loadIncidents } from "./incidents";
 import { getIncidents } from "./api";
 
 const mockedGetIncidents = vi.mocked(getIncidents);
@@ -59,5 +59,42 @@ describe("loadIncidents", () => {
     expect(res.isDemoFallback).toBe(true);
     expect(res.incidents).toEqual([]);
     expect(res.total).toBe(0);
+  });
+
+  it("deduplicates identical records in the same DGT situation for route context", async () => {
+    const base = {
+      road: "A-3",
+      title: "Obras en la vía",
+      description: "Causa: roadMaintenance. Detalle: roadMaintenanceType=roadworks",
+      location: "Madrid · km 16.4",
+      province: "Madrid",
+      direction: "positive",
+      laneInfo: "rightLane",
+      severity: "unknown" as const,
+      status: "active" as const,
+      category: "works" as const,
+      reportedAt: "2026-12-20T08:00:00Z",
+      updatedAt: "2026-12-20T08:00:00Z",
+      startAt: "2026-12-20T08:00:00Z",
+      endAt: null,
+      geometry: { type: "Point" as const, coordinates: [-3.543184, 40.345875] },
+      source: { name: "DGT (NAP DATEX2 v3.7 incidents)", kind: "official" as const },
+      freshness: "live" as const,
+    };
+    mockedGetIncidents.mockResolvedValue({
+      items: [
+        { ...base, id: "dgt:sit:8212884:rec:11374304" },
+        { ...base, id: "dgt:sit:8212884:rec:11374305" },
+      ],
+      total: 2,
+      limit: 100,
+      offset: 0,
+      mode: "live",
+    });
+
+    const res = await loadAllIncidentsForMap();
+    expect(res.incidents).toHaveLength(1);
+    expect(res.total).toBe(1);
+    expect(res.isTruncated).toBe(false);
   });
 });

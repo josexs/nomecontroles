@@ -8,7 +8,7 @@ import { Layers, AlertTriangle, Camera, Radar, MapPin, Info, ChevronRight, Locat
 import { Panel } from "@/components/ui/panel";
 import { SeverityBadge, CameraStatusBadge, FreshnessLabel, LifecycleBadge } from "@/components/ui/status";
 import { CameraImage } from "@/components/ui/camera-image";
-import { cn, formatCategory, formatStatus, formatCameraDirection, formatKilometerPoint } from "@/lib/utils";
+import { cn, formatCategory, formatKilometerText, formatSpeedLimit, formatStatus, formatCameraDirection, formatKilometerPoint, humanizeIncidentDescription } from "@/lib/utils";
 import type { Incident } from "@/types/traffic";
 import { describeSourceFreshness, overallFreshness } from "@/lib/freshness";
 import { useLiveMapData, type LiveMapSnapshot } from "@/lib/use-live-map-data";
@@ -17,7 +17,9 @@ import {
   buildIncidentCollection,
   buildSpeedControlPointCollection,
   buildSpeedControlLineCollection,
+  activeViewportCounts,
   cameraFilterOptions,
+  countFeaturesInViewport,
   filterCameras,
   filterIncidents,
   filterSpeedControls,
@@ -27,6 +29,7 @@ import {
   speedControlFilterOptions,
   type CameraMapFilter,
   type IncidentMapFilter,
+  type MapViewportBounds,
   type SpeedControlMapFilter,
 } from "@/lib/map-data";
 import { useCameraFavorites } from "@/lib/use-camera-favorites";
@@ -124,17 +127,6 @@ function formatDate(value: string | null | undefined): string {
   return formatDateTime(value);
 }
 
-function formatAgo(iso: string | null): string {
-  if (!iso) return "sin datos";
-  const ms = Date.now() - new Date(iso).getTime();
-  if (Number.isNaN(ms) || ms < 0) return "ahora mismo";
-  const s = Math.floor(ms / 1000);
-  if (s < 60) return `hace ${s} s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `hace ${m} min`;
-  return `hace ${Math.floor(m / 60)} h`;
-}
-
 function markerColorForIncident(severity: Incident["severity"]): string {
   if (severity === "critical") return "#EF4444";
   if (severity === "moderate") return "#FF6B35";
@@ -160,6 +152,7 @@ export function MapView(initial: MapViewProps) {
   const hasFitRef = useRef(false);
   const [mapReady, setMapReady] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
+  const [viewportBounds, setViewportBounds] = useState<MapViewportBounds | null>(null);
   const [layers, setLayers] = useState<Record<LayerKey, boolean>>({
     incidents: true,
     cameras: initialLayer !== "radares",
@@ -278,7 +271,7 @@ export function MapView(initial: MapViewProps) {
         kind: "radar" as const,
         id: n.control.id,
         title: n.control.name,
-        sub: [n.control.road, n.control.province, formatSpeedControlKind(n.control.kind)].filter(Boolean).join(" · "),
+        sub: [n.control.road, n.control.province, formatSpeedControlKind(n.control.kind), formatSpeedLimit(n.control.speedLimitKmh)].filter(Boolean).join(" · "),
         distanceM: n.distanceM,
         color: speedControlColor(n.control.kind),
         point: n.point,
@@ -293,6 +286,21 @@ export function MapView(initial: MapViewProps) {
   const cameraCollection = useMemo(() => buildCameraCollection(proxCameras), [proxCameras]);
   const speedControlPointCollection = useMemo(() => buildSpeedControlPointCollection(proxSpeedControls), [proxSpeedControls]);
   const speedControlLineCollection = useMemo(() => buildSpeedControlLineCollection(proxSpeedControls), [proxSpeedControls]);
+
+  const viewportCounts = useMemo(() => {
+    const rawCounts = {
+      incidents: viewportBounds ? countFeaturesInViewport(incidentCollection.features, viewportBounds) : 0,
+      cameras: viewportBounds ? countFeaturesInViewport(cameraCollection.features, viewportBounds) : 0,
+      radars: viewportBounds
+        ? countFeaturesInViewport(speedControlPointCollection.features, viewportBounds) + countFeaturesInViewport(speedControlLineCollection.features, viewportBounds)
+        : 0,
+    };
+    return activeViewportCounts(rawCounts, layers);
+  }, [viewportBounds, incidentCollection, cameraCollection, speedControlPointCollection, speedControlLineCollection, layers]);
+  const viewportRadarLines = layers.radars && viewportBounds
+    ? countFeaturesInViewport(speedControlLineCollection.features, viewportBounds)
+    : 0;
+  const totalVisible = viewportCounts.incidents + viewportCounts.cameras + viewportCounts.radars;
 
   const incidentById = useMemo(() => new Map(proxIncidents.map((i) => [i.id, i])), [proxIncidents]);
   const cameraById = useMemo(() => new Map(proxCameras.map((c) => [c.id, c])), [proxCameras]);
@@ -552,6 +560,24 @@ export function MapView(initial: MapViewProps) {
     };
   }, [styleUrl, usingDefaultStyle]);
 
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    const updateViewport = () => {
+      const bounds = map.getBounds();
+      setViewportBounds({ west: bounds.getWest(), south: bounds.getSouth(), east: bounds.getEast(), north: bounds.getNorth() });
+    };
+    map.on("moveend", updateViewport);
+    map.on("zoomend", updateViewport);
+    map.on("resize", updateViewport);
+    updateViewport();
+    return () => {
+      map.off("moveend", updateViewport);
+      map.off("zoomend", updateViewport);
+      map.off("resize", updateViewport);
+    };
+  }, [mapReady]);
+
   // Push data into the clustered sources without touching the map itself.
   useEffect(() => {
     const map = mapRef.current;
@@ -786,9 +812,9 @@ export function MapView(initial: MapViewProps) {
       </div>
 
       <p className="text-xs text-text-secondary" role="status">
-        Datos {lastUpdated ? `recargados ${formatAgo(lastUpdated)}` : "pendientes de primera carga"}
-        {refreshing ? " · actualizando…" : ""}.
-        {statusError && !isDemo ? ` Aviso: ${statusError}` : ""}
+        {lastUpdated ? `Última actualización de datos: ${formatDate(lastUpdated)}` : "Fecha de actualización de datos no disponible"}
+        {refreshing ? " · comprobando…" : ""}.
+        {statusError && !isDemo ? " Aviso: no se pudieron actualizar algunos datos." : ""}
       </p>
       {!isDemo && (mapOverall === "stale" || mapOverall === "mixed") && (
         <div className="flex items-start gap-3 rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary" role="status">
@@ -809,13 +835,13 @@ export function MapView(initial: MapViewProps) {
       <div className="flex items-start gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm text-text-secondary">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-information" aria-hidden="true" />
         <span>
-          Incidencias: {isDemo ? "no disponibles" : `${filteredIncidents.length} en vista de ${total} registros (${incidentCollection.features.length} con geometría)`}.
+          Incidencias: {isDemo ? "no disponibles" : `${viewportCounts.incidents} en vista (${filteredIncidents.length} cargadas de ${total} ${isTruncated ? "registros publicados" : "incidencias únicas consolidadas"})`}.
           {incidentsWithoutGeometry > 0 && (
             <> {incidentsWithoutGeometry} sin geometría solo en <Link href="/incidencias" className="font-medium text-brand hover:text-brand-soft">listado</Link>.</>
           )}
-            {" "}Cámaras: {camerasMode === "demo-fallback" ? "no disponibles" : `${cameraCollection.features.length} en vista de ${camerasTotal} en catálogo`}.
-            {" "}Controles: {speedControlsMode === "demo-fallback" ? "no disponibles" : speedControlsPartial ? `parcial (${speedControlPointCollection.features.length + speedControlLineCollection.features.length} en vista de ${speedControlsTotal} publicados; carga incompleta)` : `${speedControlPointCollection.features.length + speedControlLineCollection.features.length} en vista de ${speedControlsTotal} publicados (${speedControlPointCollection.features.length} puntos, ${speedControlLineCollection.features.length} tramos)`}.
-            {isTruncated && <span className="text-warning"> El mapa muestra una carga parcial por el límite de seguridad; quedan {Math.max(0, total - filteredIncidents.length)} incidencias fuera del mapa.</span>}
+            {" "}Cámaras: {camerasMode === "demo-fallback" ? "no disponibles" : `${viewportCounts.cameras} en vista (catálogo: ${camerasTotal})`}.
+            {" "}Controles: {speedControlsMode === "demo-fallback" ? "no disponibles" : speedControlsPartial ? `carga parcial (${viewportCounts.radars} en vista; ${speedControls.length} cargados de ${speedControlsTotal} publicados)` : `${viewportCounts.radars} en vista (${speedControlsTotal} publicados; ${viewportRadarLines} tramos en vista)`}.
+            {isTruncated && <span className="text-warning"> El mapa muestra una carga parcial por el límite de seguridad; quedan {Math.max(0, total - incidents.length)} incidencias sin cargar.</span>}
             {camerasTruncated && <span className="text-warning"> Carga parcial de cámaras por el límite de seguridad.</span>}
           </span>
         </div>
@@ -876,10 +902,10 @@ export function MapView(initial: MapViewProps) {
                       </div>
                       <p className="text-sm text-text-primary">{selectedIncident.title}</p>
                       {selectedIncident.description && (
-                        <p className="text-xs leading-relaxed text-text-secondary">{selectedIncident.description}</p>
+                        <p className="text-xs leading-relaxed text-text-secondary">{humanizeIncidentDescription(selectedIncident.description)}</p>
                       )}
                       <dl className="space-y-1.5 text-xs">
-                        <div className="flex justify-between gap-2"><dt className="text-text-secondary">Provincia</dt><dd className="text-right text-text-primary">{selectedIncident.province || "—"}</dd></div>
+                        <div className="flex justify-between gap-2"><dt className="text-text-secondary">Ubicación</dt><dd className="text-right text-text-primary">{formatKilometerText(selectedIncident.location || selectedIncident.province || "—")}</dd></div>
                         {selectedIncident.municipality && <div className="flex justify-between gap-2"><dt className="text-text-secondary">Municipio</dt><dd className="text-right text-text-primary">{selectedIncident.municipality}</dd></div>}
                         {selectedIncident.direction && <div className="flex justify-between gap-2"><dt className="text-text-secondary">Sentido</dt><dd className="text-right text-text-primary">{formatCameraDirection(selectedIncident.direction)}</dd></div>}
                         {laneLabel(selectedIncident.laneInfo) && <div className="flex justify-between gap-2"><dt className="text-text-secondary">Carriles</dt><dd className="text-right text-text-primary">{laneLabel(selectedIncident.laneInfo)}</dd></div>}
@@ -931,9 +957,9 @@ export function MapView(initial: MapViewProps) {
                         {selectedCamera.direction && <div className="flex justify-between gap-2"><dt className="text-text-secondary">Sentido</dt><dd className="text-right text-text-primary">{formatCameraDirection(selectedCamera.direction)}</dd></div>}
                         <div className="flex justify-between gap-2"><dt className="text-text-secondary">Catálogo observado</dt><dd className="text-right text-text-primary">{formatDate(selectedCamera.observedAt ?? selectedCamera.updatedAt)}</dd></div>
                       </dl>
-                      <p className="text-[11px] text-text-secondary">Hora de captura no confirmada por DGT. {camerasMode === "demo-fallback" ? "Fuente: demo." : "Fuente: DGT."}</p>
+                        <p className="text-[11px] text-text-secondary">Hora de captura no confirmada por DGT. {camerasMode === "demo-fallback" ? "Fuente: datos de ejemplo." : "Fuente: DGT."}</p>
                       {selectedCamera.imageAvailability?.checkedAt ? (
-                        <p className="text-[11px] text-text-secondary">Disponibilidad monitorizada: {selectedCamera.imageAvailability.status === "available" ? "disponible" : selectedCamera.imageAvailability.status === "unavailable" ? "no disponible" : selectedCamera.imageAvailability.status === "stale_check" ? "comprobación antigua" : "desconocida"} ({new Date(selectedCamera.imageAvailability.checkedAt).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" })}).</p>
+                        <p className="text-[11px] text-text-secondary">Comprobación de imagen: {selectedCamera.imageAvailability.status === "available" ? "disponible" : selectedCamera.imageAvailability.status === "unavailable" ? "no disponible" : selectedCamera.imageAvailability.status === "stale_check" ? "comprobación antigua" : "desconocida"} ({formatDateTime(selectedCamera.imageAvailability.checkedAt)}).</p>
                       ) : null}
                       <Link href={`/camaras?camara=${encodeURIComponent(selectedCamera.id)}`} className="inline-flex items-center gap-1 text-sm font-medium text-brand hover:text-brand-soft">
                         Ver ficha de cámara <ChevronRight className="h-4 w-4" aria-hidden="true" />
@@ -945,7 +971,7 @@ export function MapView(initial: MapViewProps) {
                     <div className="space-y-3">
                       <div className="flex items-center gap-2">
                         <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: speedControlColor(selectedRadar.kind) }} aria-hidden="true" />
-                        <p className="text-sm font-medium text-text-primary">{selectedRadar.name}</p>
+                        <p className="text-sm font-medium text-text-primary">{formatKilometerText(selectedRadar.name)}</p>
                       </div>
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs text-text-secondary">{formatSpeedControlKind(selectedRadar.kind)}</span>
@@ -953,6 +979,7 @@ export function MapView(initial: MapViewProps) {
                       </div>
                       <dl className="space-y-1.5 text-xs">
                         <div className="flex justify-between gap-2"><dt className="text-text-secondary">Carretera</dt><dd className="text-right text-text-primary">{selectedRadar.road}</dd></div>
+                        <div className="flex justify-between gap-2"><dt className="text-text-secondary">Límite publicado</dt><dd className="text-right text-text-primary">{formatSpeedLimit(selectedRadar.speedLimitKmh)}</dd></div>
                         {selectedRadar.kilometerPoint != null && (
                           <div className="flex justify-between gap-2"><dt className="text-text-secondary">Punto kilométrico</dt><dd className="text-right text-text-primary">
                             {selectedRadar.kind === "section" && selectedRadar.kilometerPointEnd != null
@@ -968,7 +995,7 @@ export function MapView(initial: MapViewProps) {
                       <FreshnessLabel freshness={selectedRadar.freshness} updatedAt={selectedRadar.observedAt ?? ""} sourceName="DGT (radares fijos y tramos de velocidad media)" />
                       <p className="text-[11px] leading-relaxed text-text-secondary">
                         {selectedRadar.kind === "section"
-                          ? "Tramo de velocidad media publicado por la DGT (conjunto DATEX2 CinemometrosVelocidadMedia). Inicio y fin aproximados según el segmento publicado. La publicación no confirma equipos instalados ni actividad operativa."
+                          ? "Tramo de velocidad media publicado por la DGT. El inicio y el final son aproximados según el segmento publicado; la publicación no confirma equipos instalados ni actividad operativa."
                           : "Localización de radar fijo publicada por la DGT. La publicación no confirma actividad operativa."}
                         {" "}La DGT no publica límites de velocidad en esta fuente.
                       </p>
@@ -991,9 +1018,9 @@ export function MapView(initial: MapViewProps) {
             </div>
             <div className="space-y-2 p-4 sm:p-5">
               {[
-                { key: "incidents" as const, label: "Incidencias", count: incidentCollection.features.length, icon: AlertTriangle, color: "text-brand", note: isDemo ? "no disponible" : "DGT" },
-                { key: "cameras" as const, label: "Cámaras", count: cameraCollection.features.length, icon: Camera, color: "text-information", note: camerasMode === "demo-fallback" ? "sin backend" : "backend" },
-                { key: "radars" as const, label: "Radares y tramos de velocidad", count: speedControlPointCollection.features.length + speedControlLineCollection.features.length, icon: Radar, color: "text-[#A78BFA]", note: speedControlsMode === "demo-fallback" ? "sin backend" : speedControlsPartial ? "backend (parcial)" : "backend" },
+                { key: "incidents" as const, label: "Incidencias", count: viewportCounts.incidents, icon: AlertTriangle, color: "text-brand", note: isDemo ? "fuente no disponible" : "DGT" },
+                { key: "cameras" as const, label: "Cámaras", count: viewportCounts.cameras, icon: Camera, color: "text-information", note: camerasMode === "demo-fallback" ? "fuente no disponible" : "DGT" },
+                { key: "radars" as const, label: "Radares y tramos de velocidad", count: viewportCounts.radars, icon: Radar, color: "text-[#A78BFA]", note: speedControlsMode === "demo-fallback" ? "fuente no disponible" : speedControlsPartial ? "carga parcial" : "DGT" },
               ].map((layer) => {
                 const Icon = layer.icon;
                 const active = layers[layer.key];
@@ -1004,7 +1031,7 @@ export function MapView(initial: MapViewProps) {
                       <Icon className={cn("h-4 w-4", layer.color)} aria-hidden="true" />
                       <span>
                         <span className="block text-sm font-medium text-text-primary">{layer.label}</span>
-                        <span className="block text-xs text-text-secondary">{layer.count} marcadores ({layer.note})</span>
+                        <span className="block text-xs text-text-secondary">{layer.count} en vista ({layer.note})</span>
                       </span>
                     </span>
                     <span className={cn("relative h-5 w-9 rounded-full border transition-colors", active ? "border-brand/40 bg-brand/30" : "border-border bg-background")} aria-hidden="true">
@@ -1039,15 +1066,15 @@ export function MapView(initial: MapViewProps) {
                     <span className="mb-1 block text-[11px] text-text-secondary">Tipo</span>
                     <select className={selectClass} value={incidentFilter.category ?? ""} onChange={(e) => setIncidentFilter((f) => ({ ...f, category: e.target.value || undefined }))}>
                       <option value="">Todos</option>
-                      {incidentOptions.categories.map((c) => <option key={c} value={c}>{c}</option>)}
+                      {incidentOptions.categories.map((c) => <option key={c} value={c}>{formatCategory(c)}</option>)}
                     </select>
                   </label>
                   <label className="block">
                     <span className="mb-1 block text-[11px] text-text-secondary">Estado</span>
                     <select className={selectClass} value={incidentFilter.freshness ?? ""} onChange={(e) => setIncidentFilter((f) => ({ ...f, freshness: (e.target.value || undefined) as IncidentMapFilter["freshness"] }))}>
-                      <option value="">Live + stale</option>
-                      <option value="live">Live</option>
-                      <option value="stale">Stale</option>
+                      <option value="">Vigentes y desactualizados</option>
+                      <option value="live">Vigentes</option>
+                      <option value="stale">Desactualizados</option>
                     </select>
                   </label>
                   <label className="block">
@@ -1264,7 +1291,7 @@ export function MapView(initial: MapViewProps) {
             <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-5">
               <div className="flex items-center gap-2 text-sm text-text-secondary">
                 <MapPin className="h-4 w-4" aria-hidden="true" />
-                <span>España · {incidentCollection.features.length + cameraCollection.features.length + speedControlPointCollection.features.length + speedControlLineCollection.features.length} elementos visibles{filtersActive || proximityOn ? " (filtrado)" : ""} ({speedControlLineCollection.features.length} tramos lineales) · {filteredIncidents.length}/{total} incidencias cargadas</span>
+                <span>España · {totalVisible} elementos visibles{filtersActive || proximityOn ? " (filtrado)" : ""} ({viewportRadarLines} tramos en vista) · {viewportCounts.incidents} incidencias en vista</span>
               </div>
               <div className="flex flex-wrap gap-2 text-[11px]">
                 <span className="inline-flex items-center gap-1.5 text-text-secondary"><span className="h-2 w-2 rounded-full bg-critical" />Crítica</span>
@@ -1312,9 +1339,9 @@ export function MapView(initial: MapViewProps) {
             </div>
             <div className="border-t border-border px-4 py-3 text-[11px] leading-relaxed text-text-secondary sm:px-5">
               {usingDefaultStyle ? (
-                <span>Mapa base: estilo oscuro <span className="text-text-primary">OpenFreeMap</span> (datos OpenStreetMap, sin clave; atribución visible en el mapa). Para usar otro proveedor (p. ej. CARTO con clave o autoalojado), configurar <code className="rounded bg-surface-raised px-1 py-0.5 text-text-primary">NEXT_PUBLIC_MAP_STYLE_URL</code>.</span>
+                <span>Mapa base: <span className="text-text-primary">OpenFreeMap</span> y cartografía de OpenStreetMap. La atribución se muestra en el mapa.</span>
               ) : (
-                <span>Mapa base configurado por entorno mediante <code className="rounded bg-surface-raised px-1 py-0.5 text-text-primary">NEXT_PUBLIC_MAP_STYLE_URL</code>.</span>
+                <span>El mapa utiliza la cartografía publicada por Nomecontroles. La atribución se muestra en el mapa.</span>
               )}
             </div>
           </Panel>

@@ -1,5 +1,5 @@
 import { getCameras, getSourceStatus, type CamerasQuery, type CamerasResult, type StatusResult, type SourceStatus, type DataMode, SSR_TIMEOUT_MS, isTransientTimeout, withTransientTimeoutRetry } from "@/lib/api";
-import { formatKilometerPoint } from "@/lib/utils";
+import { formatCameraDirection, formatKilometerPoint } from "@/lib/utils";
 import type { Camera } from "@/types/traffic";
 
 /** Case-insensitive substring match over camera identity and location fields. */
@@ -20,6 +20,43 @@ export function matchesCameraQuery(camera: Camera, q: string): boolean {
     km != null && Number.isInteger(km) ? km.toFixed(1) : null,
   ];
   return values.some((value) => value != null && String(value).toLowerCase().includes(needle));
+}
+
+/** Human-readable source location details used to distinguish nearby camera records. */
+export function cameraPositionDetails(camera: Camera): string[] {
+  const km = camera.km?.trim() || formatKilometerPoint(camera.kilometerPoint);
+  const direction = camera.direction?.trim();
+  const details = [
+    km,
+    direction && !["unknown", "undefined"].includes(direction.toLowerCase())
+      ? formatCameraDirection(direction)
+      : null,
+  ].filter((value): value is string => Boolean(value));
+  const sourceId = typeof camera.sourceId === "string" && camera.sourceId.trim() ? camera.sourceId.trim() : null;
+  if (details.length > 0) return sourceId ? [...details, `Código DGT ${sourceId}`] : details;
+
+  const coordinates = camera.geometry?.type === "Point" ? camera.geometry.coordinates : null;
+  if (Array.isArray(coordinates) && coordinates.length >= 2) {
+    const [longitude, latitude] = coordinates;
+    if (typeof longitude === "number" && Number.isFinite(longitude) && typeof latitude === "number" && Number.isFinite(latitude)) {
+      return [`Coordenadas ${latitude.toFixed(4)}, ${longitude.toFixed(4)}`];
+    }
+  }
+  return camera.sourceId ? [`Código DGT ${camera.sourceId}`] : [];
+}
+
+/** Removes repeated copies caused by overlapping pagination or aliased camera identifiers. */
+export function dedupeCameraRecords(items: Camera[]): Camera[] {
+  const seenIds = new Set<string>();
+  const out: Camera[] = [];
+  for (const camera of items) {
+    const sourceId = typeof camera.sourceId === "string" ? camera.sourceId.trim() : "";
+    const ids = [camera.id, sourceId, sourceId ? `dgtcam:${sourceId}` : ""].filter(Boolean);
+    if (ids.some((id) => seenIds.has(id))) continue;
+    for (const id of ids) seenIds.add(id);
+    out.push(camera);
+  }
+  return out;
 }
 
 export interface PossibleDuplicateGroup {
@@ -55,7 +92,7 @@ export interface CameraStatusViewData {
 }
 
 /** Normalize a backend camera record into the frontend Camera shape. */
-function normalizeLiveCamera(item: Camera): Camera {
+export function normalizeLiveCamera(item: Camera): Camera {
   return {
     ...item,
     province: item.province ?? "",
@@ -164,7 +201,7 @@ export async function loadCameras(query: CamerasQuery = {}, options: SsrLoadOpti
     };
   }
 
-  const cameras = result.items.map(normalizeLiveCamera);
+  const cameras = dedupeCameraRecords(result.items.map(normalizeLiveCamera));
   return {
     cameras,
     total: result.total,
@@ -268,7 +305,7 @@ export async function loadAllCameras(maxItems = 2000, signal?: AbortSignal, opti
     );
     for (const next of pages) {
       if (next.mode !== "live") {
-        const cameras = items.map(normalizeLiveCamera);
+        const cameras = dedupeCameraRecords(items.map(normalizeLiveCamera));
         return {
           cameras,
           total,
@@ -293,7 +330,7 @@ export async function loadAllCameras(maxItems = 2000, signal?: AbortSignal, opti
     if (!done && budgetExhausted()) { budgetStopped = true; break; }
   }
 
-  const cameras = items.map(normalizeLiveCamera);  return {
+  const cameras = dedupeCameraRecords(items.map(normalizeLiveCamera));  return {
     cameras,
     total,
     limit: cameras.length,

@@ -149,7 +149,7 @@ class InMemoryIncidentRepository:
         items = list(self._items.values())
         if road:
             r = road.lower()
-            items = [i for i in items if i.road.lower() == r or r in i.road.lower()]
+            items = [i for i in items if i.road.lower() == r]
         if province:
             p = province.lower()
             items = [i for i in items if (i.province or "").lower() == p]

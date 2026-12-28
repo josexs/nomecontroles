@@ -14,12 +14,43 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
+function cleanId(value: string | null | undefined): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function uniqueIds(values: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const value of values) {
+    const id = cleanId(value);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+function prefixedVariants(id: string): string[] {
+  const prefix = "dgtcam:";
+  if (id.startsWith(prefix)) {
+    const bare = id.slice(prefix.length);
+    return bare ? [id, bare] : [id];
+  }
+  return [id, `${prefix}${id}`];
+}
+
 export function getCameraFavoriteId(camera: CameraFavoriteLike | null | undefined): string | null {
-  const sourceId = typeof camera?.sourceId === "string" ? camera.sourceId.trim() : "";
+  const sourceId = cleanId(camera?.sourceId);
   if (sourceId) return sourceId;
-  const id = typeof camera?.id === "string" ? camera.id.trim() : "";
+  const id = cleanId(camera?.id);
   if (id) return id;
   return null;
+}
+
+/** Canonical and legacy identifiers that can address the same DGT camera. */
+export function getCameraFavoriteAliases(camera: CameraFavoriteLike | null | undefined): string[] {
+  const direct = uniqueIds([cleanId(camera?.sourceId), cleanId(camera?.id)]);
+  return uniqueIds(direct.flatMap(prefixedVariants));
 }
 
 export function parseCameraFavoriteIds(raw: string | null | undefined): string[] {
@@ -45,16 +76,7 @@ export function parseCameraFavoriteIds(raw: string | null | undefined): string[]
 }
 
 export function normalizeCameraFavoriteIds(ids: readonly string[]): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const value of ids) {
-    if (typeof value !== "string") continue;
-    const id = value.trim();
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
-    out.push(id);
-  }
-  return out;
+  return uniqueIds(ids);
 }
 
 export function serializeCameraFavoriteIds(ids: readonly string[]): string {
@@ -88,15 +110,32 @@ export function writeCameraFavoriteIds(
 }
 
 export function toggleCameraFavoriteId(ids: readonly string[], id: string | null | undefined): string[] {
-  const normalizedId = typeof id === "string" ? id.trim() : "";
+  const normalizedId = cleanId(id);
   if (!normalizedId) return normalizeCameraFavoriteIds(ids);
   const normalized = normalizeCameraFavoriteIds(ids);
   if (normalized.includes(normalizedId)) return normalized.filter((value) => value !== normalizedId);
   return [...normalized, normalizedId];
 }
 
+/** Toggle a camera while removing any legacy prefixed/bare alias of the same camera. */
+export function toggleCameraFavorite(ids: readonly string[], camera: CameraFavoriteLike | null | undefined): string[] {
+  const canonicalId = getCameraFavoriteId(camera);
+  if (!canonicalId) return normalizeCameraFavoriteIds(ids);
+  const normalized = normalizeCameraFavoriteIds(ids);
+  const aliases = getCameraFavoriteAliases(camera);
+  if (aliases.some((alias) => normalized.includes(alias))) {
+    return normalized.filter((value) => !aliases.includes(value));
+  }
+  return [...normalized, canonicalId];
+}
+
 export function isCameraFavorite(ids: readonly string[], id: string | null | undefined): boolean {
-  const normalizedId = typeof id === "string" ? id.trim() : "";
+  const normalizedId = cleanId(id);
   if (!normalizedId) return false;
   return ids.includes(normalizedId);
+}
+
+/** True when storage contains the canonical id or a legacy prefixed/bare alias. */
+export function cameraMatchesFavorite(ids: readonly string[], camera: CameraFavoriteLike | null | undefined): boolean {
+  return getCameraFavoriteAliases(camera).some((alias) => isCameraFavorite(ids, alias));
 }

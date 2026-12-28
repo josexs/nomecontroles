@@ -1,5 +1,6 @@
 import { getIncidents, getSourceStatus, type IncidentsQuery, type IncidentsResult, type StatusResult, type SourceStatus, type DataMode, SSR_TIMEOUT_MS, SSR_WARMUP_TIMEOUT_MS, isTransientTimeout, withTransientTimeoutRetry } from "@/lib/api";
 import type { Incident } from "@/types/traffic";
+import { dedupeDgtIncidentRecords } from "@/lib/traffic-dedupe";
 
 export interface IncidentsViewData {
   incidents: Incident[];
@@ -165,10 +166,11 @@ export async function loadAllIncidentsForMap(maxItems = 1500, signal?: AbortSign
     );
     for (const next of pages) {
       if (next.mode !== "live") {
+        const incidents = dedupeDgtIncidentRecords(items);
         return {
-          incidents: items,
+          incidents,
           total,
-          limit: items.length,
+          limit: incidents.length,
           offset: 0,
           mode: "live",
           apiError: next.error ?? "La carga paginada se interrumpió.",
@@ -188,11 +190,13 @@ export async function loadAllIncidentsForMap(maxItems = 1500, signal?: AbortSign
     if (!done && budgetExhausted()) { budgetStopped = true; break; }
   }
 
-  const truncated = items.length < total || budgetStopped;
+  const rawItemCount = items.length;
+  const truncated = rawItemCount < total || budgetStopped;
+  const incidents = dedupeDgtIncidentRecords(items);
   return {
-    incidents: items,
-    total,
-    limit: items.length,
+    incidents,
+    total: truncated ? total : incidents.length,
+    limit: incidents.length,
     offset: 0,
     mode: "live",
     isDemoFallback: false,

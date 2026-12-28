@@ -1,4 +1,5 @@
 import { isAbortError } from "./api";
+import { userFacingServiceError } from "./utils";
 import { searchFallbackPlaces } from "./route-fallback-places";
 
 export interface RoutePlace {
@@ -24,11 +25,12 @@ export type DataMode = "live" | "demo-fallback";
 const DEFAULT_API_BASE = "http://localhost:8000";
 
 function getApiBaseUrl(): string {
+  if (typeof window !== "undefined") return "/api/backend";
   const raw = process.env.API_BASE_URL || process.env.NEXT_PUBLIC_API_BASE_URL || DEFAULT_API_BASE;
   return raw.replace(/\/+$/, "");
 }
 
-async function fetchJson<T>(path: string, timeoutMs: number, signal?: AbortSignal): Promise<T> {
+async function fetchJson<T>(path: string, timeoutMs: number, signal?: AbortSignal, sameOrigin = false): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const onExternalAbort = () => controller.abort();
@@ -37,7 +39,7 @@ async function fetchJson<T>(path: string, timeoutMs: number, signal?: AbortSigna
     signal.addEventListener("abort", onExternalAbort, { once: true });
   }
   try {
-    const res = await fetch(`${getApiBaseUrl()}${path}`, {
+    const res = await fetch(`${sameOrigin ? "" : getApiBaseUrl()}${path}`, {
       signal: controller.signal,
       cache: "no-store",
       headers: { Accept: "application/json" },
@@ -73,9 +75,10 @@ export async function getPlaces(
   if (!q) return { items: [] };
   try {
     const json = await fetchJson<Envelope<RoutePlace[]>>(
-      `/api/v1/geocode?${new URLSearchParams({ q, limit: "5" }).toString()}`,
-      8000,
+      `/api/geocode?${new URLSearchParams({ q, limit: "5" }).toString()}`,
+      10000,
       signal,
+      true,
     );
     const items = Array.isArray(json.data) ? json.data : [];
     const coverage = json.meta?.coverage;
@@ -123,8 +126,18 @@ export async function getRoute(
     return json.data ? { route: json.data } : { route: null, error: "El proveedor no devolvió trazado" };
   } catch (err) {
     if (isAbortError(err) && signal?.aborted) throw err;
-    return { route: null, error: err instanceof Error ? err.message : "No se pudo calcular la ruta" };
+    return { route: null, error: userFacingServiceError(err instanceof Error ? err.message : undefined, "El servicio de rutas no está disponible temporalmente") };
   }
+}
+
+export function formatRoutePlaceKind(kind: string | null | undefined): string {
+  const map: Record<string, string> = {
+    locality: "Localidad",
+    road: "Carretera",
+    place: "Lugar",
+    area: "Zona",
+  };
+  return map[kind ?? ""] ?? "Lugar";
 }
 
 /** Human duration: 241 min → "4 h 01 min". Never invents precision beyond minutes. */

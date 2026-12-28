@@ -33,5 +33,5 @@ export function getBackendHealthUrl(): string | null {
   } catch {
     return null;
   }
-  return `${raw}/health`;
+  return typeof window === "undefined" ? `${raw}/health` : "/api/backend/health";
 }
