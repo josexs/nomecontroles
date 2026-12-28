@@ -134,6 +134,23 @@ describe("GET /api/geocode", () => {
     expect(body.data.map((place: { name: string }) => place.name)).toEqual(["Madrid", "Las Palmas de Gran Canaria"]);
   });
 
+  it("collapses indistinguishable repeated place suggestions", async () => {
+    const barranquillo = (osmId: number) => feature("Barranquillo de Valencia", [-15.62, 28.05], {
+      osm_type: "W",
+      osm_id: osmId,
+      osm_key: "waterway",
+      osm_value: "stream",
+      city: "Santa María de Guía de Gran Canaria",
+      state: "Las Palmas",
+    });
+    mockPhotonByBox([], [barranquillo(1), barranquillo(2), barranquillo(3)]);
+
+    const response = await GET(new Request("https://nomecontroles.test/api/geocode?q=Valen%C3%A7a&limit=5"));
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(body.data.map((place: { name: string }) => place.name)).toEqual(["Barranquillo de Valencia"]);
+  });
+
   it("serves a repeated query from cache without calling Photon again inside the TTL", async () => {
     mockPhotonByBox([feature("Móstoles", [-3.86, 40.32], { osm_id: 1 })]);
     const url = "https://nomecontroles.test/api/geocode?q=cache-mostoles&limit=5";

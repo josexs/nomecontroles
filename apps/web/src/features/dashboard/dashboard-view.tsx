@@ -21,7 +21,7 @@ import { Panel, PanelHeader, EmptyState } from "@/components/ui/panel";
 import { SeverityBadge } from "@/components/ui/status";
 import { cn, formatCategory, formatKilometerText, formatSeverity, humanizeIncidentDescription } from "@/lib/utils";
 import { SPEED_CONTROLS_SOURCE_KEY } from "@/lib/speed-controls";
-import { describeSourceFreshness, overallFreshness } from "@/lib/freshness";
+import { canPresentSourceDataAsCurrent, describeSourceFreshness, overallFreshness } from "@/lib/freshness";
 import type { Incident, SpeedControl, Camera as CameraType } from "@/types/traffic";
 import type { SourceStatus, DataMode } from "@/lib/api";
 import { HomeHeroMapClient } from "@/features/dashboard/home-hero-map-client";
@@ -81,7 +81,12 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
   const camerasFreshness = freshnessLabel(camerasSource);
   const controlsLive = controlsMode !== "demo-fallback";
   const camerasLive = camerasMode !== "demo-fallback";
-  const roadsAffected = new Set(incidents.map((i) => i.road)).size;
+  const incidentsCurrent = canPresentSourceDataAsCurrent(mode, primarySource, waking);
+  const visibleIncidents = incidentsCurrent ? incidents : [];
+  const roadsAffected = new Set(visibleIncidents.map((i) => i.road)).size;
+  const incidentWaitDescription = primarySource?.lastSuccessAt
+    ? `Esperando una lectura actualizada de incidencias. Última lectura correcta: ${formatDate(primarySource.lastSuccessAt)}.`
+    : "Esperando una lectura actualizada de incidencias. Todavía no hay una hora de lectura correcta reciente.";
   const lastUpdated = primarySource?.lastSuccessAt
     ? formatDate(primarySource.lastSuccessAt)
     : (incidents[0]?.updatedAt ? formatDate(incidents[0].updatedAt) : "Sin datos");
@@ -165,14 +170,14 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
               <div>
                 <p className="text-[11px] uppercase tracking-[0.16em] text-text-secondary">Incidencias activas</p>
                 <p className={cn("mt-2 font-display text-3xl font-semibold tracking-tight", (activeTotal ?? 0) > 0 ? "text-text-primary" : "text-success")}>
-                  {activeTotal === null ? "—" : activeTotal}
+                  {incidentsCurrent && activeTotal !== null ? activeTotal : "—"}
                 </p>
-                <p className="mt-1 text-xs text-text-secondary">{incidentsLive ? `${total} en catálogo` : "Fuente no disponible"}</p>
+                <p className="mt-1 text-xs text-text-secondary">{incidentsCurrent ? `${total} en catálogo` : "Esperando lectura actualizada"}</p>
               </div>
               <div>
                 <p className="text-[11px] uppercase tracking-[0.16em] text-text-secondary">Vías afectadas</p>
-                <p className="mt-2 font-display text-3xl font-semibold tracking-tight text-text-primary">{incidentsLive ? roadsAffected : "—"}</p>
-                <p className="mt-1 text-xs text-text-secondary">{incidentsLive ? "Sobre incidencias recientes" : "Sin datos"}</p>
+                <p className="mt-2 font-display text-3xl font-semibold tracking-tight text-text-primary">{incidentsCurrent ? roadsAffected : "—"}</p>
+                <p className="mt-1 text-xs text-text-secondary">{incidentsCurrent ? "Sobre incidencias recientes" : "Sin lectura actual"}</p>
               </div>
               <div>
                 <p className="text-[11px] uppercase tracking-[0.16em] text-text-secondary">Cámaras DGT</p>
@@ -190,7 +195,7 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
           {/* MAP HERO */}
           <div className="relative xl:col-span-7">
             <div className="relative h-[460px] sm:h-[560px] xl:h-full xl:min-h-[680px]">
-              <HomeHeroMapClient incidents={incidents} cameras={cameras} controls={controls} />
+              <HomeHeroMapClient incidents={visibleIncidents} cameras={cameras} controls={controls} />
 
               {/* floating severity panel */}
               <div className="absolute left-4 top-16 z-10 hidden w-[220px] rounded-2xl border border-white/[0.08] bg-[#0c1219]/72 p-4 backdrop-blur-xl sm:block">
@@ -202,7 +207,7 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
                         <span className={cn("h-1.5 w-1.5 rounded-full", s.dot)} aria-hidden />
                         {s.label}
                       </span>
-                      <span className={cn("font-display text-sm font-semibold", s.text)}>{s.value === null ? "—" : s.value}</span>
+                      <span className={cn("font-display text-sm font-semibold", s.text)}>{!incidentsCurrent || s.value === null ? "—" : s.value}</span>
                     </div>
                   ))}
                 </div>
@@ -271,7 +276,7 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
 
             <div className="grid gap-4 sm:grid-cols-2 lg:col-span-7">
               {[
-                { href: "/incidencias", icon: AlertTriangle, title: "Incidencias", desc: "Listado filtrable por carretera, provincia, severidad y estado.", meta: incidentsLive ? `${total} en catálogo` : "Datos no disponibles", color: "text-critical bg-critical/10 ring-critical/20" },
+                { href: "/incidencias", icon: AlertTriangle, title: "Incidencias", desc: "Listado filtrable por carretera, provincia, severidad y estado.", meta: incidentsCurrent ? `${total} en catálogo` : "Esperando lectura actualizada", color: "text-critical bg-critical/10 ring-critical/20" },
                 { href: "/camaras", icon: Camera, title: "Cámaras DGT", desc: "Catálogo visual con acceso a la imagen oficial y ubicación.", meta: camerasLive && camerasTotal !== null ? `${camerasTotal} cámaras` : "Datos no disponibles", color: "text-information bg-information/10 ring-information/20" },
                 { href: "/controles", icon: Radar, title: "Radares y tramos", desc: "Radares fijos y tramos de velocidad media publicados por DGT.", meta: controlsLive ? `${controlsTotal} publicados` : "Datos no disponibles", color: "text-brand bg-brand/10 ring-brand/20" },
                 { href: "/rutas", icon: Route, title: "Planificador de ruta", desc: "Contexto de tráfico sobre tu trayecto antes de salir.", meta: "Abrir planificador", color: "text-success bg-success/10 ring-success/20" },
@@ -302,7 +307,7 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
                   Incidencias recientes
                 </h2>
                 <p className="mt-2 text-sm text-text-secondary">
-                  {!incidentsLive ? "No se pudieron cargar incidencias." : `${incidents.length} mostradas · ${total} en catálogo.`}
+                  {!incidentsCurrent ? "Esperando una lectura actualizada de incidencias." : `${visibleIncidents.length} mostradas · ${total} en catálogo.`}
                 </p>
               </div>
               <Link href="/incidencias" className="hidden items-center gap-1.5 text-sm font-medium text-brand hover:text-brand-soft sm:inline-flex">
@@ -311,10 +316,10 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
             </div>
 
             <div className="mt-6 divide-y divide-white/[0.06] border-y border-white/[0.06]">
-              {isEmpty ? (
-                <EmptyState title="No hay incidencias para mostrar" description={!incidentsLive ? "No se pudieron cargar incidencias desde la API." : "La fuente no ha devuelto incidencias en este momento."} />
+              {!incidentsCurrent || isEmpty ? (
+                <EmptyState title={incidentsCurrent ? "No hay incidencias para mostrar" : "Actualizando incidencias"} description={incidentsCurrent ? "La fuente no ha devuelto incidencias en este momento." : incidentWaitDescription} />
               ) : (
-                incidents.slice(0, 6).map((incident) => (
+                visibleIncidents.slice(0, 6).map((incident) => (
                   <article key={incident.id} className="group py-5 transition-colors">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="flex min-w-0 items-center gap-3">
@@ -327,7 +332,7 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
                     </div>
                     <h3 className="mt-3 text-base font-medium text-text-primary">
                       <Link href={`/incidencias/${encodeURIComponent(incident.id)}`} className="transition-colors hover:text-brand">
-                        {incident.title}
+                        {humanizeIncidentDescription(incident.title)}
                       </Link>
                     </h3>
                     <p className="mt-1.5 text-sm leading-relaxed text-text-secondary line-clamp-2">{humanizeIncidentDescription(incident.description) || "Sin descripción adicional."}</p>
@@ -339,7 +344,7 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
                 ))
               )}
             </div>
-            {!isEmpty && (
+            {incidentsCurrent && !isEmpty && (
               <Link href="/incidencias" className="mt-5 inline-flex items-center gap-1.5 text-sm font-medium text-brand hover:text-brand-soft sm:hidden">
                 Ver todas las incidencias <ArrowRight className="h-4 w-4" aria-hidden />
               </Link>

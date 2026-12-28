@@ -17,9 +17,9 @@ import {
 } from "lucide-react";
 import { Panel, PanelHeader, EmptyState } from "@/components/ui/panel";
 import { SeverityBadge, CameraStatusBadge, FreshnessLabel } from "@/components/ui/status";
-import { formatCameraDirection, formatCategory, formatKilometerText, formatSourceName, formatSpeedLimit } from "@/lib/utils";
+import { formatCameraDirection, formatCategory, formatKilometerText, formatSourceName, formatSpeedLimit, humanizeIncidentDescription } from "@/lib/utils";
 import { formatDistance } from "@/lib/geo";
-import { getPlaces, getRoute, formatRouteDistance, formatRouteDuration, type RoutePlace, type RoutePath } from "@/lib/routing";
+import { getPlaces, getRoute, formatRouteDistance, formatRouteDuration, formatRoutePlaceKind, type RoutePlace, type RoutePath } from "@/lib/routing";
 import { buildCorridor, ROUTE_CORRIDOR_M, type CorridorMatch, type CorridorAvailability } from "@/lib/route-geo";
 import { RouteMapController } from "@/lib/route-map";
 import { getIncidentMarkerPoint } from "@/lib/incident-geo";
@@ -168,7 +168,7 @@ function PlaceField({
                     className="flex w-full flex-col gap-0.5 rounded-md px-3 py-2 text-left hover:bg-surface-raised"
                   >
                     <span className="text-sm font-medium text-text-primary">{opt.name}</span>
-                    {opt.detail && <span className="truncate text-xs text-text-secondary">{opt.detail}{opt.source.kind === "fallback" ? " · listado local" : ` · ${opt.kind}`}</span>}
+                    {opt.detail && <span className="truncate text-xs text-text-secondary">{opt.detail}{opt.source.kind === "fallback" ? " · listado local" : ` · ${formatRoutePlaceKind(opt.kind)}`}</span>}
                   </button>
                 </li>
               ))}
@@ -562,7 +562,7 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
                         <li key={incident.id} className="px-4 py-3 sm:px-5">
                           <div className="flex items-start justify-between gap-2">
                             <button type="button" onClick={() => { setSelected({ kind: "incident", id: incident.id }); flyTo(point.lng, point.lat); }} className="text-left text-sm font-medium text-text-primary hover:text-brand">
-                              {incident.title}
+                              {humanizeIncidentDescription(incident.title)}
                             </button>
                             <SeverityBadge severity={incident.severity} />
                           </div>

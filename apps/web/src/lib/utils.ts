@@ -224,6 +224,11 @@ export function humanizeIncidentDescription(description: string | null | undefin
   const text = description.trim();
   if (!text) return "";
 
+  const typedTitleMatch = text.match(/^([^:]{2,100}):\s*([A-Za-z][A-Za-z0-9]*)\.?$/);
+  if (typedTitleMatch && !/^(causa|detalle)$/i.test(typedTitleMatch[1].trim()) && DGT_CAUSE_LABELS[typedTitleMatch[2]]) {
+    return typedTitleMatch[1].trim();
+  }
+
   const causeMatch = text.match(/^Causa:\s*([^\.]+?)(?:\.\s*Detalle:\s*(.+))?\.?$/i);
   if (causeMatch) {
     const causeLabel = formatDgtCause(causeMatch[1]?.trim()) ?? "Causa no especificada";

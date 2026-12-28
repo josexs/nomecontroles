@@ -131,6 +131,18 @@ describe("loadAllCameras", () => {
     expect(mockedGetCameras).toHaveBeenCalledTimes(3);
   });
 
+  it("removes exact repeated camera records caused by overlapping pages", async () => {
+    const page = (from: number, n: number) =>
+      Array.from({ length: n }, (_, i) => liveCamera(`dgtcam:${from + i}`));
+    mockedGetCameras
+      .mockResolvedValueOnce({ items: page(0, 100), total: 150, limit: 100, offset: 0, mode: "live" })
+      .mockResolvedValueOnce({ items: [liveCamera("dgtcam:99"), ...page(100, 49)], total: 150, limit: 100, offset: 100, mode: "live" });
+
+    const res = await loadAllCameras();
+    expect(res.cameras).toHaveLength(149);
+    expect(res.cameras.filter((camera) => camera.id === "dgtcam:99")).toHaveLength(1);
+  });
+
   it("marks the catalog as truncated when the safety cap is reached", async () => {
     mockedGetCameras.mockResolvedValue({
       items: [liveCamera("dgtcam:0")],

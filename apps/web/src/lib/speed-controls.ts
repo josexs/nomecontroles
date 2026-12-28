@@ -1,5 +1,5 @@
 import { getSpeedControls, getSourceStatus, type SpeedControlsQuery, type SpeedControlsResult, type StatusResult, type SourceStatus, type DataMode, SSR_TIMEOUT_MS, isTransientTimeout, withTransientTimeoutRetry } from "@/lib/api";
-import { formatKilometerPoint } from "@/lib/utils";
+import { formatKilometerPoint, formatKilometerText } from "@/lib/utils";
 import { dedupePublishedSpeedControls } from "@/lib/traffic-dedupe";
 import type { SpeedControl } from "@/types/traffic";
 
@@ -45,10 +45,22 @@ export interface SpeedControlStatusViewData {
 
 export const SPEED_CONTROLS_SOURCE_KEY = "dgt_radars_v1";
 
+/** Format kilometre text in a control name from the numeric source fields when available. */
+export function formatSpeedControlDisplayName(control: SpeedControl): string {
+  const points = [control.kilometerPoint, control.kilometerPointEnd];
+  let index = 0;
+  return (control.name ?? "").replace(/\bkm\s*(-?\d+(?:[.,]\d+)?)/gi, (match) => {
+    const point = points[index];
+    index += 1;
+    return formatKilometerPoint(point) ?? formatKilometerText(match);
+  });
+}
+
 /** Normalize a backend speed-control record into the frontend shape. */
 export function normalizeLiveSpeedControl(item: SpeedControl): SpeedControl {
   return {
     ...item,
+    name: formatSpeedControlDisplayName(item),
     province: item.province ?? null,
   };
 }

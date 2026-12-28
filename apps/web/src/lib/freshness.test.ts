@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeSourceFreshness, overallFreshness, sourceFreshnessDetail } from "./freshness";
+import { canPresentSourceDataAsCurrent, describeSourceFreshness, overallFreshness, sourceFreshnessDetail } from "./freshness";
 import type { SourceStatus } from "./api";
 
 function src(freshness: SourceStatus["freshness"], lastSuccessAt: string | null = "2026-12-17T10:00:00Z"): SourceStatus {
@@ -56,5 +56,14 @@ describe("overallFreshness", () => {
   });
   it("returns stale when none live and some stale", () => {
     expect(overallFreshness([src("stale"), src("unavailable")])).toBe("stale");
+  });
+});
+
+describe("canPresentSourceDataAsCurrent", () => {
+  it("allows only live source data outside backend wake-up", () => {
+    expect(canPresentSourceDataAsCurrent("live", src("live"), false)).toBe(true);
+    expect(canPresentSourceDataAsCurrent("live", src("stale"), false)).toBe(false);
+    expect(canPresentSourceDataAsCurrent("live", src("live"), true)).toBe(false);
+    expect(canPresentSourceDataAsCurrent("live", undefined, false)).toBe(false);
   });
 });

@@ -61,6 +61,10 @@ function normalizeCountryText(value: unknown): string {
     .toLowerCase();
 }
 
+function placePresentationKey(place: NonNullable<ReturnType<typeof toPlace>>): string {
+  return [place.kind, place.name, place.detail].map((part) => normalizeCountryText(part)).join("|");
+}
+
 function isSpainFeature(feature: unknown): boolean {
   const props = (feature as PhotonFeature).properties;
   if (!props) return false;
@@ -177,10 +181,15 @@ export async function GET(request: Request): Promise<NextResponse> {
     return Array.from(places.values());
   });
   const places = new Map<string, NonNullable<ReturnType<typeof toPlace>>>();
+  const presentationKeys = new Set<string>();
   for (let index = 0; places.size < limit && index < limit; index += 1) {
     for (const zonePlaces of placesByZone) {
       const place = zonePlaces[index];
-      if (place && !places.has(place.id)) places.set(place.id, place);
+      if (!place || places.has(place.id)) continue;
+      const presentationKey = placePresentationKey(place);
+      if (presentationKeys.has(presentationKey)) continue;
+      presentationKeys.add(presentationKey);
+      places.set(place.id, place);
     }
   }
 

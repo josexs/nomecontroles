@@ -288,7 +288,7 @@ export function IncidentsListView({ incidents, total, limit, offset, mode, isEmp
                         </div>
                         <h3 className="mt-3 text-base font-medium text-text-primary">
                           <Link href={`/incidencias/${encodeURIComponent(incident.id)}`} className="transition-colors hover:text-brand">
-                            {incident.title}
+                            {humanizeIncidentDescription(incident.title)}
                           </Link>
                         </h3>
                         <p className="mt-1.5 text-sm leading-relaxed text-text-secondary line-clamp-2">{humanizeIncidentDescription(incident.description) || "Sin descripción adicional."}</p>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import {
   CAMERA_FAVORITES_STORAGE_KEY,
   cameraMatchesFavorite,
@@ -16,12 +16,13 @@ type CameraFavoriteLike = {
 };
 
 const CHANGE_EVENT = "nomecontroles:favorites:cameras";
+const useIsomorphicLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 export function useCameraFavorites() {
   const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
   const [hasLoaded, setHasLoaded] = useState(false);
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     const sync = () => {
       setFavoriteIds(readCameraFavoriteIds(window.localStorage));
       setHasLoaded(true);

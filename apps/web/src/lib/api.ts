@@ -118,7 +118,9 @@ export function isTransientApiError(err: unknown): boolean {
 }
 
 function getApiBaseUrl(): string {
-  // Server-side env var. Not exposed to browser.
+  // Browser calls go through the same-origin proxy: Render does not allow every
+  // Vercel preview origin in CORS. SSR keeps calling the API directly.
+  if (typeof window !== "undefined") return "/api/backend";
   const raw = process.env.API_BASE_URL || process.env.NEXT_PUBLIC_API_BASE_URL || DEFAULT_API_BASE;
   return raw.replace(/\/+$/, "");
 }

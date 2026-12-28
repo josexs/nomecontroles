@@ -44,6 +44,20 @@ export function cameraPositionDetails(camera: Camera): string[] {
   return camera.sourceId ? [`Código DGT ${camera.sourceId}`] : [];
 }
 
+/** Removes repeated copies caused by overlapping pagination or aliased camera identifiers. */
+export function dedupeCameraRecords(items: Camera[]): Camera[] {
+  const seenIds = new Set<string>();
+  const out: Camera[] = [];
+  for (const camera of items) {
+    const sourceId = typeof camera.sourceId === "string" ? camera.sourceId.trim() : "";
+    const ids = [camera.id, sourceId, sourceId ? `dgtcam:${sourceId}` : ""].filter(Boolean);
+    if (ids.some((id) => seenIds.has(id))) continue;
+    for (const id of ids) seenIds.add(id);
+    out.push(camera);
+  }
+  return out;
+}
+
 export interface PossibleDuplicateGroup {
   key: string;
   ids: string[];
@@ -77,7 +91,7 @@ export interface CameraStatusViewData {
 }
 
 /** Normalize a backend camera record into the frontend Camera shape. */
-function normalizeLiveCamera(item: Camera): Camera {
+export function normalizeLiveCamera(item: Camera): Camera {
   return {
     ...item,
     province: item.province ?? "",
@@ -186,7 +200,7 @@ export async function loadCameras(query: CamerasQuery = {}, options: SsrLoadOpti
     };
   }
 
-  const cameras = result.items.map(normalizeLiveCamera);
+  const cameras = dedupeCameraRecords(result.items.map(normalizeLiveCamera));
   return {
     cameras,
     total: result.total,
@@ -290,7 +304,7 @@ export async function loadAllCameras(maxItems = 2000, signal?: AbortSignal, opti
     );
     for (const next of pages) {
       if (next.mode !== "live") {
-        const cameras = items.map(normalizeLiveCamera);
+        const cameras = dedupeCameraRecords(items.map(normalizeLiveCamera));
         return {
           cameras,
           total,
@@ -315,7 +329,7 @@ export async function loadAllCameras(maxItems = 2000, signal?: AbortSignal, opti
     if (!done && budgetExhausted()) { budgetStopped = true; break; }
   }
 
-  const cameras = items.map(normalizeLiveCamera);  return {
+  const cameras = dedupeCameraRecords(items.map(normalizeLiveCamera));  return {
     cameras,
     total,
     limit: cameras.length,

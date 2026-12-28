@@ -10,8 +10,8 @@ import { cn, filterValuesEqual, formatCameraStatus, formatCameraDirection, forma
 import { describeSourceFreshness, formatFreshnessDate } from "@/lib/freshness";
 import { formatDateTime } from "@/lib/date";
 import type { Camera as CameraType } from "@/types/traffic";
-import type { DataMode, SourceStatus } from "@/lib/api";
-import { cameraPositionDetails, matchesCameraQuery } from "@/lib/cameras";
+import { getCameraById, type DataMode, type SourceStatus } from "@/lib/api";
+import { cameraPositionDetails, dedupeCameraRecords, matchesCameraQuery, normalizeLiveCamera } from "@/lib/cameras";
 import { CAMERA_ZONES, cameraBelongsToZone, getCameraZone, isCameraZoneId } from "@/lib/camera-zones";
 import { useCameraFavorites } from "@/lib/use-camera-favorites";
 
@@ -75,8 +75,51 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
   const primarySource = sourceStatus.find((s) => s.sourceKey === "dgt_cameras_v37") ?? sourceStatus[0];
   const sourceFreshness = describeSourceFreshness(primarySource?.freshness);
   const lastCorrect = formatFreshnessDate(primarySource?.lastSuccessAt);
-  const roads = uniqueFilterOptions(cameras.map((c) => c.road), "road");
-  const provinces = uniqueFilterOptions(cameras.map((c) => c.province));
+  const { favoriteIds, isFavorite, toggleFavorite, hasLoaded: favoritesLoaded } = useCameraFavorites();
+  const [favoriteCameras, setFavoriteCameras] = useState<CameraType[]>([]);
+  const [favoritesFetchLoading, setFavoritesFetchLoading] = useState(false);
+  const attemptedFavoriteIdsRef = useRef<Set<string>>(new Set());
+  const catalog = useMemo(() => dedupeCameraRecords([...cameras, ...favoriteCameras]), [cameras, favoriteCameras]);
+
+  useEffect(() => {
+    if (!favoritesOnly || !favoritesLoaded) return;
+    const known = new Set<string>();
+    for (const camera of catalog) {
+      const sourceId = typeof camera.sourceId === "string" ? camera.sourceId.trim() : "";
+      if (camera.id) known.add(camera.id);
+      if (sourceId) {
+        known.add(sourceId);
+        known.add(`dgtcam:${sourceId}`);
+      }
+    }
+    const missing = favoriteIds.filter((id) => !known.has(id) && !attemptedFavoriteIdsRef.current.has(id));
+    if (missing.length === 0) {
+      setFavoritesFetchLoading(false);
+      return;
+    }
+    for (const id of missing) attemptedFavoriteIdsRef.current.add(id);
+    let cancelled = false;
+    setFavoritesFetchLoading(true);
+    void Promise.all(missing.map(async (storedId) => {
+      const candidate = storedId.startsWith("dgtcam:") ? storedId : `dgtcam:${storedId}`;
+      const result = await getCameraById(candidate, undefined, 8000);
+      if (result.item) return normalizeLiveCamera(result.item);
+      return null;
+    })).then((results) => {
+      if (cancelled) return;
+      const found = results.filter((camera): camera is CameraType => Boolean(camera));
+      setFavoriteCameras((current) => dedupeCameraRecords([...current, ...found]));
+    }).finally(() => {
+      if (!cancelled) setFavoritesFetchLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [favoritesOnly, favoritesLoaded, favoriteIds, catalog]);
+
+  const favoritesLoading = favoritesOnly && (!favoritesLoaded || favoritesFetchLoading);
+  const roads = uniqueFilterOptions(catalog.map((c) => c.road), "road");
+  const provinces = uniqueFilterOptions(catalog.map((c) => c.province));
   const statuses = ["available", "unavailable", "unknown"] as const;
   const activeZone = isCameraZoneId(zone) ? zone : "";
   const activeZoneDef = getCameraZone(activeZone);
@@ -87,10 +130,8 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
       : activeZoneDef?.kind === "conjunto"
         ? "Conjunto (puertos y accesos)"
         : null;
-  const { isFavorite, toggleFavorite, hasLoaded: favoritesLoaded } = useCameraFavorites();
-  const favoritesLoading = favoritesOnly && !favoritesLoaded;
 
-  const filtered = useMemo(() => cameras.filter((camera) => {
+  const filtered = useMemo(() => catalog.filter((camera) => {
     if (!matchesQuery(camera, query)) return false;
     if (road && !filterValuesEqual(camera.road, road)) return false;
     if (province && !filterValuesEqual(camera.province, province)) return false;
@@ -98,9 +139,11 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
     if (activeZone && !cameraBelongsToZone((camera as { sourceId?: string }).sourceId, activeZone)) return false;
     if (favoritesOnly && (!favoritesLoaded || !isFavorite(camera))) return false;
     return true;
-  }), [cameras, query, road, province, status, activeZone, favoritesOnly, favoritesLoaded, isFavorite]);
+  }), [catalog, query, road, province, status, activeZone, favoritesOnly, favoritesLoaded, isFavorite]);
 
-  const selected = cameras.find((c) => c.id === selectedId) ?? filtered[0] ?? cameras[0];
+  const selected = favoritesOnly
+    ? (catalog.find((c) => c.id === selectedId && isFavorite(c)) ?? filtered[0] ?? null)
+    : (catalog.find((c) => c.id === selectedId) ?? filtered[0] ?? catalog[0]);
   const isMosaic = view === "mosaic";
 
   const [mosaicSize, setMosaicSize] = useState<MosaicSize>(4);
@@ -277,10 +320,10 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
 
   const selectedLastConsulted = selected ? lastConsultedById[selected.id] : undefined;
   const selectedStatus = selected ? statusById[selected.id] : undefined;
-  const d2ResultCount = cameras.filter((c) => c.imageAvailability != null).length;
-  const d2AvailableCount = cameras.filter((c) => c.imageAvailability?.status === "available").length;
+  const d2ResultCount = catalog.filter((c) => c.imageAvailability != null).length;
+  const d2AvailableCount = catalog.filter((c) => c.imageAvailability?.status === "available").length;
   const hasD2Data = d2ResultCount > 0;
-  const withImageCount = cameras.filter((c) => !!c.imageUrl).length;
+  const withImageCount = catalog.filter((c) => !!c.imageUrl).length;
   const hasFilters = !!(query || road || province || status || activeZone || favoritesOnly);
 
   return (

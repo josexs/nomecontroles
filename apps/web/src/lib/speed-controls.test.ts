@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildSpeedControlsHref, detectPossibleSpeedControlDuplicates } from "./speed-controls";
+import { buildSpeedControlsHref, detectPossibleSpeedControlDuplicates, normalizeLiveSpeedControl } from "./speed-controls";
 import type { SpeedControl } from "@/types/traffic";
 
 function fixed(id: string, overrides: Partial<SpeedControl> = {}): SpeedControl {
@@ -29,6 +29,13 @@ function section(id: string, overrides: Partial<SpeedControl> = {}): SpeedContro
     ...overrides,
   } as SpeedControl;
 }
+
+describe("normalizeLiveSpeedControl", () => {
+  it("uses the numeric kilometre field as the single rounding source in display names", () => {
+    const control = normalizeLiveSpeedControl(fixed("c1", { name: "A-2 · km 272,9", kilometerPoint: 272.95 }));
+    expect(control.name).toBe("A-2 · km 273,0");
+  });
+});
 
 describe("detectPossibleSpeedControlDuplicates", () => {
   it("does not flag valid Point geometry", () => {

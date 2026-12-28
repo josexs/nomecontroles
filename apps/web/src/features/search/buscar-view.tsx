@@ -5,7 +5,7 @@ import Link from "next/link";
 import { AlertTriangle, Camera as CameraIcon, Gauge, MapPin, Search, X } from "lucide-react";
 import { Panel, PanelHeader, EmptyState } from "@/components/ui/panel";
 import { SeverityBadge, CameraStatusBadge, FreshnessLabel } from "@/components/ui/status";
-import { cn, formatCameraDirection, formatCategory, formatKilometerText, formatSpeedLimit } from "@/lib/utils";
+import { cn, formatCameraDirection, formatCategory, formatKilometerText, formatSpeedLimit, humanizeIncidentDescription } from "@/lib/utils";
 import { cameraPositionDetails } from "@/lib/cameras";
 import {
   hasSearchGeometry,
@@ -65,7 +65,7 @@ function IncidentRow({ incident }: { incident: Incident }) {
       <div className="flex flex-wrap items-start justify-between gap-2">
         <p className="text-sm font-medium text-text-primary">
           <Link href={resultDetailHref("incidents", incident.id)} className="hover:text-brand">
-            {incident.title}
+            {humanizeIncidentDescription(incident.title)}
           </Link>
         </p>
         <SeverityBadge severity={incident.severity} />

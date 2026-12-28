@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { formatRouteDistance, formatRouteDuration, getPlaces, getRoute } from "./routing";
+import { formatRouteDistance, formatRouteDuration, formatRoutePlaceKind, getPlaces, getRoute } from "./routing";
 
 const originalFetch = global.fetch;
 const originalEnv = process.env.API_BASE_URL;
@@ -13,6 +13,14 @@ afterEach(() => {
   global.fetch = originalFetch;
   process.env.API_BASE_URL = originalEnv;
   vi.restoreAllMocks();
+});
+
+describe("formatRoutePlaceKind", () => {
+  it("translates geocoder kinds shown in suggestions", () => {
+    expect(formatRoutePlaceKind("locality")).toBe("Localidad");
+    expect(formatRoutePlaceKind("road")).toBe("Carretera");
+    expect(formatRoutePlaceKind("place")).toBe("Lugar");
+  });
 });
 
 describe("getPlaces", () => {

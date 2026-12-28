@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { CamerasView } from "@/features/cameras/cameras-view";
-import { loadAllCameras } from "@/lib/cameras";
+import { loadAllCameras, loadCameras } from "@/lib/cameras";
 import { SSR_PAGINATION_BUDGET_MS } from "@/lib/api";
 import { loadSourceStatusWarmup } from "@/lib/incidents";
 
@@ -57,7 +57,10 @@ export default async function CamerasPage({ searchParams }: PageProps) {
 
   // Warmup secuencial: despierta Render antes del fan-out (evita tormenta en cold start).
   const statusData = await loadSourceStatusWarmup();
-  const data = await loadAllCameras(2000, undefined, { retryTransientTimeouts: statusData.mode === "live", budgetMs: SSR_PAGINATION_BUDGET_MS });
+  const favoritesOnly = params.favoritas === "1";
+  const data = favoritesOnly
+    ? await loadCameras({ limit: 1, offset: 0 }, { retryTransientTimeouts: statusData.mode === "live" })
+    : await loadAllCameras(2000, undefined, { retryTransientTimeouts: statusData.mode === "live", budgetMs: SSR_PAGINATION_BUDGET_MS });
 
   return (
     <CamerasView
@@ -66,7 +69,7 @@ export default async function CamerasPage({ searchParams }: PageProps) {
       province={params.province ?? ""}
       status={params.status ?? ""}
       zone={params.zona ?? ""}
-      favoritesOnly={params.favoritas === "1"}
+      favoritesOnly={favoritesOnly}
       selectedId={params.camara ?? ""}
       view={params.vista ?? "grid"}
       cameras={data.cameras}

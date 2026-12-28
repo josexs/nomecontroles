@@ -6,7 +6,7 @@ import { Panel } from "@/components/ui/panel";
 import { LifecycleBadge, SeverityBadge } from "@/components/ui/status";
 import { getIncidentById, withTransientTimeoutRetry } from "@/lib/api";
 import { describeSourceFreshness } from "@/lib/freshness";
-import { formatCategory, formatSeverity, formatSourceName, formatStatus, formatDirection, humanizeIncidentDescription, cn, safeDecodePathParam } from "@/lib/utils";
+import { formatCategory, formatSeverity, formatSourceName, formatStatus, formatDirection, formatKilometerText, humanizeIncidentDescription, cn, safeDecodePathParam } from "@/lib/utils";
 import { formatDateTime } from "@/lib/date";
 
 export const dynamic = "force-dynamic";
@@ -105,11 +105,11 @@ export default async function IncidentDetailPage({ params }: PageProps) {
           <h1 className="mt-4 font-display text-3xl font-semibold tracking-tight text-text-primary sm:text-4xl">
             <span className="text-brand">{incident.road}</span>
             <span className="mx-2 text-white/20">/</span>
-            <span>{incident.title}</span>
+            <span>{humanizeIncidentDescription(incident.title)}</span>
           </h1>
           <p className="mt-3 flex items-center gap-2 text-sm text-text-secondary">
             <MapPin className="h-4 w-4 text-text-secondary/70" aria-hidden />
-            {incident.location || incident.province || "Ubicación no disponible"}
+            {formatKilometerText(incident.location || incident.province || "Ubicación no disponible")}
           </p>
         </div>
       </div>
@@ -168,7 +168,7 @@ export default async function IncidentDetailPage({ params }: PageProps) {
           <Field label="Fuente" value={formatSourceName(incident.source?.name)} />
           <Field label="Severidad (fuente)" value={formatSeverity(String(incident.severity))} />
           <Field label="ID fuente" value={incident.id} />
-          <Field label="Geometría" value={g ? `${g.type}${coords ? ` (${coords[1]?.toFixed?.(4)}, ${coords[0]?.toFixed?.(4)})` : ""}` : "No disponible"} />
+          <Field label="Coordenadas aproximadas" value={coords ? `${coords[1]?.toLocaleString("es-ES", { maximumFractionDigits: 4 })}, ${coords[0]?.toLocaleString("es-ES", { maximumFractionDigits: 4 })}` : "No disponible"} />
         </dl>
         <div className="border-t border-white/[0.06] px-4 py-3 sm:px-5">
           <div className="flex flex-wrap gap-3 text-sm">

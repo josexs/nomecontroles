@@ -87,6 +87,7 @@ describe("formatDgtCause / humanizeIncidentDescription", () => {
 
   it("humanizes cause-only description", () => {
     expect(humanizeIncidentDescription("Causa: roadworks")).toBe("Obras.");
+    expect(humanizeIncidentDescription("Obras / mantenimiento: roadworks")).toBe("Obras / mantenimiento");
   });
 
   it("translates the DGT object-on-road enum", () => {

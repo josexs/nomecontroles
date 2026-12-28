@@ -492,6 +492,7 @@ describe("CamerasView favorites", () => {
     });
     expect(localStorage.getItem("nomecontroles:favorites:cameras:v1")).toContain('"ids":[]');
     expect(screen.queryByRole("link", { name: /Camara 1/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("Ficha de cámara")).not.toBeInTheDocument();
     expect(screen.getByText("No hay cámaras con esos filtros")).toBeInTheDocument();
   });
 
@@ -516,6 +517,28 @@ describe("CamerasView favorites", () => {
     expect(screen.queryByRole("link", { name: /Fuera de zona/ })).not.toBeInTheDocument();
   });
 
+  it("resolves a direct favorites URL by fetching favorite details missing from the light SSR payload", async () => {
+    vi.useRealTimers();
+    localStorage.setItem("nomecontroles:favorites:cameras:v1", JSON.stringify({ v: 1, ids: ["161041"] }));
+    const originalFetch = global.fetch;
+    global.fetch = vi.fn(async (input) => {
+      expect(String(input)).toContain("/api/backend/api/v1/cameras/dgtcam%3A161041");
+      return new Response(JSON.stringify({ data: cams[0] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+    try {
+      render(<CamerasView {...baseProps} view="grid" favoritesOnly cameras={[]} total={0} selectedId="" />);
+      expect(screen.getByText("Cargando favoritas guardadas en este navegador…")).toBeInTheDocument();
+      expect(await screen.findByRole("link", { name: /Puerto Navacerrada/ }, { timeout: 3000 })).toBeInTheDocument();
+      expect(screen.queryByText("Cargando favoritas guardadas en este navegador…")).not.toBeInTheDocument();
+    } finally {
+      global.fetch = originalFetch;
+      vi.useFakeTimers();
+    }
+  });
+
   it("handles corrupt localStorage without breaking", async () => {
     localStorage.setItem("nomecontroles:favorites:cameras:v1", "{not-json");
     render(<CamerasView {...baseProps} view="grid" cameras={cams} total={cams.length} selectedId="dgtcam:161041" />);
@@ -524,12 +547,19 @@ describe("CamerasView favorites", () => {
     expect(screen.getAllByRole("button", { name: "Guardar Puerto Navacerrada en favoritas" }).length).toBeGreaterThan(0);
   });
 
-  it("keeps favorites filter working when a favorited camera disappears from catalog", async () => {
+  it("keeps favorites filter working when a favorited camera no longer exists upstream", async () => {
     localStorage.setItem("nomecontroles:favorites:cameras:v1", JSON.stringify({ v: 1, ids: ["161041", "999999"] }));
-    render(<CamerasView {...baseProps} view="grid" favoritesOnly cameras={[cams[2]]} total={1} selectedId="dgtcam:999001" />);
-    await act(async () => {});
-    expect(screen.queryByRole("link", { name: /Puerto Navacerrada/ })).not.toBeInTheDocument();
-    expect(screen.getByText("No hay cámaras con esos filtros")).toBeInTheDocument();
+    const originalFetch = global.fetch;
+    global.fetch = vi.fn(async () => new Response(JSON.stringify({ error: "not found" }), { status: 404 })) as unknown as typeof fetch;
+    try {
+      render(<CamerasView {...baseProps} view="grid" favoritesOnly cameras={[cams[2]]} total={1} selectedId="dgtcam:999001" />);
+      await act(async () => {});
+      await act(async () => {});
+      expect(screen.queryByRole("link", { name: /Puerto Navacerrada/ })).not.toBeInTheDocument();
+      expect(screen.getByText("No hay cámaras con esos filtros")).toBeInTheDocument();
+    } finally {
+      global.fetch = originalFetch;
+    }
   });
 });
 

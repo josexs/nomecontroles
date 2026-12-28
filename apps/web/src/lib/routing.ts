@@ -24,6 +24,7 @@ export type DataMode = "live" | "demo-fallback";
 const DEFAULT_API_BASE = "http://localhost:8000";
 
 function getApiBaseUrl(): string {
+  if (typeof window !== "undefined") return "/api/backend";
   const raw = process.env.API_BASE_URL || process.env.NEXT_PUBLIC_API_BASE_URL || DEFAULT_API_BASE;
   return raw.replace(/\/+$/, "");
 }
@@ -126,6 +127,16 @@ export async function getRoute(
     if (isAbortError(err) && signal?.aborted) throw err;
     return { route: null, error: err instanceof Error ? err.message : "No se pudo calcular la ruta" };
   }
+}
+
+export function formatRoutePlaceKind(kind: string | null | undefined): string {
+  const map: Record<string, string> = {
+    locality: "Localidad",
+    road: "Carretera",
+    place: "Lugar",
+    area: "Zona",
+  };
+  return map[kind ?? ""] ?? "Lugar";
 }
 
 /** Human duration: 241 min → "4 h 01 min". Never invents precision beyond minutes. */
