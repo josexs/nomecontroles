@@ -1,186 +1,228 @@
-# Nomecontroles
+<p align="center">
+  <img src="apps/web/public/og-image.png" alt="Nomecontroles" width="720">
+</p>
 
-**Centro de control del tráfico en España.**
+<h1 align="center">Nomecontroles</h1>
 
-Nomecontroles es un proyecto independiente que busca ofrecer una forma clara y rápida de consultar la situación del tráfico en España: incidencias, cámaras, radares publicados oficialmente y contexto de rutas, en una interfaz mobile-first con experiencia de escritorio completa.
+<p align="center">
+  <em>Entiende qué ocurre en la carretera antes de ponerte en marcha.</em>
+</p>
 
-La visión del producto combina un panel móvil ágil con un centro de control de escritorio. **Nome AI** es el asistente previsto para consultar la información disponible en la plataforma con contexto de fuente y actualización.
+<p align="center">
+  <a href="https://github.com/josexs/nomecontroles/actions/workflows/ci.yml"><img src="https://github.com/josexs/nomecontroles/actions/workflows/ci.yml/badge.svg?branch=master" alt="CI"></a>
+  <a href="https://github.com/josexs/nomecontroles/actions/workflows/web-ci.yml"><img src="https://github.com/josexs/nomecontroles/actions/workflows/web-ci.yml/badge.svg?branch=master" alt="Web CI"></a>
+  <a href="https://render.com/"><img src="https://img.shields.io/badge/API-FastAPI-009688?logo=fastapi&logoColor=white" alt="FastAPI"></a>
+  <a href="https://nextjs.org/"><img src="https://img.shields.io/badge/Web-Next.js-black?logo=next.js" alt="Next.js"></a>
+  <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript&logoColor=white" alt="TypeScript"></a>
+</p>
 
-> **Estado del proyecto:** Fase 1 — base frontend (fundación visual y técnica). Fase 3 — backend de incidencias (FastAPI + adaptador DGT DATEX2 v3.7) implementado en desarrollo local y probado con tests/fixtures; **sin despliegue** y **sin publicación de datos reales como producto** hasta validar reutilización/atribución. El frontend sigue usando fixtures sintéticos por defecto.
+<p align="center">
+  <a href="https://nomecontroles.es/"><strong>Web</strong></a> ·
+  <a href="docs/PRODUCT.md">Producto</a> ·
+  <a href="docs/ARCHITECTURE.md">Arquitectura</a> ·
+  <a href="docs/DATA-SOURCES.md">Fuentes de datos</a> ·
+  <a href="docs/SECURITY.md">Seguridad</a>
+</p>
 
-## Principios de producto
+> **Estado del proyecto:** proyecto personal en desarrollo activo. La aplicación integra fuentes y catálogos de tráfico, pero la cobertura, disponibilidad y frescura dependen de cada proveedor. No es un servicio oficial de la DGT ni sustituye la señalización vial.
 
-- Mobile-first, con experiencia de escritorio de primer nivel.
-- Útil de un vistazo; detallado cuando se necesita.
-- Atribución de fuente y fecha de actualización visibles.
-- Distinguir información oficial verificada de avisos comunitarios.
-- Nunca presentar datos antiguos o no disponibles como si fueran en vivo.
-- Privacidad y seguridad por defecto.
-- Coste operativo proporcional al producto: **coste cero por defecto**.
+## El proyecto
 
-## Experiencia prevista
+**Nomecontroles** reúne información de tráfico y elementos publicados para consultarlos desde una única interfaz, tanto en móvil como en escritorio.
 
-- **Dashboard:** resumen del estado de la red, incidencias relevantes y accesos rápidos.
-- **Mapa:** mapa interactivo con capas seleccionables.
-- **Cámaras:** catálogo de cámaras públicas disponibles y mosaico.
-- **Rutas:** contexto de tráfico para un trayecto.
-- **Nome AI:** asistente sobre datos validados de la plataforma, con fuente y frescura.
+La idea es sencilla: poder revisar el estado de una zona, localizar cámaras, consultar incidencias y explorar controles de velocidad publicados, sin ocultar de dónde viene cada dato ni cuándo se observó.
 
-## Lo incluido en este repositorio
+La experiencia está pensada para ofrecer una vista rápida y permitir profundizar en el mapa, los listados y el detalle de cada elemento.
 
-- `apps/web/` — Frontend Next.js + React + TypeScript (App Router).
-- `apps/api/` — Backend FastAPI (incidencias DGT DATEX2 v3.7), con repositorio en memoria y soporte MongoDB compatible (Atlas M0).
+## Qué puedes consultar
 
-Rutas implementadas:
+| Área | Qué ofrece |
+| --- | --- |
+| **Panel** | Resumen de incidencias, cámaras, controles publicados y estado de las fuentes. |
+| **Mapa** | Capas geográficas de incidencias, cámaras y controles, con filtros y selección de elementos. |
+| **Incidencias** | Listado y detalle con filtros por carretera, provincia, categoría, severidad y ciclo de vida. |
+| **Cámaras** | Catálogo DGT, búsqueda por identificador/carretera/provincia, favoritos y distintas vistas. |
+| **Controles** | Localizaciones publicadas de radares fijos y tramos de velocidad media. |
+| **Rutas** | Consulta de trayectos y contexto de tráfico asociado al recorrido. |
+| **Búsqueda** | Búsqueda global sobre los elementos disponibles en la plataforma. |
+| **Administración** | Panel privado para consultar el estado operativo y gestionar ingestas. |
 
-- `/` — Dashboard.
-- `/mapa` — Mapa interactivo (MapLibre GL JS, integración técnica preparada).
-- `/camaras` — Catálogo de cámaras con búsqueda y filtros.
-- `/rutas` — Consulta de rutas (interfaz preparada para backend).
-- `/nome-ai` — Interfaz conversacional (sin IA conectada).
+### Información con contexto
 
-### Stack frontend
+La frescura no equivale automáticamente a disponibilidad ni a confirmación de que un elemento siga activo. Nomecontroles diferencia, según el dominio, entre:
 
-- Next.js (App Router)
-- React
-- TypeScript
-- Tailwind CSS
-- Lucide React
-- MapLibre GL JS
+- Momento de observación por la plataforma.
+- Fecha de publicación o actualización comunicada por la fuente.
+- Estado de disponibilidad de una imagen cuando existe una comprobación.
+- Datos parciales, antiguos, desconocidos o servidos mediante fallback.
 
-### Backend (Fase 3 — incidencias, local)
+Los elementos sin geometría válida no se colocan artificialmente en el mapa. Los datos de demostración, cuando se usan como fallback, deben identificarse como tales.
 
-- Python + FastAPI
-- MongoDB Atlas M0 como persistencia real (ver docs/MONGODB-ATLAS.md); sin URI configurada usa repo en memoria por defecto (desarrollo/tests)
-- Adaptador DGT DATEX2 v3.7 (incidencias)
-- Ingesta local one-shot/periódica implementada y probada con fixtures/XML controlado (sin ingesta real en CI)
+## Capturas
 
-Ubicación: `apps/api/` (ver `apps/api/README.md`).
+<p align="center">
+  <img src="apps/web/public/og-image.png" alt="Vista previa de Nomecontroles" width="720">
+</p>
+
+## Arquitectura
+
+```mermaid
+flowchart LR
+  U["Navegador"] --> W["apps/web<br/>Next.js + React"]
+  A["Equipo administrador"] --> AD["apps/admin<br/>Next.js"]
+  W -->|"HTTP / JSON"| API["apps/api<br/>FastAPI"]
+  AD -->|"HTTP + sesión segura"| API
+  API --> DB[("MongoDB")]
+  API --> DGT["Fuentes DGT / NAP"]
+  W --> MAP["MapLibre + proveedor cartográfico"]
+```
+
+El repositorio contiene tres aplicaciones:
+
+- **`apps/web`** — aplicación pública Next.js App Router, React, TypeScript y Tailwind CSS.
+- **`apps/api`** — API FastAPI con adaptadores de fuentes, normalización, ingestas y persistencia MongoDB.
+- **`apps/admin`** — panel privado Next.js para operación y administración.
+
+### Stack tecnológico
+
+| Capa | Tecnologías |
+| --- | --- |
+| Web pública | Next.js 15, React 19, TypeScript, Tailwind CSS |
+| Mapa | MapLibre GL JS |
+| API | Python 3.11+, FastAPI, Pydantic, Uvicorn |
+| Persistencia | MongoDB / MongoDB Atlas |
+| Calidad | Vitest, pytest, TypeScript, ESLint |
+| CI/CD | GitHub Actions |
+| Despliegue | Web en Vercel · API en Render |
+
+## Fuentes de datos y cobertura
+
+La integración principal se apoya en publicaciones de la DGT disponibles a través del NAP:
+
+- **Incidencias:** feed DATEX2 v3.7.
+- **Cámaras:** catálogo DATEX2 v3.7; las imágenes se solicitan directamente al host de origen desde el navegador y no se almacenan ni se proxifican en la API.
+- **Controles de velocidad publicados:** ubicaciones fijas y tramos de velocidad media publicados oficialmente.
+
+Los feeds estatales utilizados no cubren Cataluña ni País Vasco. Por tanto, Nomecontroles no debe interpretarse como una cobertura homogénea de todo el territorio español.
+
+La atribución y las condiciones de reutilización de cada fuente deben respetarse. La existencia de un dataset público no implica que todos sus recursos asociados —en especial las imágenes— tengan idénticas condiciones de uso.
+
+Consulta el inventario, estado de validación y limitaciones en [docs/DATA-SOURCES.md](docs/DATA-SOURCES.md).
+
+## Privacidad y seguridad
+
+- La geolocalización se solicita únicamente cuando el usuario activa la función correspondiente; no hay seguimiento continuo.
+- La posición del usuario se mantiene en memoria del navegador y no se envía a la API ni se persiste.
+- El panel de administración es privado y utiliza sesión gestionada por la API mediante cookie `HttpOnly`.
+- No se deben incluir credenciales, tokens ni datos personales en el repositorio.
+- Las fuentes y sus estados deben mostrarse sin presentar información antigua o desconocida como actual.
+
+Más detalles: [docs/SECURITY.md](docs/SECURITY.md) y [docs/ADMIN.md](docs/ADMIN.md).
+
+## Desarrollo local
 
 ### Requisitos
 
-- Node.js 22+ (probado con Node 22).
-- npm, pnpm, yarn o bun (probado con npm/pnpm).
+- Node.js 22+
+- npm
+- Python 3.11+
+- [uv](https://docs.astral.sh/uv/) (recomendado)
+- MongoDB opcional para desarrollo local; sin `MONGODB_URI`, la API utiliza repositorio en memoria.
 
-### Desarrollo local
+Clona el repositorio e instala cada aplicación por separado:
+
+```bash
+git clone https://github.com/josexs/nomecontroles.git
+cd nomecontroles
+```
+
+**Frontend público**
 
 ```bash
 cd apps/web
-npm install
+npm ci
 npm run dev
 ```
 
-La aplicación quedará disponible en `http://localhost:3100`.
+Disponible en http://localhost:3100.
 
-### Comandos
-
-Frontend (`apps/web/`):
+**Panel de administración**
 
 ```bash
-npm run dev        # servidor de desarrollo (puerto 3100)
-npm run build      # build de producción
-npm run start      # sirve el build de producción (puerto 3100)
-npm run lint       # lint (ESLint + Next.js)
-npm run typecheck  # comprobación TypeScript (sin emitir)
+cd apps/admin
+npm ci
+cp .env.example .env.local
+npm run dev
 ```
 
-Backend (`apps/api/`):
+Disponible en http://localhost:3101. Necesita una API configurada y las credenciales de administración correspondientes.
+
+**API**
 
 ```bash
-cp .env.example .env
-uv venv --python python3 .venv && source .venv/bin/activate
+cd apps/api
+uv venv --python python3 .venv
+source .venv/bin/activate
 uv pip install -e ".[dev]"
+cp .env.example .env
 uvicorn --factory nomecontroles_api.api.app:create_app --reload --port 8000
+```
+
+API local: http://localhost:8000. Health check: http://localhost:8000/health.
+
+### Comandos útiles
+
+**Web y Admin**
+
+```bash
+npm run dev
+npm run test
+npm run typecheck
+npm run lint
+npm run build
+```
+
+**API**
+
+```bash
+python -m pytest -q
 python -m nomecontroles_api.ingest --once
-pytest -v
 ```
 
-## Estructura
+La ingesta automática está desactivada por defecto. Los intervalos de polling se activan de forma explícita mediante configuración por fuente; revisa [apps/api/README.md](apps/api/README.md) antes de ejecutar ingestas.
 
-```text
-apps/web/
-├── src/
-│   ├── app/                 # App Router: rutas, layouts, metadata, sitemap, robots
-│   ├── components/
-│   │   ├── layout/          # shell, cabecera, búsqueda global
-│   │   ├── navigation/      # navegación lateral e inferior
-│   │   └── ui/              # componentes UI reutilizables
-│   ├── features/            # vistas por dominio (dashboard, map, cameras, routes, nome-ai)
-│   ├── data/                # fixtures sintéticos de demostración
-│   ├── lib/                 # utilidades y configuración del sitio
-│   └── types/               # tipos de dominio
-├── public/                  # assets estáticos
-└── package.json
-```
+## CI y despliegues
 
-## Validación local y CI
+GitHub Actions contiene validaciones para web, administración y API. Los workflows de CI ejecutan comprobaciones de tests, tipos, lint y builds según el alcance de cada workflow.
 
-Antes de publicar/actualizar una PR, ejecutar localmente las comprobaciones aplicables:
-
-**Web (`apps/web/`)**
-- `npm run test`
-- `npm run typecheck`
-- `npm run lint`
-- `npm run build`
-
-**API (`apps/api/`)**
-- `.venv/bin/python -m pytest -q` (o `pytest -q` en el venv activo)
-
-Si un cambio afecta a varias capas o contratos compartidos, ejecutar validación completa de web + API.
-
-**GitHub Actions:** el workflow `.github/workflows/ci.yml` conserva las validaciones de Web y API, pero **no se ejecuta automáticamente** en `push` ni en `pull_request` (para minimizar consumo). Se lanza solo manualmente con `workflow_dispatch` (pestaña Actions en GitHub, workflow "CI", botón "Run workflow") cuando se solicite una validación final/remota.
-
-## Decisiones técnicas
-
-- **Server Components por defecto.** Los componentes cliente se usan solo donde hay interacción real (mapa, chat de Nome AI).
-- **SEO desde el inicio.** Metadata por página, Open Graph, canonical, `sitemap.ts`, `robots.ts`, HTML semántico y contenido principal renderizado en servidor.
-- **Frontend + backend local (sin despliegue).** `apps/web` consume la API cuando está disponible y usa fallback demo etiquetado si falla. `apps/api` expone incidencias y cámaras normalizadas desde DGT DATEX2 v3.7 (desarrollo local, probado con fixtures y con ingestas puntuales controladas).
-- **Mapa sin API key.** La página `/mapa` usa MapLibre GL JS con el estilo oscuro de OpenFreeMap (instancia pública gratuita, sin clave; atribución visible en el mapa). Se puede sustituir con `NEXT_PUBLIC_MAP_STYLE_URL` (p. ej. CARTO con clave propia o tiles autoalojados). El proveedor definitivo debe validarse antes de producción (límites, SLA y licencia).
-- **Datos y frescura etiquetados.** Los datos demo nunca se presentan como reales. La frescura indica antigüedad de observación por Nomecontroles (`observedAt`), no confirmación independiente de vigencia.
-
-## Estrategia de costes (coste cero por defecto)
-
-- **MongoDB Atlas Free (M0)** será la base de datos cloud inicial cuando exista backend. No se usarán clústeres Flex ni Dedicated.
-- **Sin Redis**, sin colas externas, sin servicios de pago innecesarios.
-- Sin proveedores de mapas/IA/geocodificación de pago sin aprobación expresa.
-- Caché en memoria del propio proceso cuando aporte valor (futuro backend).
-- No contratar servicios ni crear recursos cloud durante esta fase.
-
-## Variables de entorno
-
-Ver `.env.example` en la raíz. Solo placeholders, sin secretos.
-
-- `APP_PUBLIC_BASE_URL`: URL base pública para metadata/canonical/sitemap.
-- `NEXT_PUBLIC_MAP_STYLE_URL` (opcional): URL de estilo MapLibre validado. Si falta, `/mapa` usa el estilo oscuro de OpenFreeMap (gratuito, sin clave, con atribución).
-
-## Limitaciones actuales
-
-- Backend FastAPI de incidencias implementado para desarrollo local (`apps/api`), sin despliegue. La API no se inicia con ingesta automática por defecto.
-- MongoDB Atlas no está conectado todavía (pendiente de configuración manual del usuario, ver docs/MONGODB-ATLAS.md); por defecto usa repositorio en memoria y los datos se pierden al reiniciar.
-- Sin publicación de datos reales como producto. Reutilización/redistribución de datos DGT pendiente de validación legal (no autorización comercial confirmada).
-- Cámaras con metadatos reales DGT (catálogo; imágenes desactivadas: su redistribución no está validada). Radares, rutas y Nome AI todavía no están integrados como servicios reales (demo/preparado).
-- No hay visualización de imágenes de cámaras ni cálculo real de rutas/geocodificación.
-- El mapa usa por defecto el estilo oscuro de OpenFreeMap (gratuito, sin clave, con atribución en el mapa); puede sustituirse con un estilo propio. La licencia/límites/SLA del proveedor definitivo deben revisarse antes de producción.
-- Cuando el backend no está disponible, el frontend usa fallback demo etiquetado; los datos demo son ficticios.
-
-## Seguridad
-
-No incluir secretos, tokens, credenciales, claves privadas, dominios/IPs privadas ni datos personales en el repositorio. Mantener `.env` fuera de control de versiones. Ver [docs/SECURITY.md](docs/SECURITY.md).
+Los procesos de despliegue están separados por aplicación y protegidos por verificaciones del commit esperado. La web se despliega en Vercel y la API en Render. Los workflows de despliegue no deben confundirse con una ejecución de CI ni lanzarse como parte del desarrollo local.
 
 ## Documentación
 
-- [docs/PRODUCT.md](docs/PRODUCT.md)
-- [docs/DESIGN-SYSTEM.md](docs/DESIGN-SYSTEM.md)
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- [docs/SECURITY.md](docs/SECURITY.md)
-- [docs/DATA-SOURCES.md](docs/DATA-SOURCES.md)
-- [docs/API.md](docs/API.md) (contrato API; endpoints de incidencias implementados en local)
-- [docs/DATA-MODEL.md](docs/DATA-MODEL.md) (modelo implementado para incidencias y cámaras; radares/rutas pendientes)
+| Documento | Contenido |
+| --- | --- |
+| [Producto](docs/PRODUCT.md) | Visión, alcance y principios de producto. |
+| [Arquitectura](docs/ARCHITECTURE.md) | Aplicaciones, flujos y decisiones técnicas. |
+| [Fuentes de datos](docs/DATA-SOURCES.md) | Origen, cobertura, validación y restricciones de los feeds. |
+| [Modelo de datos](docs/DATA-MODEL.md) | Entidades y normalización. |
+| [API](docs/API.md) | Endpoints y contratos. |
+| [Seguridad](docs/SECURITY.md) | Criterios y medidas de seguridad. |
+| [Administración](docs/ADMIN.md) | Panel privado y operación. |
+| [Monitorización de cámaras](docs/DGT-CAMERA-IMAGE-MONITORING.md) | Comprobaciones de disponibilidad de imágenes. |
+| [MongoDB Atlas](docs/MONGODB-ATLAS.md) | Configuración de persistencia. |
+| [Despliegue](docs/DEPLOYMENT.md) | Procedimientos de publicación. |
 
-## Licencia
+## Alcance y limitaciones
 
-No se ha seleccionado una licencia open-source todavía. Hasta que se añada, todos los derechos están reservados por el titular.
+- La cobertura de los feeds estatales integrados excluye Cataluña y País Vasco.
+- La disponibilidad de cámaras e imágenes depende de la fuente y del recurso concreto.
+- La fecha de observación de un registro no confirma por sí sola que la incidencia siga activa.
+- Los radares y tramos representan localizaciones publicadas; no confirman que un dispositivo esté operativo en ese momento.
+- Los servicios públicos de geocodificación, cartografía o cálculo de rutas pueden aplicar límites y no ofrecen necesariamente SLA.
+- Nomecontroles no es un sistema de navegación giro a giro ni un servicio de emergencia.
 
-## Aviso
+## Licencia y aviso
 
-Nomecontroles es un proyecto independiente y no está afiliado, respaldado ni operado por la DGT ni por ningún proveedor de datos. La disponibilidad y precisión de la información depende de las fuentes subyacentes. Sigue siempre la señalización oficial y la normativa de tráfico.
+Este repositorio no declara por ahora una licencia open source. Todos los derechos quedan reservados por su titular salvo autorización expresa.
+
+Nomecontroles es un proyecto independiente y no está afiliado, respaldado ni operado por la Dirección General de Tráfico (DGT). La información puede contener retrasos, errores o indisponibilidades. Sigue siempre la señalización oficial, las normas de circulación y las indicaciones de las autoridades.
