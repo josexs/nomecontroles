@@ -394,7 +394,7 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
               <p className="mt-1 text-sm text-text-secondary">Busca por carretera, provincia o nombre.</p>
             </div>
             <div className="p-5">
-              <form key={[query, road, province, status, activeZone, favoritesOnly ? "1" : "", view, selectedId].join("|")} action="/camaras" method="get" className="space-y-4">
+              <form key={[query, road, province, status, activeZone, favoritesOnly ? "1" : ""].join("|")} action="/camaras" method="get" className="space-y-4">
                 {view && <input type="hidden" name="vista" value={view} />}
                 {selectedId && <input type="hidden" name="camara" value={selectedId} />}
                 <div>

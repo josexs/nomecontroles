@@ -104,6 +104,18 @@ describe("CamerasView", () => {
     expect(screen.queryByRole("link", { name: /Camara 3/ })).not.toBeInTheDocument();
   });
 
+  it("keeps pending filter edits when the selected camera or view changes", () => {
+    const cameras = [cam(1), cam(2), cam(3)];
+    const { rerender } = render(<CamerasView {...baseProps} cameras={cameras} selectedId="dgtcam:1" view="mosaic" />);
+    fireEvent.change(screen.getByLabelText("Búsqueda"), { target: { value: "M-601" } });
+
+    rerender(<CamerasView {...baseProps} cameras={cameras} selectedId="dgtcam:2" view="grid" />);
+
+    expect(screen.getByLabelText("Búsqueda")).toHaveValue("M-601");
+    expect(document.querySelector('input[name="camara"]')).toHaveValue("dgtcam:2");
+    expect(document.querySelector('input[name="vista"]')).toHaveValue("grid");
+  });
+
   it("loads more cameras without dropping the active road filter", () => {
     const cameras = Array.from({ length: 240 }, (_, i) => ({
       ...cam(i + 1),
