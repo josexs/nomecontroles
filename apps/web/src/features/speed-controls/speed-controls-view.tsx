@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Filter, Gauge, MapPin, AlertTriangle, ChevronRight, Info, ShieldCheck, Route, Clock } from "lucide-react";
 import { EmptyState } from "@/components/ui/panel";
 import { FreshnessLabel } from "@/components/ui/status";
-import { cn, formatCameraDirection, formatKilometerPoint } from "@/lib/utils";
+import { cn, formatCameraDirection, formatKilometerPoint, formatKilometerText, formatSpeedLimit } from "@/lib/utils";
 import { formatSpeedControlKind, getRadarsSource, describeRadarsFreshness, buildSpeedControlsHref } from "@/lib/speed-controls";
 import { describeSourceFreshness, formatFreshnessDate } from "@/lib/freshness";
 import { formatDateTime } from "@/lib/date";
@@ -16,6 +16,7 @@ type SpeedControlsViewProps = {
   province: string;
   kind: string;
   selectedId: string;
+  visibleLimit?: number;
   controls: SpeedControl[];
   total: number;
   loadedCount?: number;
@@ -57,7 +58,7 @@ function KindBadge({ kind }: { kind: SpeedControl["kind"] }) {
   );
 }
 
-export function SpeedControlsView({ query, road, province, kind, selectedId, controls, total, loadedCount, possibleDuplicateRecords = 0, mode, error, partial, sourceStatus }: SpeedControlsViewProps) {
+export function SpeedControlsView({ query, road, province, kind, selectedId, visibleLimit = 100, controls, total, loadedCount, possibleDuplicateRecords = 0, mode, error, partial, sourceStatus }: SpeedControlsViewProps) {
   const isDemo = mode === "demo-fallback";
   const primarySource = getRadarsSource(sourceStatus);
   const radarsFreshness = describeRadarsFreshness(primarySource);
@@ -79,11 +80,11 @@ export function SpeedControlsView({ query, road, province, kind, selectedId, con
   const selected = controls.find((c) => c.id === selectedId) ?? filtered[0] ?? controls[0];
   const hasFilters = !!(query || road || province || kind);
 
-  const maxListRows = 100;
-  const visible = filtered.slice(0, maxListRows);
+  const listLimit = Math.min(2000, Math.max(100, visibleLimit));
+  const visible = filtered.slice(0, listLimit);
 
   const buildHref = (overrides: Record<string, string | undefined>) =>
-    buildSpeedControlsHref({ q: query, road, province, kind, selectedId }, overrides);
+    buildSpeedControlsHref({ q: query, road, province, kind, selectedId, mostrar: String(listLimit) }, overrides);
 
   return (
     <div className="mx-auto max-w-[1600px] space-y-6 px-4 py-5 sm:px-6 sm:py-6">
@@ -154,7 +155,7 @@ export function SpeedControlsView({ query, road, province, kind, selectedId, con
       ) : partial ? (
         <div className="flex items-start gap-3 rounded-2xl border border-warning/20 bg-warning/[0.06] px-4 py-3.5 text-sm text-text-secondary" role="status">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
-          <span><span className="font-medium text-text-primary">Carga parcial del catálogo.</span> Catálogo (backend): {total}. Cargados: {typeof loadedCount === "number" ? loadedCount : controls.length}. Mostrados: {controls.length}. No es el catálogo completo por un problema de actualización.</span>
+          <span><span className="font-medium text-text-primary">Carga parcial del catálogo.</span> Total publicado: {total}. Cargados: {typeof loadedCount === "number" ? loadedCount : controls.length}. Mostrados: {controls.length}. No se pudo completar la actualización.</span>
         </div>
       ) : (
         <div className={cn("flex items-start gap-3 rounded-2xl border px-4 py-3.5 text-sm text-text-secondary", sourceFreshness.isStale ? "border-warning/20 bg-warning/[0.06]" : "border-white/[0.08] bg-white/[0.03]")} role="status">
@@ -279,6 +280,7 @@ export function SpeedControlsView({ query, road, province, kind, selectedId, con
               <div className="grid gap-5 px-5 py-5 md:grid-cols-2">
                 <dl className="space-y-3 text-sm">
                   <div className="flex justify-between gap-3"><dt className="text-text-secondary">Tipo</dt><dd className="text-right font-medium text-text-primary">{formatSpeedControlKind(selected.kind)}</dd></div>
+                  <div className="flex justify-between gap-3"><dt className="text-text-secondary">Límite publicado</dt><dd className="text-right text-text-primary">{formatSpeedLimit(selected.speedLimitKmh)}</dd></div>
                   <div className="flex justify-between gap-3"><dt className="text-text-secondary">Carretera</dt><dd className="text-right text-text-primary">{selected.road}</dd></div>
                   <div className="flex justify-between gap-3"><dt className="text-text-secondary">{selected.kind === "section" ? "Tramo (km)" : "Punto kilométrico"}</dt><dd className="text-right text-text-primary">{selected.kilometerPoint != null ? (selected.kind === "section" && selected.kilometerPointEnd != null ? `${formatKilometerPoint(selected.kilometerPoint)} – ${formatKilometerPoint(selected.kilometerPointEnd)}` : formatKilometerPoint(selected.kilometerPoint)) : "—"}</dd></div>
                   <div className="flex justify-between gap-3"><dt className="text-text-secondary">Provincia</dt><dd className="text-right text-text-primary">{selected.province || "—"}</dd></div>
@@ -312,12 +314,12 @@ export function SpeedControlsView({ query, road, province, kind, selectedId, con
                 {isDemo ? "Catálogo no disponible" : partial ? `Carga parcial: ${controls.length} de ${total} publicados` : `Controles publicados`}
               </h2>
               <p className="mt-1 text-sm text-text-secondary">
-                {isDemo ? "Sin backend no hay datos que mostrar." : <>{filtered.length} resultado{filtered.length === 1 ? "" : "s"}{hasFilters ? " (filtrados)" : ""} · {fixedCount} fijos · {sectionCount} tramos</>}
+                {isDemo ? "No hay datos disponibles para mostrar." : <>{filtered.length} resultado{filtered.length === 1 ? "" : "s"}{hasFilters ? " (filtrados)" : ""} · {fixedCount} fijos · {sectionCount} tramos</>}
               </p>
             </div>
 
             {isDemo ? (
-              <EmptyState title="Sin conexión con el backend" description="El catálogo de radares y tramos de velocidad solo existe con datos oficiales. No mostramos ubicaciones inventadas." />
+              <EmptyState title="No se puede conectar con los datos oficiales" description="El catálogo de radares y tramos requiere información publicada por la DGT. No mostramos ubicaciones inventadas." />
             ) : filtered.length === 0 ? (
               <EmptyState title="Sin resultados" description="Ninguna ubicación publicada coincide con los filtros. Prueba a ampliar la búsqueda o limpiar filtros." />
             ) : (
@@ -342,12 +344,13 @@ export function SpeedControlsView({ query, road, province, kind, selectedId, con
                           </span>
                           <span className="text-xs text-text-secondary">{control.road}</span>
                         </div>
-                        <p className="mt-2 text-sm font-medium text-text-primary">{control.name}</p>
+                        <p className="mt-2 text-sm font-medium text-text-primary">{formatKilometerText(control.name)}</p>
                         <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-secondary">
                           <span className="inline-flex items-center gap-1.5"><MapPin className="h-3.5 w-3.5" aria-hidden />{control.province || "Provincia no indicada"}</span>
                           {control.kilometerPoint != null && (
                             <span>{control.kind === "section" && control.kilometerPointEnd != null ? `${formatKilometerPoint(control.kilometerPoint)} – ${formatKilometerPoint(control.kilometerPointEnd)}` : formatKilometerPoint(control.kilometerPoint)}</span>
                           )}
+                          <span>{formatSpeedLimit(control.speedLimitKmh)}</span>
                           {control.direction && <span>{formatCameraDirection(control.direction)}</span>}
                         </div>
                       </div>
@@ -358,8 +361,14 @@ export function SpeedControlsView({ query, road, province, kind, selectedId, con
               </div>
             )}
             {!isDemo && filtered.length > visible.length && (
-              <div className="border-t border-white/[0.06] px-5 py-3">
-                <p className="text-xs text-text-secondary">Mostrando {visible.length} de {filtered.length}. Afina los filtros para ver el resto.</p>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] px-5 py-3">
+                <p className="text-xs text-text-secondary">Mostrando {visible.length} de {filtered.length} coincidencias; {total} publicados en el catálogo.</p>
+                <Link
+                  href={buildHref({ mostrar: String(Math.min(listLimit + 100, filtered.length)) })}
+                  className="rounded-lg border border-white/[0.10] bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-text-primary hover:bg-white/[0.07]"
+                >
+                  Cargar más controles
+                </Link>
               </div>
             )}
           </div>

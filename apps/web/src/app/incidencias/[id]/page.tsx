@@ -6,7 +6,7 @@ import { Panel } from "@/components/ui/panel";
 import { LifecycleBadge, SeverityBadge } from "@/components/ui/status";
 import { getIncidentById, withTransientTimeoutRetry } from "@/lib/api";
 import { describeSourceFreshness } from "@/lib/freshness";
-import { formatCategory, formatStatus, formatSeverity, formatDirection, humanizeIncidentDescription, cn, safeDecodePathParam } from "@/lib/utils";
+import { formatCategory, formatSeverity, formatSourceName, formatStatus, formatDirection, humanizeIncidentDescription, cn, safeDecodePathParam } from "@/lib/utils";
 import { formatDateTime } from "@/lib/date";
 
 export const dynamic = "force-dynamic";
@@ -76,7 +76,7 @@ export default async function IncidentDetailPage({ params }: PageProps) {
         </Link>
         <div className="flex items-start gap-3 rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
-          <span>No se pudo cargar la incidencia en este momento. {result.error ? `(${result.error})` : ""}</span>
+          <span>No se pudo cargar la incidencia en este momento. Inténtalo de nuevo más tarde.</span>
         </div>
       </div>
     );
@@ -129,7 +129,7 @@ export default async function IncidentDetailPage({ params }: PageProps) {
               <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden="true" />
             )}
             <span>
-              Dato obtenido del backend (fuente DGT normalizada). Frescura: <span className={f.isStale ? "text-warning font-medium" : f.isUnavailable ? "text-text-secondary font-medium" : "text-text-primary font-medium"}>{f.label}</span>.
+              Dato recibido de la DGT y normalizado. Estado de actualización: <span className={f.isStale ? "text-warning font-medium" : f.isUnavailable ? "text-text-secondary font-medium" : "text-text-primary font-medium"}>{f.label}</span>.
               {f.isStale && " Puede estar desactualizado."}
             </span>
           </div>
@@ -159,13 +159,13 @@ export default async function IncidentDetailPage({ params }: PageProps) {
           <Field label="Inicio" value={formatDate(incident.startAt || incident.reportedAt)} />
           <Field label="Fin previsto" value={formatDate(incident.endAt)} />
           <Field label="Actualizado" value={formatDate(incident.updatedAt)} />
-          <Field label="Observado (ingesta)" value={formatDate(incident.observedAt)} />
+          <Field label="Observado por Nomecontroles" value={formatDate(incident.observedAt)} />
           <Field
             label="Detectada"
             value={incident.firstSeenAt ? formatDate(incident.firstSeenAt) : incident.reportedAt ? `${formatDate(incident.reportedAt)} (reporte aprox.)` : "—"}
           />
           {incident.resolvedAt ? <Field label="Resuelta" value={formatDate(incident.resolvedAt)} /> : null}
-          <Field label="Fuente" value={incident.source?.name || "—"} />
+          <Field label="Fuente" value={formatSourceName(incident.source?.name)} />
           <Field label="Severidad (fuente)" value={formatSeverity(String(incident.severity))} />
           <Field label="ID fuente" value={incident.id} />
           <Field label="Geometría" value={g ? `${g.type}${coords ? ` (${coords[1]?.toFixed?.(4)}, ${coords[0]?.toFixed?.(4)})` : ""}` : "No disponible"} />
@@ -182,7 +182,7 @@ export default async function IncidentDetailPage({ params }: PageProps) {
             )}
           </div>
           <p className="mt-3 text-xs text-text-secondary">
-La clasificación (categoría/severidad) es un mapeo conservador desde DATEX2; cuando la fuente no aporta severidad se muestra &quot;Sin datos&quot;.
+            La categoría y la severidad se asignan con una clasificación conservadora de la publicación de la DGT; si la fuente no aporta severidad, se indica «Sin dato».
           </p>
         </div>
       </Panel>

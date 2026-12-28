@@ -4,8 +4,10 @@ import {
   hasSearchGeometry,
   resultDetailHref,
   resultMapHref,
+  mergeSearchResults,
   searchAll,
 } from "./global-search";
+import type { GlobalSearchResults } from "./global-search";
 
 const originalFetch = global.fetch;
 const originalEnv = process.env.API_BASE_URL;
@@ -91,6 +93,67 @@ describe("searchAll", () => {
     expect(res.cameras.items).toEqual([]);
     expect(res.speedControls.items).toEqual([]);
     expect(res.incidents.total).toBe(0);
+  });
+
+  it("requests later result blocks with the requested offset", async () => {
+    const calls: string[] = [];
+    global.fetch = vi.fn().mockImplementation((input: unknown) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.includes("/incidents?")) return Promise.resolve(okJson([incident("page-2")], 25));
+      if (url.includes("/cameras?")) return Promise.resolve(okJson([camera("page-2")], 25));
+      return Promise.resolve(okJson([control("page-2")], 25));
+    }) as unknown as typeof fetch;
+
+    const res = await searchAll("A-6", undefined, 10, 10);
+    expect(calls).toHaveLength(3);
+    expect(calls.every((url) => url.includes("offset=10"))).toBe(true);
+    expect(res.incidents.hasMore).toBe(true);
+    expect(res.cameras.hasMore).toBe(true);
+    expect(res.speedControls.hasMore).toBe(true);
+  });
+
+  it("merges later blocks, keeps ranking and reports a unique final total", () => {
+    const previous = {
+      incidents: { items: [incident("i1")], total: 2, mode: "live", hasMore: true },
+      cameras: { items: [camera("c1")], total: 2, mode: "live", hasMore: true },
+      speedControls: { items: [control("s1")], total: 2, mode: "live", hasMore: true },
+    } as unknown as GlobalSearchResults;
+    const next = {
+      incidents: { items: [incident("i2")], total: 2, mode: "live", hasMore: false },
+      cameras: { items: [camera("c2")], total: 2, mode: "live", hasMore: false },
+      speedControls: { items: [{ ...control("s2"), geometry: { type: "Point", coordinates: [-0.8, 41.6] } }], total: 2, mode: "live", hasMore: false },
+    } as unknown as GlobalSearchResults;
+
+    const merged = mergeSearchResults(previous, next, "A-6");
+    expect(merged.incidents.items.map((item) => item.id)).toEqual(["i1", "i2"]);
+    expect(merged.cameras.items.map((item) => item.id)).toEqual(["c1", "c2"]);
+    expect(merged.speedControls.items.map((item) => item.id)).toEqual(["s1", "s2"]);
+    expect(merged.incidents.total).toBe(2);
+    expect(merged.cameras.hasMore).toBe(false);
+  });
+
+  it("hides exact source duplicates in search without merging opposite directions", async () => {
+    const radar = {
+      ...control("dgrad:one"),
+      sourceId: "GUID_ONE",
+      name: "Radar fijo A-6 · km 452,3",
+      road: "A-6",
+      kilometerPoint: 452.27,
+      direction: "negative",
+    };
+    const sameRadar = { ...radar, id: "dgrad:two", sourceId: "GUID_TWO" };
+    const reverseRadar = { ...radar, id: "dgrad:three", sourceId: "GUID_THREE", direction: "positive" };
+    global.fetch = vi.fn().mockImplementation((input: unknown) => {
+      const url = String(input);
+      if (url.includes("/cameras?")) return Promise.resolve(okJson([], 0));
+      if (url.includes("/incidents?")) return Promise.resolve(okJson([], 0));
+      return Promise.resolve(okJson([radar, sameRadar, reverseRadar], 3));
+    }) as unknown as typeof fetch;
+
+    const res = await searchAll("A-6");
+    expect(res.speedControls.items.map((item) => item.id)).toEqual(["dgrad:one", "dgrad:three"]);
+    expect(res.speedControls.total).toBe(2);
   });
 
   it("an aborted search rejects instead of producing an outage state", async () => {

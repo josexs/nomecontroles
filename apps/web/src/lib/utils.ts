@@ -2,6 +2,46 @@ export function cn(...values: Array<string | false | null | undefined>): string 
   return values.filter(Boolean).join(" ");
 }
 
+export function filterValuesEqual(a: string | null | undefined, b: string | null | undefined): boolean {
+  return (a ?? "").trim().toLocaleLowerCase("es") === (b ?? "").trim().toLocaleLowerCase("es");
+}
+
+function canonicalRoadLabel(value: string): string {
+  const compact = value.trim().replace(/\s+/g, "");
+  return /^[a-z]{1,3}-?\d+[a-z]?$/i.test(compact) ? compact.toLocaleUpperCase("es") : value.trim();
+}
+
+function lowercaseLetters(value: string): number {
+  return Array.from(value).filter((char) => char.toLocaleLowerCase("es") !== char.toLocaleUpperCase("es") && char === char.toLocaleLowerCase("es")).length;
+}
+
+/** Unique, consistently cased filter labels; road identifiers use uppercase. */
+export function uniqueFilterOptions(values: Array<string | null | undefined>, kind: "label" | "road" = "label"): string[] {
+  const options = new Map<string, string>();
+  for (const raw of values) {
+    if (!raw?.trim()) continue;
+    const candidate = kind === "road" ? canonicalRoadLabel(raw) : raw.trim();
+    const key = candidate.trim().toLocaleLowerCase("es");
+    const current = options.get(key);
+    if (!current || (kind === "label" && lowercaseLetters(candidate) > lowercaseLetters(current))) {
+      options.set(key, candidate);
+    }
+  }
+  return Array.from(options.values()).sort((a, b) => a.localeCompare(b, "es"));
+}
+
+export function formatSourceName(name: string | null | undefined): string {
+  const value = (name ?? "").trim();
+  const normalized = value.toLocaleLowerCase("es");
+  if (normalized.includes("dgt") && /incident|incidenc/.test(normalized)) return "DGT · incidencias";
+  if (normalized.includes("dgt") && /camera|cámara|camara/.test(normalized)) return "DGT · cámaras";
+  if (normalized.includes("dgt") && /radar|cinemomet/.test(normalized)) return "DGT · radares y tramos";
+  if (normalized.includes("datex2")) return "DGT · datos oficiales";
+  if (normalized.includes("photon")) return "Geocodificador de localidades";
+  if (normalized.includes("osrm")) return "Proveedor de rutas por carretera";
+  return value || "Fuente oficial";
+}
+
 export function formatCategory(category: string): string {
   const map: Record<string, string> = {
     accident: "Accidente",
@@ -22,10 +62,10 @@ export function formatSeverity(severity: string): string {
     critical: "Crítica",
     moderate: "Moderada",
     minor: "Leve",
-    info: "Informativa",
-    unknown: "Sin datos",
+    info: "Información",
+    unknown: "Sin dato",
   };
-  return map[severity] ?? severity;
+  return map[severity] ?? "Sin dato";
 }
 
 export function formatStatus(status: string): string {
@@ -104,6 +144,7 @@ const DGT_CAUSE_LABELS: Record<string, string> = {
   vehicleStuck: "Vehículo inmovilizado",
   vehicleOnFire: "Vehículo incendiado",
   obstructionOnTheRoad: "Obstáculo en la calzada",
+  objectOnTheRoad: "Objeto en la calzada",
   animalOnTheRoad: "Animal en la calzada",
   peopleOnRoadway: "Personas en la calzada",
   stationaryVehicle: "Vehículo detenido",
@@ -120,7 +161,13 @@ const DGT_DETAIL_KEY_LABELS: Record<string, string> = {
   obstructionType: "Tipo de obstáculo",
   roadworksType: "Tipo de obra",
   severity: "Severidad",
+  objectOnTheRoadType: "Tipo de obstáculo",
 };
+
+export function formatDgtToken(value: string | null | undefined): string | null {
+  if (!value || !value.trim()) return null;
+  return humanizeDgtToken(value.trim());
+}
 
 function humanizeDgtToken(value: string): string {
   const trimmed = value.trim();
@@ -200,7 +247,21 @@ export function humanizeIncidentDescription(description: string | null | undefin
 
 export function formatKilometerPoint(km: unknown): string | null {
   if (typeof km !== "number" || !Number.isFinite(km)) return null;
-  return `km ${String(km).replace(".", ",")}`;
+  return `km ${km.toLocaleString("es-ES", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}`;
+}
+
+export function formatKilometerText(value: string | null | undefined): string {
+  if (!value) return "";
+  return value.replace(/\bkm\s*(-?\d+(?:[.,]\d+)?)/gi, (match, raw: string) =>
+    formatKilometerPoint(Number(raw.replace(",", "."))) ?? match,
+  );
+}
+
+export function formatSpeedLimit(speedLimitKmh: number | null | undefined): string {
+  if (typeof speedLimitKmh !== "number" || !Number.isFinite(speedLimitKmh) || speedLimitKmh <= 0) {
+    return "Límite no publicado";
+  }
+  return `${speedLimitKmh.toLocaleString("es-ES", { maximumFractionDigits: 1 })} km/h`;
 }
 
 /**

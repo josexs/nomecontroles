@@ -1,5 +1,6 @@
 import { getSpeedControls, getSourceStatus, type SpeedControlsQuery, type SpeedControlsResult, type StatusResult, type SourceStatus, type DataMode, SSR_TIMEOUT_MS, isTransientTimeout, withTransientTimeoutRetry } from "@/lib/api";
 import { formatKilometerPoint } from "@/lib/utils";
+import { dedupePublishedSpeedControls } from "@/lib/traffic-dedupe";
 import type { SpeedControl } from "@/types/traffic";
 
 export interface PossibleDuplicateGroup {
@@ -150,6 +151,7 @@ export interface SpeedControlsLinkParams {
   province: string;
   kind: string;
   selectedId: string;
+  mostrar?: string;
 }
 
 /**
@@ -168,6 +170,7 @@ export function buildSpeedControlsHref(
     provincia: current.province,
     tipo: current.kind,
     control: current.selectedId,
+    mostrar: current.mostrar ?? "",
     ...Object.fromEntries(Object.entries(overrides).filter(([, v]) => v !== undefined) as Array<[string, string]>),
   };
   for (const [k, v] of Object.entries(next)) {
@@ -313,7 +316,7 @@ export async function loadAllSpeedControls(maxItems = 2000, signal?: AbortSignal
     );
     for (const next of pages) {
       if (next.mode !== "live") {
-        const controls = items.map(normalizeLiveSpeedControl);
+        const controls = dedupePublishedSpeedControls(items.map(normalizeLiveSpeedControl));
         return {
           controls,
           total,
@@ -339,18 +342,22 @@ export async function loadAllSpeedControls(maxItems = 2000, signal?: AbortSignal
     if (!done && budgetExhausted()) { budgetStopped = true; break; }
   }
 
-  const controls = items.map(normalizeLiveSpeedControl);  return {
+  const rawItemCount = items.length;
+  const isTruncated = rawItemCount < total || budgetStopped;
+  const controls = dedupePublishedSpeedControls(items.map(normalizeLiveSpeedControl));
+  return {
     controls,
-    total,
+    total: isTruncated ? total : controls.length,
     limit: controls.length,
     offset: 0,
     mode: "live",
     isDemoFallback: false,
     isEmpty: controls.length === 0,
     isPartial: budgetStopped,
-    isTruncated: items.length < total || budgetStopped,
+    isTruncated,
     possibleDuplicates: detectPossibleSpeedControlDuplicates(controls),
-    ...(budgetStopped ? { apiError: "Presupuesto de carga agotado: se muestran resultados parciales." } : {}),  };
+    ...(budgetStopped ? { apiError: "Presupuesto de carga agotado: se muestran resultados parciales." } : {}),
+  };
 }
 
 /** Human label for a device kind (matches the DGT device-set semantics). */

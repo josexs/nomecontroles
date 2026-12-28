@@ -1,4 +1,5 @@
 import type { Camera, Incident, SpeedControl } from "@/types/traffic";
+import { formatSeverity } from "@/lib/utils";
 
 export type StatItem = { label: string; value: number; share?: number };
 export type RankedItem = { label: string; value: number; share?: number };
@@ -113,14 +114,6 @@ const CATEGORY_LABELS: Record<string, string> = {
   unknown: "Sin dato",
 };
 
-const SEVERITY_LABELS: Record<string, string> = {
-  critical: "Crítica",
-  moderate: "Moderada",
-  minor: "Leve",
-  info: "Información",
-  unknown: "Sin dato",
-};
-
 export function labelCategory(value: string | null | undefined): string {
   const key = (value ?? "").trim().toLowerCase() || "unknown";
   return CATEGORY_LABELS[key] ?? "Sin dato";
@@ -128,7 +121,8 @@ export function labelCategory(value: string | null | undefined): string {
 
 export function labelSeverity(value: string | null | undefined): string {
   const key = (value ?? "").trim().toLowerCase() || "unknown";
-  return SEVERITY_LABELS[key] ?? "Sin dato";
+  const label = formatSeverity(key);
+  return label === key ? "Sin dato" : label;
 }
 
 export function pct(value: number, total: number): number {

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { getCameras, getIncidents, getSpeedControls, isAbortError, type DataMode } from "./api";
 import type { Camera, Incident, SpeedControl } from "@/types/traffic";
+import { dedupeDgtIncidentRecords, dedupePublishedSpeedControls } from "@/lib/traffic-dedupe";
 
 export type SearchCategory = "incidents" | "cameras" | "speedControls";
 
@@ -10,6 +11,7 @@ export interface CategoryResult<T> {
   total: number;
   mode: DataMode;
   error?: string;
+  hasMore: boolean;
 }
 
 export interface GlobalSearchResults {
@@ -66,19 +68,22 @@ export async function searchAll(
   query: string,
   signal?: AbortSignal,
   limitPerCategory = 10,
+  offset = 0,
 ): Promise<GlobalSearchResults> {
   const q = query.trim();
   signal?.throwIfAborted();
   const [incidents, cameras, speedControls] = await Promise.all([
-    getIncidents({ q, limit: limitPerCategory, offset: 0, signal }).then(
-      (r) => ({ items: rankItems(r.items, q), total: r.total, mode: r.mode, error: r.error }) as CategoryResult<Incident>,
+    getIncidents({ q, limit: limitPerCategory, offset, signal }).then((r) => {
+      const items = rankItems(dedupeDgtIncidentRecords(r.items), q);
+      return { items, total: offset === 0 && r.items.length >= r.total ? items.length : r.total, mode: r.mode, error: r.error, hasMore: offset + r.items.length < r.total } as CategoryResult<Incident>;
+    }),
+    getCameras({ q, limit: limitPerCategory, offset, signal }).then(
+      (r) => ({ items: rankItems(dedupeById(r.items), q), total: offset === 0 && r.items.length >= r.total ? dedupeById(r.items).length : r.total, mode: r.mode, error: r.error, hasMore: offset + r.items.length < r.total }) as CategoryResult<Camera>,
     ),
-    getCameras({ q, limit: limitPerCategory, offset: 0, signal }).then(
-      (r) => ({ items: rankItems(r.items, q), total: r.total, mode: r.mode, error: r.error }) as CategoryResult<Camera>,
-    ),
-    getSpeedControls({ q, limit: limitPerCategory, offset: 0, signal }).then(
-      (r) => ({ items: rankItems(r.items, q), total: r.total, mode: r.mode, error: r.error }) as CategoryResult<SpeedControl>,
-    ),
+    getSpeedControls({ q, limit: limitPerCategory, offset, signal }).then((r) => {
+      const items = rankItems(dedupePublishedSpeedControls(r.items), q);
+      return { items, total: offset === 0 && r.items.length >= r.total ? items.length : r.total, mode: r.mode, error: r.error, hasMore: offset + r.items.length < r.total } as CategoryResult<SpeedControl>;
+    }),
   ]).catch((err) => {
     // Only aborts collapse the whole search; anything else is impossible
     // here because each getter already converts failures to results.
@@ -86,6 +91,29 @@ export async function searchAll(
     throw err;
   });
   return { incidents, cameras, speedControls };
+}
+
+function dedupeById<T extends { id: string }>(items: T[]): T[] {
+  return [...new Map(items.map((item) => [item.id, item])).values()];
+}
+
+export function mergeSearchResults(previous: GlobalSearchResults, next: GlobalSearchResults, query: string): GlobalSearchResults {
+  const merge = <T extends { id: string; road?: string | null; title?: string | null; name?: string | null }>(
+    current: CategoryResult<T>,
+    incoming: CategoryResult<T>,
+    dedupe: (items: T[]) => T[],
+  ): CategoryResult<T> => {
+    if (incoming.mode !== "live") return current;
+    const combined = [...current.items, ...incoming.items];
+    const items = rankItems(dedupe(combined), query);
+    return { ...incoming, items, total: incoming.hasMore ? incoming.total : items.length };
+  };
+
+  return {
+    incidents: merge(previous.incidents, next.incidents, dedupeDgtIncidentRecords),
+    cameras: merge(previous.cameras, next.cameras, dedupeById),
+    speedControls: merge(previous.speedControls, next.speedControls, dedupePublishedSpeedControls),
+  };
 }
 
 /** Detail URL for a result — each category keeps its own detail surface. */

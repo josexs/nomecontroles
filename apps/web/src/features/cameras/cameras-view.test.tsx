@@ -104,6 +104,20 @@ describe("CamerasView", () => {
     expect(screen.queryByRole("link", { name: /Camara 3/ })).not.toBeInTheDocument();
   });
 
+  it("loads more cameras without dropping the active road filter", () => {
+    const cameras = Array.from({ length: 240 }, (_, i) => ({
+      ...cam(i + 1),
+      road: i < 120 ? "A-6" : "A-1",
+    }));
+    render(<CamerasView {...baseProps} cameras={cameras} total={240} road="A-6" view="grid" />);
+
+    expect(screen.getByText("Mostrando 100 de 120 cámaras con los filtros actuales; 240 en el catálogo.")).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: /Camara \d+/ })).toHaveLength(100);
+    fireEvent.click(screen.getByRole("button", { name: "Cargar más cámaras" }));
+    expect(screen.getAllByRole("link", { name: /Camara \d+/ })).toHaveLength(120);
+    expect(screen.queryByRole("button", { name: "Cargar más cámaras" })).not.toBeInTheDocument();
+  });
+
   it("manual refresh updates visible camera images with cache-bust token", async () => {
     render(<CamerasView {...baseProps} cameras={[cam(1), cam(2), cam(3), cam(4)]} />);
     const before = getImgSrcByAlt("Vista de la cámara Camara 1");
@@ -366,7 +380,7 @@ describe("CamerasView image freshness UX", () => {
     render(<CamerasView {...baseProps} view="grid" cameras={[camera]} selectedId="dgtcam:1" total={1} />);
 
     expect(screen.getByText("Catálogo de cámara")).toBeInTheDocument();
-    expect(screen.getByText(/Información de catálogo observada:/)).toHaveTextContent("2026-12-21T10:00:00Z");
+    expect(screen.getByText(/Información de catálogo observada:/)).toHaveTextContent("21/12/26, 11:00 (Madrid)");
     expect(screen.getByText(/La actualización del catálogo no indica la hora de captura de la imagen/)).toBeInTheDocument();
     expect(screen.getAllByText(/Hora de captura no confirmada por DGT/).length).toBeGreaterThan(0);
     // Must not claim live/real-time capture. (A negation like "No es vídeo en directo" is allowed.)
@@ -445,6 +459,28 @@ describe("CamerasView favorites", () => {
     expect(localStorage.getItem("nomecontroles:favorites:cameras:v1")).toContain("161041");
     await act(async () => { fireEvent.click(removeBtns[0]); });
     expect(screen.getAllByRole("button", { name: "Guardar Puerto Navacerrada en favoritas" }).length).toBeGreaterThan(0);
+  });
+
+  it("restores a saved camera after remount and removes it from Solo favoritas when unfavorited", async () => {
+    localStorage.clear();
+    const cameras = [cam(1), cam(2)];
+    const firstRender = render(<CamerasView {...baseProps} view="grid" cameras={cameras} total={2} selectedId="dgtcam:1" />);
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole("button", { name: "Guardar Camara 1 en favoritas" })[0]);
+    });
+    expect(localStorage.getItem("nomecontroles:favorites:cameras:v1")).toContain('"1"');
+    firstRender.unmount();
+
+    render(<CamerasView {...baseProps} view="grid" favoritesOnly cameras={cameras} total={2} selectedId="dgtcam:1" />);
+    await act(async () => {});
+    expect(screen.getByRole("link", { name: /Camara 1/ })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Camara 2/ })).not.toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole("button", { name: "Quitar Camara 1 de favoritas" })[0]);
+    });
+    expect(localStorage.getItem("nomecontroles:favorites:cameras:v1")).toContain('"ids":[]');
+    expect(screen.queryByRole("link", { name: /Camara 1/ })).not.toBeInTheDocument();
+    expect(screen.getByText("No hay cámaras con esos filtros")).toBeInTheDocument();
   });
 
   it("filters only favorites and combines with search/zone filters", async () => {
@@ -592,7 +628,7 @@ describe("CamerasView mountain coverage context (Fase C)", () => {
     expect(screen.getByText(/no verificada/)).toBeInTheDocument();
     expect(screen.getByText(/Hora de captura DGT:/)).toBeInTheDocument();
     expect(screen.getAllByText(/no confirmada/).length).toBeGreaterThan(0);
-    expect(screen.getByText(/sin datos\/comprobaciones activas/)).toBeInTheDocument();
+    expect(screen.getByText(/sin comprobaciones activas/)).toBeInTheDocument();
   });
 
   it("shows Valdesqui informational note and does not offer Valdesqui as selectable zone", () => {
@@ -654,10 +690,10 @@ describe("CamerasView D2 availability semantics", () => {
       camWithAvail(5, "1005", "available", null),
     ];
     render(<CamerasView {...baseProps} cameras={cams} total={cams.length} selectedId="dgtcam:1001" />);
-    expect(screen.getByText("Disponibles (D2)")).toBeInTheDocument();
-    expect(screen.getByText(/Monitorización D2 \(4 con resultado\)/)).toBeInTheDocument();
+    expect(screen.getByText("Imágenes disponibles")).toBeInTheDocument();
+    expect(screen.getByText(/Comprobaciones de imagen \(4 con resultado\)/)).toBeInTheDocument();
     // only 1 is available by D2; the 5 catalog-available must NOT be used as D2 available count
-    const card = screen.getByText("Disponibles (D2)").closest("div");
+    const card = screen.getByText("Imágenes disponibles").closest("div");
     expect(card).not.toBeNull();
     expect(card?.textContent).toContain("1");
     expect(card?.textContent).not.toContain("5");
@@ -669,9 +705,9 @@ describe("CamerasView D2 availability semantics", () => {
       camWithAvail(2, "2002", "unknown", undefined),
     ];
     render(<CamerasView {...baseProps} cameras={cams} total={cams.length} selectedId="dgtcam:2001" />);
-    expect(screen.getAllByText("Sin datos D2").length).toBeGreaterThan(0);
-    expect(screen.getByText("Sin comprobaciones monitorizadas")).toBeInTheDocument();
-    expect(screen.queryByText(/Monitorización D2 \(/)).not.toBeInTheDocument();
+    expect(screen.getAllByText("Sin comprobación reciente").length).toBeGreaterThan(0);
+    expect(screen.getByText("Sin comprobaciones recientes")).toBeInTheDocument();
+    expect(screen.queryByText(/Comprobaciones de imagen \(/)).not.toBeInTheDocument();
   });
 
   it("catalog filter label is explicit and URL/status filter keeps using camera.status", () => {
@@ -691,13 +727,13 @@ describe("CamerasView D2 availability semantics", () => {
     render(<CamerasView {...baseProps} view="grid" cameras={cams} total={cams.length} selectedId="dgtcam:4001" />);
     expect(screen.getByText("Estado (catálogo)")).toBeInTheDocument();
     expect(screen.getByText("Carga de imagen")).toBeInTheDocument();
-    expect(screen.getByText("Sin comprobación monitorizada D2 (D2 desactivado o sin datos).")).toBeInTheDocument();
+    expect(screen.getByText("No hay una comprobación reciente de la imagen.")).toBeInTheDocument();
   });
 
   it("detail shows D2 availability when check exists without claiming capture freshness", () => {
     const cams: Camera[] = [camWithAvail(1, "5001", "unknown", { status: "available", checkedAt: "2026-06-10T10:00:00Z" })];
     render(<CamerasView {...baseProps} view="grid" cameras={cams} total={cams.length} selectedId="dgtcam:5001" />);
-    expect(screen.getByText(/Disponibilidad monitorizada \(D2\): disponible/)).toBeInTheDocument();
+    expect(screen.getByText(/Comprobación de imagen: disponible/)).toBeInTheDocument();
     expect(screen.getByText(/No confirma captura reciente/)).toBeInTheDocument();
   });
 
@@ -710,24 +746,24 @@ describe("CamerasView D2 availability semantics", () => {
     ];
     render(<CamerasView {...baseProps} view="grid" cameras={cams} total={cams.length} selectedId="dgtcam:6001" />);
     // Counter: 2 D2 results exist (6001,6002), only 6001 is available; null/undefined do not count as data or available.
-    expect(screen.getByText("Disponibles (D2)")).toBeInTheDocument();
-    expect(screen.getByText(/Monitorización D2 \(2 con resultado\)/)).toBeInTheDocument();
-    const card = screen.getByText("Disponibles (D2)").closest("div");
+    expect(screen.getByText("Imágenes disponibles")).toBeInTheDocument();
+    expect(screen.getByText(/Comprobaciones de imagen \(2 con resultado\)/)).toBeInTheDocument();
+    const card = screen.getByText("Imágenes disponibles").closest("div");
     expect(card?.textContent).toContain("1");
     expect(card?.textContent).not.toContain("4");
     // Detail for selected 6001 (available, no checkedAt): shows D2 status, no fake date, no "sin datos".
-    expect(screen.getByText(/Disponibilidad monitorizada \(D2\): disponible/)).toBeInTheDocument();
-    expect(screen.queryByText(/Sin comprobación monitorizada D2/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Comprobación de imagen: disponible/)).toBeInTheDocument();
+    expect(screen.queryByText(/No hay una comprobación reciente de la imagen/)).not.toBeInTheDocument();
     expect(screen.getByText(/No confirma captura reciente/)).toBeInTheDocument();
   });
 
   it("shows D2 unknown status in detail when result exists without checkedAt", () => {
     const cams: Camera[] = [camWithAvail(1, "7001", "available", { status: "unknown" })];
     render(<CamerasView {...baseProps} view="grid" cameras={cams} total={cams.length} selectedId="dgtcam:7001" />);
-    expect(screen.getByText(/Monitorización D2 \(1 con resultado\)/)).toBeInTheDocument();
-    const card = screen.getByText("Disponibles (D2)").closest("div");
+    expect(screen.getByText(/Comprobaciones de imagen \(1 con resultado\)/)).toBeInTheDocument();
+    const card = screen.getByText("Imágenes disponibles").closest("div");
     expect(card?.textContent).toContain("0");
-    expect(screen.getByText(/Disponibilidad monitorizada \(D2\): desconocida/)).toBeInTheDocument();
-    expect(screen.queryByText(/Sin comprobación monitorizada D2/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Comprobación de imagen: desconocida/)).toBeInTheDocument();
+    expect(screen.queryByText(/No hay una comprobación reciente de la imagen/)).not.toBeInTheDocument();
   });
 });

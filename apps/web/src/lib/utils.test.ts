@@ -4,6 +4,12 @@ import {
   formatDirection,
   formatCameraDirection,
   formatLaneInfo,
+  formatDgtToken,
+  formatKilometerPoint,
+  formatKilometerText,
+  formatSeverity,
+  formatSpeedLimit,
+  formatSourceName,
   humanizeIncidentDescription,
 } from "./utils";
 
@@ -81,6 +87,11 @@ describe("formatDgtCause / humanizeIncidentDescription", () => {
     expect(humanizeIncidentDescription("Causa: roadworks")).toBe("Obras.");
   });
 
+  it("translates the DGT object-on-road enum", () => {
+    expect(formatDgtToken("objectOnTheRoad")).toBe("Objeto en la calzada");
+    expect(humanizeIncidentDescription("Causa: objectOnTheRoad")).toBe("Objeto en la calzada.");
+  });
+
   it("returns readable fallback for unknown cause code without leaking raw token style to UI", () => {
     const out = humanizeIncidentDescription("Causa: someNewCauseType. Detalle: fooType=barValue");
     expect(out).not.toContain("someNewCauseType");
@@ -98,6 +109,25 @@ describe("formatDgtCause / humanizeIncidentDescription", () => {
     const out = humanizeIncidentDescription("Incidencia por vehicleObstruction en calzada");
     expect(out).not.toContain("vehicleObstruction");
     expect(out).toContain("Obstáculo por vehículo");
+  });
+});
+
+describe("user-facing labels", () => {
+  it("formats kilometer points and text to one decimal in Spanish", () => {
+    expect(formatKilometerPoint(19.158)).toBe("km 19,2");
+    expect(formatKilometerText("A-6 km 19.158 – km 20")).toBe("A-6 km 19,2 – km 20,0");
+  });
+
+  it("uses the same severity and source labels throughout the app", () => {
+    expect(formatSeverity("info")).toBe("Información");
+    expect(formatSeverity("unknown")).toBe("Sin dato");
+    expect(formatSeverity("unmappedCode")).toBe("Sin dato");
+    expect(formatSourceName("DGT (NAP DATEX2 v3.7 incidents)")).toBe("DGT · incidencias");
+  });
+
+  it("shows published speed limits or an explicit missing-value label", () => {
+    expect(formatSpeedLimit(120)).toBe("120 km/h");
+    expect(formatSpeedLimit(null)).toBe("Límite no publicado");
   });
 });
 

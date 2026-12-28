@@ -6,11 +6,12 @@ import { Camera, Filter, Grid2X2, LayoutGrid, MapPin, Clock, ShieldCheck, AlertT
 import { Panel, PanelHeader, EmptyState } from "@/components/ui/panel";
 import { CameraStatusBadge } from "@/components/ui/status";
 import { CameraImage, type CameraImageStatus } from "@/components/ui/camera-image";
-import { cn, formatCameraStatus, formatCameraDirection } from "@/lib/utils";
+import { cn, filterValuesEqual, formatCameraStatus, formatCameraDirection, formatSourceName, uniqueFilterOptions } from "@/lib/utils";
 import { describeSourceFreshness, formatFreshnessDate } from "@/lib/freshness";
+import { formatDateTime } from "@/lib/date";
 import type { Camera as CameraType } from "@/types/traffic";
 import type { DataMode, SourceStatus } from "@/lib/api";
-import { matchesCameraQuery } from "@/lib/cameras";
+import { cameraPositionDetails, matchesCameraQuery } from "@/lib/cameras";
 import { CAMERA_ZONES, cameraBelongsToZone, getCameraZone, isCameraZoneId } from "@/lib/camera-zones";
 import { useCameraFavorites } from "@/lib/use-camera-favorites";
 
@@ -74,8 +75,8 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
   const primarySource = sourceStatus.find((s) => s.sourceKey === "dgt_cameras_v37") ?? sourceStatus[0];
   const sourceFreshness = describeSourceFreshness(primarySource?.freshness);
   const lastCorrect = formatFreshnessDate(primarySource?.lastSuccessAt);
-  const roads = Array.from(new Set(cameras.map((c) => c.road))).sort();
-  const provinces = Array.from(new Set(cameras.map((c) => c.province).filter(Boolean))).sort((a,b)=>a.localeCompare(b,'es'));
+  const roads = uniqueFilterOptions(cameras.map((c) => c.road), "road");
+  const provinces = uniqueFilterOptions(cameras.map((c) => c.province));
   const statuses = ["available", "unavailable", "unknown"] as const;
   const activeZone = isCameraZoneId(zone) ? zone : "";
   const activeZoneDef = getCameraZone(activeZone);
@@ -90,8 +91,8 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
 
   const filtered = useMemo(() => cameras.filter((camera) => {
     if (!matchesQuery(camera, query)) return false;
-    if (road && camera.road !== road) return false;
-    if (province && camera.province !== province) return false;
+    if (road && !filterValuesEqual(camera.road, road)) return false;
+    if (province && !filterValuesEqual(camera.province, province)) return false;
     if (status && camera.status !== status) return false;
     if (activeZone && !cameraBelongsToZone((camera as { sourceId?: string }).sourceId, activeZone)) return false;
     if (favoritesOnly && !isFavorite(camera)) return false;
@@ -102,6 +103,7 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
   const isMosaic = view === "mosaic";
 
   const [mosaicSize, setMosaicSize] = useState<MosaicSize>(4);
+  const [visibleLimit, setVisibleLimit] = useState(100);
   const [autoRefreshSec, setAutoRefreshSec] = useState<RefreshInterval>(120);
   const [refreshTokens, setRefreshTokens] = useState<Record<string, number>>({});
   const [lastConsultedById, setLastConsultedById] = useState<Record<string, string>>({});
@@ -115,11 +117,7 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
   const refreshInFlightRef = useRef(false);
   const mountedRef = useRef(true);
 
-  // The full catalog is needed for the road dropdown and counts, but
-  // rendering ~2000 rows at once stalls the browser. Show the first
-  // chunk and ask for narrower filters instead of silent truncation.
-  const maxListRows = 100;
-  const visibleList = filtered.slice(0, maxListRows);
+  const visibleList = filtered.slice(0, visibleLimit);
   const mosaicItems = filtered.slice(0, mosaicSize);
   const mosaicIdsKey = useMemo(() => mosaicItems.map((c) => c.id).join("|"), [mosaicItems]);
 
@@ -331,9 +329,9 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
               <p className="mt-1 text-[11px] text-text-secondary">{hasFilters ? "Con filtros aplicados" : "Resultado actual"}</p>
             </div>
             <div className="rounded-2xl border border-white/[0.08] bg-black/20 p-4 backdrop-blur-sm">
-              <p className="text-[10px] uppercase tracking-[0.16em] text-text-secondary">Disponibles (D2)</p>
-              <p className={cn("mt-2 font-display font-semibold tracking-tight", hasD2Data ? "text-3xl text-success" : "text-xl text-text-secondary")}>{isDemo ? "—" : hasD2Data ? d2AvailableCount : "Sin datos D2"}</p>
-              <p className="mt-1 text-[11px] text-text-secondary">{hasD2Data ? `Monitorización D2 (${d2ResultCount} con resultado)` : "Sin comprobaciones monitorizadas"}</p>
+              <p className="text-[10px] uppercase tracking-[0.16em] text-text-secondary">Imágenes disponibles</p>
+              <p className={cn("mt-2 font-display font-semibold tracking-tight", hasD2Data ? "text-3xl text-success" : "text-xl text-text-secondary")}>{isDemo ? "—" : hasD2Data ? d2AvailableCount : "Sin comprobación reciente"}</p>
+              <p className="mt-1 text-[11px] text-text-secondary">{hasD2Data ? `Comprobaciones de imagen (${d2ResultCount} con resultado)` : "Sin comprobaciones recientes"}</p>
               <p className="mt-1 text-[10px] text-text-secondary/70">Disponibilidad de imagen; no confirma captura reciente.</p>
             </div>
             <div className="rounded-2xl border border-white/[0.08] bg-black/20 p-4 backdrop-blur-sm">
@@ -419,7 +417,7 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
                         <p><span className="text-text-secondary/70">Cámaras incluidas:</span> {activeZoneDef.sourceIds.length}.</p>
                         <p><span className="text-text-secondary/70">POV/orientación:</span> no verificada.</p>
                         <p><span className="text-text-secondary/70">Hora de captura DGT:</span> no confirmada.</p>
-                        <p><span className="text-text-secondary/70">Monitorización D2:</span> {hasD2Data ? "hay datos de disponibilidad (no confirma captura reciente)." : "sin datos/comprobaciones activas."}</p>
+                        <p><span className="text-text-secondary/70">Comprobaciones de imagen:</span> {hasD2Data ? "hay datos de disponibilidad (no confirma captura reciente)." : "sin comprobaciones activas."}</p>
                       </div>
                     </details>
                   )}
@@ -497,7 +495,7 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
                           </span>
                           <span className="min-w-0 flex-1">
                             <span className="block truncate text-sm font-medium text-text-primary">{camera.name}</span>
-                            <span className="mt-0.5 block text-xs text-text-secondary">{camera.road}{camera.province ? ` · ${camera.province}` : ""}{camera.km ? ` · ${camera.km}` : ""}</span>
+                            <span className="mt-0.5 block text-xs text-text-secondary">{camera.road}{camera.province ? ` · ${camera.province}` : ""}{cameraPositionDetails(camera).length ? ` · ${cameraPositionDetails(camera).join(" · ")}` : ""}</span>
                             <span className="mt-2 flex flex-wrap items-center gap-2">
                               <CameraStatusBadge status={camera.status} />
                               {camera.imageUrl ? <span className="text-[10px] uppercase tracking-[0.08em] text-text-secondary/70">Imagen oficial</span> : <span className="text-[10px] uppercase tracking-[0.08em] text-text-secondary/50">Sin imagen</span>}
@@ -519,9 +517,16 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
                   })}
                 </ul>
                 {filtered.length > visibleList.length && (
-                  <p className="border-t border-white/[0.06] px-4 py-3 text-xs text-text-secondary sm:px-5">
-                    Mostrando {visibleList.length} de {filtered.length} cámaras. Afina los filtros para ver el resto.
-                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] px-4 py-3 sm:px-5">
+                    <p className="text-xs text-text-secondary">Mostrando {visibleList.length} de {filtered.length} cámaras con los filtros actuales; {total} en el catálogo.</p>
+                    <button
+                      type="button"
+                      onClick={() => setVisibleLimit((current) => Math.min(current + 100, filtered.length))}
+                      className="rounded-lg border border-white/[0.10] bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-text-primary hover:bg-white/[0.07]"
+                    >
+                      Cargar más cámaras
+                    </button>
+                  </div>
                 )}
               </>
             )}
@@ -535,7 +540,7 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
               <div className="px-4 py-12 sm:px-5">
                 <EmptyState
                   title="No hay cámaras para mostrar"
-                  description={isDemo ? "El backend no está disponible y no hay fichas que mostrar." : "La fuente aún no ha publicado cámaras o los filtros excluyen todo el catálogo."}
+                  description={isDemo ? "Los datos no están disponibles y no hay fichas que mostrar." : "La fuente aún no ha publicado cámaras o los filtros excluyen todo el catálogo."}
                 />
               </div>
             ) : (
@@ -641,11 +646,11 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
                           <p className="mt-1 text-xs text-text-secondary/80">{selectedStatus === "ready" ? "La imagen se ha podido cargar en el navegador." : selectedStatus === "error" ? "La imagen no se ha podido cargar ahora mismo." : selectedStatus === "no-image" ? "No hay imagen publicada para esta cámara." : "Comprobando la carga de la imagen."}</p>
                           {selected.imageAvailability ? (
                             <p className="mt-1 text-xs text-text-secondary/80">
-                              Disponibilidad monitorizada (D2): {selected.imageAvailability.status === "available" ? "disponible" : selected.imageAvailability.status === "unavailable" ? "no disponible" : selected.imageAvailability.status === "stale_check" ? "comprobación antigua" : "desconocida"}
-                              {selected.imageAvailability.checkedAt ? ` (${new Date(selected.imageAvailability.checkedAt).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" })})` : ""}. No confirma captura reciente.
+                              Comprobación de imagen: {selected.imageAvailability.status === "available" ? "disponible" : selected.imageAvailability.status === "unavailable" ? "no disponible" : selected.imageAvailability.status === "stale_check" ? "comprobación antigua" : "desconocida"}
+                              {selected.imageAvailability.checkedAt ? ` (${formatDateTime(selected.imageAvailability.checkedAt)})` : ""}. No confirma captura reciente.
                             </p>
                           ) : (
-                            <p className="mt-1 text-xs text-text-secondary/80">Sin comprobación monitorizada D2 (D2 desactivado o sin datos).</p>
+                            <p className="mt-1 text-xs text-text-secondary/80">No hay una comprobación reciente de la imagen.</p>
                           )}
                         </div>
                       </div>
@@ -659,13 +664,13 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
                       <div>
                         <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-text-secondary">Catálogo de cámara</p>
                         <div className="mt-2 space-y-1.5 text-[11px] text-text-secondary">
-                          <p>Fuente: {selected.source.name}</p>
-                          {selected.updatedAt ? <p>Información de catálogo observada: {selected.updatedAt}</p> : <p>Información de catálogo observada: sin fecha disponible</p>}
+                          <p>Fuente: {formatSourceName(selected.source.name)}</p>
+                          {selected.updatedAt ? <p>Información de catálogo observada: {formatDateTime(selected.updatedAt)}</p> : <p>Información de catálogo observada: sin fecha disponible</p>}
                           <p className="text-text-secondary/80">La actualización del catálogo no indica la hora de captura de la imagen.</p>
                         </div>
                       </div>
                       <div className="rounded-2xl border border-white/[0.06] bg-black/15 px-4 py-3 text-xs leading-relaxed text-text-secondary">
-                        <span className="font-medium text-text-primary">Nota:</span> imagen oficial cargada directamente desde DGT (hotlink, sin almacenamiento). Si no carga, la fuente no la publica en este momento. No es vídeo en directo. La hora de captura no está confirmada por DGT.
+                        <span className="font-medium text-text-primary">Nota:</span> la imagen oficial se carga directamente desde la DGT; Nomecontroles no la almacena. Si no aparece, la fuente puede no estar publicándola. No es vídeo en directo y la hora de captura no está confirmada por DGT.
                       </div>
                       {selected.imageUrl && (
                         <a href={selected.imageUrl} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-2 text-xs font-medium text-information hover:text-information/80">
@@ -704,7 +709,7 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
                               <Link href={buildHref({ camara: camera.id, vista: "grid" })} className="block truncate text-sm font-medium text-text-primary transition-colors group-hover:text-brand">
                                 {camera.name}
                               </Link>
-                              <p className="mt-0.5 truncate text-[11px] text-text-secondary">{camera.road}{camera.province ? ` · ${camera.province}` : ""}</p>
+                              <p className="mt-0.5 truncate text-[11px] text-text-secondary">{camera.road}{camera.province ? ` · ${camera.province}` : ""}{cameraPositionDetails(camera).length ? ` · ${cameraPositionDetails(camera).join(" · ")}` : ""}</p>
                               <p className="mt-1 text-[10px] text-text-secondary/70">{statusLabel(statusById[camera.id])} · Consulta: {formatClock(lastConsultedById[camera.id])}</p>
                             </div>
                             <div className="flex items-center gap-2">

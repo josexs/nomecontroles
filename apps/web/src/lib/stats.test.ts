@@ -76,6 +76,7 @@ describe("stats helpers", () => {
   it("labels unknowns", () => {
     expect(labelCategory(undefined)).toBe("Sin dato");
     expect(labelSeverity(null)).toBe("Sin dato");
+    expect(labelSeverity("info")).toBe("Información");
   });
 });
 

@@ -85,16 +85,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </main>
 
         <footer className="border-t border-white/[0.06]">
-          <div className="mx-auto flex max-w-[1680px] flex-col gap-3 px-4 py-6 text-sm text-text-secondary sm:px-6 md:flex-row md:items-center md:justify-between">
-            <div className="flex items-center gap-3">
-              <Image src="/icon-192.png" alt="" width={22} height={22} className="h-5 w-5 rounded-md" />
-              <span className="font-display font-medium text-text-primary/90">Nomecontroles</span>
-              <span className="text-white/20">·</span>
-              <span>Información de tráfico en España</span>
+          <div className="mx-auto flex max-w-[1680px] flex-col gap-4 px-4 py-6 text-sm text-text-secondary sm:px-6">
+            <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+              <div className="flex items-center gap-3">
+                <Image src="/icon-192.png" alt="" width={22} height={22} className="h-5 w-5 rounded-md" />
+                <span className="font-display font-medium text-text-primary/90">Nomecontroles</span>
+                <span className="text-white/20">·</span>
+                <span>Información de tráfico en España</span>
+              </div>
+              <p className="text-xs text-text-secondary/80">
+                Datos de fuentes oficiales publicadas (DGT/NAP). La disponibilidad depende de cada fuente.
+              </p>
             </div>
-            <p className="text-xs text-text-secondary/80">
-              Datos de fuentes oficiales publicadas (DGT/NAP). La disponibilidad depende de cada fuente.
-            </p>
+            <nav aria-label="Información y contacto" className="flex flex-wrap gap-x-5 gap-y-2 text-xs">
+              <Link href="/privacidad" className="hover:text-text-primary">Privacidad</Link>
+              <Link href="/terminos" className="hover:text-text-primary">Términos</Link>
+              <Link href="/contacto" className="hover:text-text-primary">Contacto</Link>
+              <Link href="/autoria" className="hover:text-text-primary">Autoría</Link>
+            </nav>
           </div>
         </footer>
 

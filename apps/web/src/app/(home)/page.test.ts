@@ -52,7 +52,7 @@ describe("HomePage severity fallback", () => {
     mLoadCameras.mockResolvedValue(camerasResult());
 
     const el = await HomePage() as unknown as { props: { severityTotals: Record<string, unknown>; activeTotal: unknown } };
-    expect(el.props.severityTotals).toEqual({ critical: null, moderate: null, minor: null, info: null });
+    expect(el.props.severityTotals).toEqual({ critical: null, moderate: null, minor: null, info: null, unknown: null });
     expect(el.props.activeTotal).toBeNull();
     // only the main incidents call
     expect(mLoadIncidents).toHaveBeenCalledTimes(1);
@@ -67,7 +67,7 @@ describe("HomePage severity fallback", () => {
     mLoadCameras.mockResolvedValue(camerasResult());
 
     const el = await HomePage() as unknown as { props: { severityTotals: Record<string, unknown> } };
-    expect(el.props.severityTotals).toEqual({ critical: 1, moderate: 0, minor: 1, info: 2 });
+    expect(el.props.severityTotals).toEqual({ critical: 1, moderate: 0, minor: 1, info: 1, unknown: 1 });
     expect(mLoadIncidents).toHaveBeenCalledTimes(1);
   });
 
@@ -84,7 +84,7 @@ describe("HomePage severity fallback", () => {
     mLoadIncidents.mockResolvedValueOnce({ incidents: [], total: 2, mode: "live" } as never);  // unknown
 
     const el = await HomePage() as unknown as { props: { severityTotals: Record<string, unknown> } };
-    expect(el.props.severityTotals).toEqual({ critical: 10, moderate: 20, minor: 30, info: 7 });
+    expect(el.props.severityTotals).toEqual({ critical: 10, moderate: 20, minor: 30, info: 5, unknown: 2 });
     expect(mLoadIncidents).toHaveBeenCalledTimes(6);
     // fallback calls carry retryTransientTimeouts true
     for (const call of mLoadIncidents.mock.calls.slice(1)) {
@@ -104,7 +104,7 @@ describe("HomePage severity fallback", () => {
     mLoadIncidents.mockResolvedValueOnce({ incidents: [], total: 5, mode: "live" } as never);
 
     const el = await HomePage() as unknown as { props: { severityTotals: Record<string, unknown> } };
-    expect(el.props.severityTotals).toEqual({ critical: 1, moderate: 2, minor: 3, info: 9 });
+    expect(el.props.severityTotals).toEqual({ critical: 1, moderate: 2, minor: 3, info: 4, unknown: 5 });
     for (const call of mLoadIncidents.mock.calls.slice(1)) {
       expect(call[1]).toEqual({ retryTransientTimeouts: false });
     }
@@ -121,6 +121,59 @@ describe("HomePage severity fallback", () => {
     expect(el.props.severityTotals.moderate).toBeNull();
     expect(el.props.severityTotals.minor).toBeNull();
     expect(el.props.severityTotals.info).toBeNull();
+    expect(el.props.severityTotals.unknown).toBeNull();
     expect(el.props.activeTotal).toBeNull();
+  });
+
+  it("cold start exposes waking state and does not render fallback records as current", async () => {
+    mWarmup.mockResolvedValue({ sources: [], mode: "demo-fallback", isDemoFallback: true, apiError: "timeout", transient: true, timedOut: true } as never);
+    mLoadIncidents.mockResolvedValueOnce({
+      incidents: [{ id: "stale-incident", severity: "critical" }],
+      total: 1,
+      limit: 1,
+      offset: 0,
+      mode: "demo-fallback",
+      isDemoFallback: true,
+      isEmpty: false,
+      apiError: "timeout",
+      transient: true,
+      timedOut: true,
+    } as never);
+    mLoadCameras.mockResolvedValueOnce({
+      cameras: [{ id: "stale-camera" }],
+      total: 1,
+      limit: 1,
+      offset: 0,
+      mode: "demo-fallback",
+      isDemoFallback: true,
+      isEmpty: false,
+      apiError: "timeout",
+      transient: true,
+      timedOut: true,
+    } as never);
+    mLoadSpeedControls.mockResolvedValueOnce({
+      controls: [{ id: "stale-control" }],
+      total: 1,
+      limit: 1,
+      offset: 0,
+      mode: "demo-fallback",
+      isDemoFallback: true,
+      isEmpty: false,
+      isPartial: false,
+      isTruncated: false,
+      apiError: "timeout",
+      transient: true,
+      timedOut: true,
+    } as never);
+
+    const el = await HomePage() as unknown as { props: Record<string, unknown> };
+    expect(el.props.waking).toBe(true);
+    expect(el.props.incidents).toEqual([]);
+    expect(el.props.total).toBe(0);
+    expect(el.props.activeTotal).toBeNull();
+    expect(el.props.cameras).toEqual([]);
+    expect(el.props.camerasTotal).toBeNull();
+    expect(el.props.controls).toEqual([]);
+    expect(el.props.controlsTotal).toBe(0);
   });
 });

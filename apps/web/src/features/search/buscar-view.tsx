@@ -1,16 +1,18 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, Camera as CameraIcon, Gauge, MapPin, Search, X } from "lucide-react";
 import { Panel, PanelHeader, EmptyState } from "@/components/ui/panel";
 import { SeverityBadge, CameraStatusBadge, FreshnessLabel } from "@/components/ui/status";
-import { cn, formatCategory } from "@/lib/utils";
+import { cn, formatCameraDirection, formatCategory, formatKilometerText, formatSpeedLimit } from "@/lib/utils";
+import { cameraPositionDetails } from "@/lib/cameras";
 import {
   hasSearchGeometry,
   resultDetailHref,
   resultMapHref,
   searchAll,
+  mergeSearchResults,
   useDebouncedValue,
   type GlobalSearchResults,
   type SearchCategory,
@@ -24,6 +26,7 @@ const CATEGORY_META: Record<SearchCategory, { title: string; description: string
   cameras: { title: "Cámaras", description: "Catálogo DGT con imagen directa." },
   speedControls: { title: "Radares y tramos de velocidad", description: "Radares fijos y tramos de vigilancia publicados por la DGT." },
 };
+const SEARCH_PAGE_SIZE = 10;
 
 function formatDate(value: string | null | undefined): string {
   return formatDateTime(value);
@@ -68,7 +71,8 @@ function IncidentRow({ incident }: { incident: Incident }) {
         <SeverityBadge severity={incident.severity} />
       </div>
       <p className="mt-0.5 text-xs text-text-secondary">
-        {incident.road} · {formatCategory(incident.category)} · {incident.province || incident.location || "Ubicación no disponible"}
+        {incident.road} · {formatCategory(incident.category)} · {formatKilometerText(incident.province || incident.location || "Ubicación no disponible")}
+        {incident.direction ? ` · ${formatCameraDirection(incident.direction)}` : ""}
       </p>
       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-secondary">
         <FreshnessLabel freshness={incident.freshness} updatedAt={incident.observedAt ?? ""} sourceName={incident.source.name} />
@@ -94,7 +98,7 @@ function CameraRow({ camera }: { camera: Camera }) {
         </p>
         <CameraStatusBadge status={camera.status} />
       </div>
-      <p className="mt-0.5 text-xs text-text-secondary">{camera.road} · {camera.province || "Provincia no indicada"}</p>
+      <p className="mt-0.5 text-xs text-text-secondary">{camera.road} · {camera.province || "Provincia no indicada"}{cameraPositionDetails(camera).length ? ` · ${cameraPositionDetails(camera).join(" · ")}` : ""}</p>
       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-secondary">
         <span>Observada: {formatDate(camera.observedAt)}</span>
         {withGeo && (
@@ -114,14 +118,14 @@ function SpeedControlRow({ control }: { control: SpeedControl }) {
       <div className="flex flex-wrap items-start justify-between gap-2">
         <p className="text-sm font-medium text-text-primary">
           <Link href={resultDetailHref("speedControls", control.id)} className="hover:text-brand">
-            {control.name}
+            {formatKilometerText(control.name)}
           </Link>
         </p>
         <span className="shrink-0 rounded-md border border-border bg-surface-raised px-2 py-1 text-[11px] text-text-secondary">
           {formatSpeedControlKind(control.kind)}
         </span>
       </div>
-      <p className="mt-0.5 text-xs text-text-secondary">{control.road} · {control.province || "Provincia no indicada"}</p>
+      <p className="mt-0.5 text-xs text-text-secondary">{control.road} · {control.province || "Provincia no indicada"}{control.direction ? ` · ${formatCameraDirection(control.direction)}` : ""} · {formatSpeedLimit(control.speedLimitKmh)}</p>
       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-secondary">
         <FreshnessLabel freshness={control.freshness} updatedAt={control.observedAt ?? ""} sourceName={control.source.name} />
         {withGeo && (
@@ -137,9 +141,14 @@ function SpeedControlRow({ control }: { control: SpeedControl }) {
 export function BuscarView({ initialQuery }: { initialQuery: string }) {
   const [input, setInput] = useState(initialQuery);
   const debounced = useDebouncedValue(input, 300);
+  const q = debounced.trim();
   const [results, setResults] = useState<GlobalSearchResults | null>(null);
   const [searching, setSearching] = useState(false);
   const [globalError, setGlobalError] = useState<string | null>(null);
+  const [nextOffset, setNextOffset] = useState(SEARCH_PAGE_SIZE);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
+  const loadMoreControllerRef = useRef<AbortController | null>(null);
 
   // Keep the input in sync when arriving from the header search (?q=…).
   useEffect(() => {
@@ -147,7 +156,10 @@ export function BuscarView({ initialQuery }: { initialQuery: string }) {
   }, [initialQuery]);
 
   useEffect(() => {
-    const q = debounced.trim();
+    loadMoreControllerRef.current?.abort();
+    setLoadingMore(false);
+    setLoadMoreError(null);
+    setNextOffset(SEARCH_PAGE_SIZE);
     if (!q) {
       setResults(null);
       setSearching(false);
@@ -155,9 +167,10 @@ export function BuscarView({ initialQuery }: { initialQuery: string }) {
       return;
     }
     const ctrl = new AbortController();
+    setResults(null);
     setSearching(true);
     setGlobalError(null);
-    searchAll(q, ctrl.signal)
+    searchAll(q, ctrl.signal, SEARCH_PAGE_SIZE, 0)
       .then((res) => {
         setResults(res);
         setSearching(false);
@@ -166,13 +179,15 @@ export function BuscarView({ initialQuery }: { initialQuery: string }) {
         // Aborted keystrokes are superseded searches, never errors.
         if (err instanceof DOMException && err.name === "AbortError") return;
         if (ctrl.signal.aborted) return;
-        setGlobalError(err instanceof Error ? err.message : "No se pudo completar la búsqueda");
+        setGlobalError("No se pudieron consultar los catálogos. Inténtalo de nuevo.");
         setSearching(false);
       });
-    return () => ctrl.abort();
-  }, [debounced]);
+    return () => {
+      ctrl.abort();
+      loadMoreControllerRef.current?.abort();
+    };
+  }, [q]);
 
-  const q = debounced.trim();
   const failed = results
     ? (["incidents", "cameras", "speedControls"] as const).filter((c) => results[c].mode !== "live")
     : [];
@@ -181,6 +196,33 @@ export function BuscarView({ initialQuery }: { initialQuery: string }) {
     : [];
   const totalHits = results ? succeeded.reduce((n, c) => n + results[c].items.length, 0) : 0;
   const totalFound = results ? succeeded.reduce((n, c) => n + (results[c].total || 0), 0) : 0;
+  const canLoadMore = results ? (["incidents", "cameras", "speedControls"] as const).some((c) => results[c].mode === "live" && results[c].hasMore) : false;
+
+  const loadMore = async () => {
+    if (!results || loadingMore || !canLoadMore) return;
+    const controller = new AbortController();
+    loadMoreControllerRef.current = controller;
+    setLoadingMore(true);
+    setLoadMoreError(null);
+    try {
+      const page = await searchAll(q, controller.signal, SEARCH_PAGE_SIZE, nextOffset);
+      if (controller.signal.aborted) return;
+      const failedPage = (["incidents", "cameras", "speedControls"] as const).some((c) => page[c].mode !== "live");
+      setResults((current) => current ? mergeSearchResults(current, page, q) : page);
+      if (failedPage) {
+        setLoadMoreError("No se pudo cargar el siguiente bloque de todas las categorías; los resultados ya mostrados se mantienen.");
+      } else {
+        setNextOffset((offset) => offset + SEARCH_PAGE_SIZE);
+      }
+    } catch {
+      if (!controller.signal.aborted) setLoadMoreError("No se pudo cargar el siguiente bloque. Inténtalo de nuevo.");
+    } finally {
+      if (loadMoreControllerRef.current === controller) {
+        loadMoreControllerRef.current = null;
+        setLoadingMore(false);
+      }
+    }
+  };
 
   return (
     <div className="mx-auto max-w-[1600px] space-y-5 px-4 py-5 sm:px-6 sm:py-6">
@@ -190,7 +232,7 @@ export function BuscarView({ initialQuery }: { initialQuery: string }) {
           Buscar en Nomecontroles
         </h1>
         <p className="mt-2 max-w-2xl text-sm leading-relaxed text-text-secondary sm:text-[15px]">
-          Incidencias, cámaras y radares/tramos publicados oficialmente. Solo datos reales del backend; sin backend no hay resultados.
+          Incidencias, cámaras y radares/tramos publicados oficialmente. La búsqueda muestra los datos recibidos de las fuentes oficiales.
         </p>
       </div>
 
@@ -241,18 +283,18 @@ export function BuscarView({ initialQuery }: { initialQuery: string }) {
           </div>
         </Panel>
       ) : globalError ? (
-        <div className="rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary">No se pudo completar la búsqueda: {globalError}. Reintenta en unos segundos.</div>
+        <div className="rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary">{globalError}</div>
       ) : results ? (
         <>
           {failed.length === 3 ? (
-            <div className="rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary">Ninguna categoría respondió ({failed.map((c) => results[c].error ?? c).join(" · ")}).</div>
+            <div className="rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary">Ninguna categoría respondió. Inténtalo de nuevo más tarde.</div>
           ) : (
             <>
               {failed.length > 0 && (
                 <div className="flex items-start gap-3 rounded-lg border border-warning/20 bg-warning/[0.06] px-4 py-3 text-sm text-text-secondary" role="status">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
                   <span>
-                    Disponibilidad parcial: {failed.map((c) => `${CATEGORY_META[c].title} (${results[c].error ?? "sin respuesta"})`).join(" · ")}. Se muestran solo las categorías disponibles.
+                    No se pudo consultar: {failed.map((c) => CATEGORY_META[c].title).join(", ")}. Se muestran solo las categorías disponibles.
                   </span>
                 </div>
               )}
@@ -297,13 +339,26 @@ export function BuscarView({ initialQuery }: { initialQuery: string }) {
                   )}
                 </SectionShell>
               )}
+              {loadMoreError && <p className="text-sm text-warning" role="status">{loadMoreError}</p>}
+              {canLoadMore && (
+                <div className="flex flex-wrap items-center justify-center gap-3 py-2">
+                  <button
+                    type="button"
+                    onClick={loadMore}
+                    disabled={loadingMore}
+                    className="rounded-lg border border-white/[0.10] bg-white/[0.03] px-4 py-2 text-sm font-medium text-text-primary hover:bg-white/[0.07] disabled:cursor-wait disabled:opacity-60"
+                  >
+                    {loadingMore ? "Cargando resultados…" : `Cargar ${SEARCH_PAGE_SIZE} resultados más por categoría`}
+                  </button>
+                </div>
+              )}
             </>
           )}
         </>
       ) : null}
 
       <p className="pb-2 text-center text-xs text-text-secondary">
-        La búsqueda consulta los catálogos oficiales (DGT) con el texto exacto que escribes. Cobertura: red estatal salvo Cataluña y País Vasco.
+        La búsqueda consulta los catálogos oficiales (DGT) con el texto exacto que escribes. Cataluña y País Vasco pueden quedar fuera de los datos publicados, según la fuente.
       </p>
     </div>
   );

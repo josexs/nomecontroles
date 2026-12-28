@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { Panel, PanelHeader, EmptyState } from "@/components/ui/panel";
 import { SeverityBadge } from "@/components/ui/status";
-import { cn, formatCategory } from "@/lib/utils";
+import { cn, formatCategory, formatKilometerText, formatSeverity, humanizeIncidentDescription } from "@/lib/utils";
 import { SPEED_CONTROLS_SOURCE_KEY } from "@/lib/speed-controls";
 import { describeSourceFreshness, overallFreshness } from "@/lib/freshness";
 import type { Incident, SpeedControl, Camera as CameraType } from "@/types/traffic";
@@ -32,7 +32,7 @@ interface DashboardViewProps {
   incidents: Incident[];
   total: number;
   activeTotal: number | null;
-  severityTotals: { critical: number | null; moderate: number | null; minor: number | null; info: number | null };
+  severityTotals: { critical: number | null; moderate: number | null; minor: number | null; info: number | null; unknown: number | null };
   mode: DataMode;
   sourceStatus: SourceStatus[];
   error?: string;
@@ -100,7 +100,8 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
     { label: "Críticas", value: severityTotals.critical, dot: "bg-critical", text: "text-critical" },
     { label: "Moderadas", value: severityTotals.moderate, dot: "bg-brand", text: "text-brand" },
     { label: "Leves", value: severityTotals.minor, dot: "bg-warning", text: "text-warning" },
-    { label: "Info", value: severityTotals.info, dot: "bg-information", text: "text-information" },
+    { label: formatSeverity("info"), value: severityTotals.info, dot: "bg-information", text: "text-information" },
+    { label: formatSeverity("unknown"), value: severityTotals.unknown, dot: "bg-text-secondary", text: "text-text-secondary" },
   ];
 
   return (
@@ -131,6 +132,9 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
 
             <p className="mt-6 max-w-xl text-base leading-relaxed text-text-secondary sm:text-lg">
               Incidencias, cámaras, radares y rutas de la red española en una plataforma única. Datos oficiales, lectura clara y una capa cartográfica pensada para decidir antes de moverte.
+            </p>
+            <p className="mt-3 max-w-xl text-xs leading-relaxed text-text-secondary/80">
+              Cobertura según las fuentes oficiales: Cataluña y País Vasco pueden quedar fuera de los datos publicados.
             </p>
 
             <div className="mt-8 flex flex-wrap items-center gap-3">
@@ -326,9 +330,9 @@ export function DashboardView({ incidents, total, activeTotal, severityTotals, m
                         {incident.title}
                       </Link>
                     </h3>
-                    <p className="mt-1.5 text-sm leading-relaxed text-text-secondary line-clamp-2">{incident.description || "Sin descripción adicional."}</p>
+                    <p className="mt-1.5 text-sm leading-relaxed text-text-secondary line-clamp-2">{humanizeIncidentDescription(incident.description) || "Sin descripción adicional."}</p>
                     <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-secondary">
-                      <span className="inline-flex items-center gap-1.5"><MapPin className="h-3.5 w-3.5" aria-hidden />{incident.location || incident.province || "Ubicación no disponible"}</span>
+                      <span className="inline-flex items-center gap-1.5"><MapPin className="h-3.5 w-3.5" aria-hidden />{formatKilometerText(incident.location || incident.province || "Ubicación no disponible")}</span>
                       <span className="inline-flex items-center gap-1.5"><Clock className="h-3.5 w-3.5" aria-hidden />{formatDate(incident.updatedAt)}</span>
                     </div>
                   </article>

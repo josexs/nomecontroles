@@ -250,7 +250,7 @@ export function StatsView({ stats, generatedAt, sourceStatus, sourceStatusError,
 
   return (
     <div className="mx-auto max-w-[1600px] space-y-10 px-4 py-5 sm:px-6 sm:py-8">
-      <BackendRecovery enabled={!!waking} message="El servidor está arrancando. Las estadísticas se cargarán automáticamente cuando esté disponible." />
+      <BackendRecovery enabled={!!waking} message="El servicio de datos se está iniciando. Las estadísticas se cargarán automáticamente cuando esté disponible." />
       {/* HERO */}
       <section className="relative overflow-hidden rounded-[30px] border border-white/[0.08] bg-[#0A1017] shadow-[0_20px_80px_rgba(0,0,0,0.35)]">
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_70%_60%_at_80%_20%,rgba(255,107,53,0.18),transparent_60%),radial-gradient(ellipse_50%_50%_at_10%_90%,rgba(76,201,255,0.10),transparent_55%)]" aria-hidden="true" />

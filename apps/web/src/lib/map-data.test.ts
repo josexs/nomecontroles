@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildSpeedControlCollection, buildSpeedControlLineCollection, buildSpeedControlPointCollection, filterCameras, filterIncidents, filterSpeedControls, speedControlColor } from "./map-data";
+import { activeViewportCounts, buildSpeedControlCollection, buildSpeedControlLineCollection, buildSpeedControlPointCollection, countFeaturesInViewport, filterCameras, filterIncidents, filterSpeedControls, speedControlColor } from "./map-data";
 import type { Camera, Incident, SpeedControl } from "@/types/traffic";
 
 describe("filterIncidents", () => {
@@ -53,6 +53,14 @@ describe("filterCameras", () => {
     expect(filterCameras(items, { road: "a-1" }).map((c) => c.id)).toEqual(["1"]);
     expect(filterCameras(items, { province: "burgos" }).map((c) => c.id)).toEqual(["2"]);
   });
+
+  it("matches canonical road and province filters across capitalization variants", () => {
+    const items = [
+      { id: "1", road: "MA-20", province: "Madrid" },
+      { id: "2", road: "Ma-20", province: "MADRID" },
+    ] as Camera[];
+    expect(filterCameras(items, { road: "MA-20", province: "Madrid" }).map((camera) => camera.id)).toEqual(["1", "2"]);
+  });
 });
 
 describe("incidentFilterOptions/cameraFilterOptions", () => {
@@ -69,10 +77,35 @@ describe("incidentFilterOptions/cameraFilterOptions", () => {
       roads: ["A-6", "N-340"],
     });
     const cameras = [
+      { road: "A-1", province: "Segovia" },
       { road: "A-1", province: "SEGOVIA" },
+      { road: "Ma-20", province: "Madrid" },
+      { road: "MA-20", province: "MADRID" },
       { road: "A-1", province: "" },
     ] as Camera[];
-    expect(cameraFilterOptions(cameras)).toEqual({ provinces: ["SEGOVIA"], roads: ["A-1"] });
+    expect(cameraFilterOptions(cameras)).toEqual({ provinces: ["Madrid", "Segovia"], roads: ["A-1", "MA-20"] });
+  });
+});
+
+describe("map viewport counts", () => {
+  it("counts points and lines intersecting the current viewport", () => {
+    const bounds = { west: -5, south: 40, east: -3, north: 42 };
+    const features = [
+      { geometry: { type: "Point", coordinates: [-4, 41] } },
+      { geometry: { type: "Point", coordinates: [1, 41] } },
+      { geometry: { type: "LineString", coordinates: [[-6, 41], [-2, 41]] } },
+      { geometry: { type: "LineString", coordinates: [[-8, 35], [-7, 36]] } },
+    ];
+
+    expect(countFeaturesInViewport(features, bounds)).toBe(2);
+    expect(countFeaturesInViewport(features, { west: 0, south: 40, east: 2, north: 42 })).toBe(1);
+  });
+
+  it("zeros counters for disabled layers", () => {
+    expect(activeViewportCounts(
+      { incidents: 12, cameras: 5, radars: 3 },
+      { incidents: false, cameras: true, radars: false },
+    )).toEqual({ incidents: 0, cameras: 5, radars: 0 });
   });
 });
 

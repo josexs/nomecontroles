@@ -29,6 +29,22 @@ describe("getPlaces", () => {
     expect(res.error).toBeUndefined();
   });
 
+  it("queries the same-origin geocoder route for localities outside the frequent-city list", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        data: [{ id: "osm:R:340288", name: "Móstoles", detail: "Comunidad de Madrid, España", lat: 40.3238, lon: -3.8649, kind: "locality", source: { name: "Photon", kind: "demo" } }],
+        meta: { coverage: "complete" },
+      }),
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const res = await getPlaces("Móstoles");
+    expect(res.items[0].name).toBe("Móstoles");
+    expect(res.fallback).toBeUndefined();
+    expect(String(fetchMock.mock.calls[0][0])).toBe("/api/geocode?q=M%C3%B3stoles&limit=5");
+  });
+
   it("returns empty without error on blank query and no fetch", async () => {
     const spy = vi.fn();
     global.fetch = spy as unknown as typeof fetch;

@@ -16,7 +16,7 @@ const mockedGetSpeedControls = vi.mocked(getSpeedControls);
 
 function camera(i: number) { return { id: `cam:${i}`, name: `C${i}`, road: "A-1", province: "Madrid", region: "", status: "unknown" as const, source: { name: "DGT", kind: "official" as const }, freshness: "live" as const, updatedAt: "", geometry: { type: "Point" as const, coordinates: [-3.7, 40.4] } }; }
 function incident(i: number) { return { id: `inc:${i}`, road: "A-1", title: "t", description: "", location: "", province: "Madrid", severity: "minor" as const, status: "active" as const, category: "works" as const, reportedAt: null, updatedAt: null, source: { name: "DGT", kind: "official" as const }, freshness: "live" as const }; }
-function control(i: number) { return { id: `rad:${i}`, kind: "fixed" as const, name: `R${i}`, road: "A-1", province: "Madrid", source: { name: "DGT", kind: "official" as const }, freshness: "live" as const, geometry: { type: "Point" as const, coordinates: [-3.7, 40.4] } }; }
+function control(i: number) { return { id: `rad:${i}`, kind: "fixed" as const, name: `R${i}`, road: "A-1", kilometerPoint: i, province: "Madrid", source: { name: "DGT", kind: "official" as const }, freshness: "live" as const, geometry: { type: "Point" as const, coordinates: [-3.7, 40.4] } }; }
 
 afterEach(() => vi.clearAllMocks());
 

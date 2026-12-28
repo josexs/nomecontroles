@@ -1,5 +1,6 @@
 import { AlertTriangle, CheckCircle2, Clock, Info, XCircle } from "lucide-react";
-import { cn, formatSeverity, formatCameraStatus, formatLifecycle } from "@/lib/utils";
+import { cn, formatSeverity, formatCameraStatus, formatLifecycle, formatSourceName } from "@/lib/utils";
+import { formatDateTime } from "@/lib/date";
 import type { Severity, FreshnessState, LifecycleState } from "@/types/traffic";
 
 export function SeverityBadge({ severity }: { severity: Severity | "unknown" }) {
@@ -79,7 +80,7 @@ export function FreshnessLabel({
   sourceName: string;
 }) {
   const config: Record<FreshnessState, { label: string; className: string; icon: typeof Info }> = {
-    demo: { label: "Demo", className: "text-warning", icon: Info },
+    demo: { label: "Datos de ejemplo", className: "text-warning", icon: Info },
     live: { label: "Actualizado", className: "text-success", icon: CheckCircle2 },
     stale: { label: "Desactualizado", className: "text-warning", icon: AlertTriangle },
     unavailable: { label: "No disponible", className: "text-text-secondary", icon: XCircle },
@@ -92,8 +93,8 @@ export function FreshnessLabel({
         <Icon className="h-3 w-3" aria-hidden="true" />
         {c.label}
       </span>
-      <span>Fuente: {sourceName}</span>
-      {updatedAt ? <span>Actualización: {updatedAt}</span> : null}
+      <span>Fuente: {formatSourceName(sourceName)}</span>
+      {updatedAt ? <span>Actualización: {formatDateTime(updatedAt)}</span> : null}
     </div>
   );
 }

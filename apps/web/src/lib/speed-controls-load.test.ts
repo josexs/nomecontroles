@@ -87,6 +87,21 @@ describe("loadAllSpeedControls availability semantics", () => {
     expect(res.apiError).toBeUndefined();
   });
 
+  it("deduplicates exact DGT records after loading all pages and keeps direction variants", async () => {
+    const first = makeItem(1);
+    const sameSourceRecord = { ...first, id: "dgrad:duplicate", sourceId: "GUID_DUPLICATE" };
+    const oppositeDirection = { ...sameSourceRecord, id: "dgrad:opposite", sourceId: "GUID_OPPOSITE", direction: "negative" };
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ data: [first, sameSourceRecord, oppositeDirection], meta: { total: 3, limit: 100, offset: 0 } }),
+    }) as unknown as typeof fetch;
+
+    const res = await loadAllSpeedControls();
+    expect(res.controls.map((item) => item.id)).toEqual([first.id, oppositeDirection.id]);
+    expect(res.total).toBe(2);
+    expect(res.isTruncated).toBe(false);
+  });
+
   it("empty catalogue with API up: live and empty, not an error", async () => {
     mockPagedCatalogue(0);
     const res = await loadAllSpeedControls();

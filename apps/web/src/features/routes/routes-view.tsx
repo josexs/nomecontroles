@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { Panel, PanelHeader, EmptyState } from "@/components/ui/panel";
 import { SeverityBadge, CameraStatusBadge, FreshnessLabel } from "@/components/ui/status";
-import { formatCategory } from "@/lib/utils";
+import { formatCameraDirection, formatCategory, formatKilometerText, formatSourceName, formatSpeedLimit } from "@/lib/utils";
 import { formatDistance } from "@/lib/geo";
 import { getPlaces, getRoute, formatRouteDistance, formatRouteDuration, type RoutePlace, type RoutePath } from "@/lib/routing";
 import { buildCorridor, ROUTE_CORRIDOR_M, type CorridorMatch, type CorridorAvailability } from "@/lib/route-geo";
@@ -26,7 +26,7 @@ import { getIncidentMarkerPoint } from "@/lib/incident-geo";
 import { getCameraMarkerPoint } from "@/lib/camera-geo";
 import { getSpeedControlMarkerPoint } from "@/lib/speed-control-geo";
 import { loadAllIncidentsForMap } from "@/lib/incidents";
-import { loadAllCameras } from "@/lib/cameras";
+import { cameraPositionDetails, loadAllCameras } from "@/lib/cameras";
 import { loadAllSpeedControls, formatSpeedControlKind } from "@/lib/speed-controls";
 import { useDebouncedValue } from "@/lib/global-search";
 import type { Camera, Incident, SpeedControl } from "@/types/traffic";
@@ -82,11 +82,11 @@ function PlaceField({
         setOptions(res.items);
         setSearching(false);
         setFallback(!!res.fallback);
-        if (res.error) setError(res.error);
+        if (res.error) setError("La búsqueda de localidades no respondió. Elige una sugerencia habitual o vuelve a intentarlo.");
       })
       .catch((err) => {
         if (ctrl.signal.aborted) return;
-        setError(err instanceof Error ? err.message : "Búsqueda no disponible");
+        setError("No se pudieron cargar las localidades. Elige una sugerencia habitual o vuelve a intentarlo.");
         setFallback(false);
         setSearching(false);
       });
@@ -399,10 +399,7 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
     if (unavailable.length === 0 && partial.length === 0) return null;
     const bits: string[] = [];
     if (unavailable.length > 0) {
-      const reasons = unavailable
-        .map((k) => `${names[k]} (${corridor[k].availability.error ?? "sin respuesta"})`)
-        .join(" · ");
-      bits.push(`sin información oficial de ${reasons}`);
+      bits.push(`sin información oficial de ${unavailable.map((k) => names[k]).join(", ")}`);
     }
     if (partial.length > 0) {
       bits.push(`carga incompleta de ${partial.map((k) => names[k]).join(", ")}: los recuentos son mínimos, no totales`);
@@ -481,7 +478,7 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
               </div>
               <p className="mt-2 text-xs leading-relaxed text-text-secondary">
                 Distancia y duración estimadas por el proveedor de rutas para este trazado (no son mediciones oficiales).
-                Fuente del trazado: {route.source.name}.
+                Fuente del trazado: {formatSourceName(route.source.name)}.
               </p>
             </>
           ) : (
@@ -554,7 +551,7 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
                     description="Oficiales DGT. Cercanía ≠ corte de tu ruta."
                   />
                   {!corridor.incidents.availability.available ? (
-                    <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Catálogo de incidencias no disponible{corridor.incidents.availability.error ? `: ${corridor.incidents.availability.error}` : ""}. No se puede concluir si hay elementos próximos.</p>
+                    <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Catálogo de incidencias no disponible. No se puede concluir si hay elementos próximos.</p>
                   ) : corridor.incidents.availability.partial ? (
                     <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Carga incompleta ({corridor.incidents.matches.length} de {corridor.incidents.availability.total} cargadas): puede haber más elementos próximos.</p>
                   ) : corridor.incidents.matches.length === 0 ? (
@@ -569,7 +566,7 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
                             </button>
                             <SeverityBadge severity={incident.severity} />
                           </div>
-                          <p className="mt-0.5 text-xs text-text-secondary">{incident.road} · {incident.province || incident.location || "—"} · a {formatDistance(distanceM)} del trazado</p>
+                          <p className="mt-0.5 text-xs text-text-secondary">{incident.road} · {formatKilometerText(incident.province || incident.location || "—")}{incident.direction ? ` · ${formatCameraDirection(incident.direction)}` : ""} · a {formatDistance(distanceM)} del trazado</p>
                           <div className="mt-1.5 flex items-center gap-3 text-xs">
                             <Link href={`/incidencias/${encodeURIComponent(incident.id)}`} className="font-medium text-brand hover:text-brand-soft">Detalle</Link>
                             <FreshnessLabel freshness={incident.freshness} updatedAt={incident.observedAt ?? ""} sourceName={incident.source.name} />
@@ -586,7 +583,7 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
                     description="Catálogo DGT. Estado operativo desconocido."
                   />
                   {!corridor.cameras.availability.available ? (
-                    <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Catálogo de cámaras no disponible{corridor.cameras.availability.error ? `: ${corridor.cameras.availability.error}` : ""}. No se puede concluir si hay elementos próximos.</p>
+                    <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Catálogo de cámaras no disponible. No se puede concluir si hay elementos próximos.</p>
                   ) : corridor.cameras.availability.partial ? (
                     <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Carga incompleta ({corridor.cameras.matches.length} de {corridor.cameras.availability.total} cargadas): puede haber más elementos próximos.</p>
                   ) : corridor.cameras.matches.length === 0 ? (
@@ -601,7 +598,7 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
                             </button>
                             <CameraStatusBadge status={camera.status} />
                           </div>
-                          <p className="mt-0.5 text-xs text-text-secondary">{camera.road} · {camera.province || "—"} · a {formatDistance(distanceM)} del trazado</p>
+                          <p className="mt-0.5 text-xs text-text-secondary">{camera.road} · {camera.province || "—"}{cameraPositionDetails(camera).length ? ` · ${cameraPositionDetails(camera).join(" · ")}` : ""} · a {formatDistance(distanceM)} del trazado</p>
                           <div className="mt-1.5 text-xs">
                             <Link href={`/camaras?camara=${encodeURIComponent(camera.id)}`} className="font-medium text-brand hover:text-brand-soft">Ver cámara</Link>
                           </div>
@@ -617,7 +614,7 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
                     description="Radares fijos y tramos de velocidad media publicados por la DGT."
                   />
                   {!corridor.controls.availability.available ? (
-                    <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Catálogo de controles no disponible{corridor.controls.availability.error ? `: ${corridor.controls.availability.error}` : ""}. No se puede concluir si hay elementos próximos.</p>
+                    <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Catálogo de controles no disponible. No se puede concluir si hay elementos próximos.</p>
                   ) : corridor.controls.availability.partial ? (
                     <p className="px-4 py-4 text-sm text-text-secondary sm:px-5">Carga incompleta ({corridor.controls.matches.length} de {corridor.controls.availability.total} cargadas): puede haber más elementos próximos.</p>
                   ) : corridor.controls.matches.length === 0 ? (
@@ -628,11 +625,11 @@ export function RoutesView({ origin, destination }: { origin: string; destinatio
                         <li key={control.id} className="px-4 py-3 sm:px-5">
                           <div className="flex items-start justify-between gap-2">
                             <button type="button" onClick={() => { setSelected({ kind: "control", id: control.id }); flyTo(point.lng, point.lat); }} className="text-left text-sm font-medium text-text-primary hover:text-brand">
-                              {control.name}
+                              {formatKilometerText(control.name)}
                             </button>
                             <span className="shrink-0 rounded-md border border-border bg-surface-raised px-2 py-1 text-[11px] text-text-secondary">{formatSpeedControlKind(control.kind)}</span>
                           </div>
-                          <p className="mt-0.5 text-xs text-text-secondary">{control.road} · {control.province || "—"} · a {formatDistance(distanceM)} del trazado</p>
+                          <p className="mt-0.5 text-xs text-text-secondary">{control.road} · {control.province || "—"}{control.direction ? ` · ${formatCameraDirection(control.direction)}` : ""} · {formatSpeedLimit(control.speedLimitKmh)} · a {formatDistance(distanceM)} del trazado</p>
                           <div className="mt-1.5 text-xs">
                             <Link href={`/controles?control=${encodeURIComponent(control.id)}`} className="font-medium text-brand hover:text-brand-soft">Ver ficha</Link>
                           </div>

@@ -28,7 +28,7 @@ function getApiBaseUrl(): string {
   return raw.replace(/\/+$/, "");
 }
 
-async function fetchJson<T>(path: string, timeoutMs: number, signal?: AbortSignal): Promise<T> {
+async function fetchJson<T>(path: string, timeoutMs: number, signal?: AbortSignal, sameOrigin = false): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const onExternalAbort = () => controller.abort();
@@ -37,7 +37,7 @@ async function fetchJson<T>(path: string, timeoutMs: number, signal?: AbortSigna
     signal.addEventListener("abort", onExternalAbort, { once: true });
   }
   try {
-    const res = await fetch(`${getApiBaseUrl()}${path}`, {
+    const res = await fetch(`${sameOrigin ? "" : getApiBaseUrl()}${path}`, {
       signal: controller.signal,
       cache: "no-store",
       headers: { Accept: "application/json" },
@@ -73,9 +73,10 @@ export async function getPlaces(
   if (!q) return { items: [] };
   try {
     const json = await fetchJson<Envelope<RoutePlace[]>>(
-      `/api/v1/geocode?${new URLSearchParams({ q, limit: "5" }).toString()}`,
-      8000,
+      `/api/geocode?${new URLSearchParams({ q, limit: "5" }).toString()}`,
+      10000,
       signal,
+      true,
     );
     const items = Array.isArray(json.data) ? json.data : [];
     const coverage = json.meta?.coverage;
