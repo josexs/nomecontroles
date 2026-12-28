@@ -47,9 +47,18 @@ export const SPEED_CONTROLS_SOURCE_KEY = "dgt_radars_v1";
 
 /** Format kilometre text in a control name from the numeric source fields when available. */
 export function formatSpeedControlDisplayName(control: SpeedControl): string {
+  const name = control.name ?? "";
+  const formatNumber = (point: number | null | undefined) => formatKilometerPoint(point)?.replace(/^km\s+/, "") ?? null;
+  if (control.kind === "section" && control.kilometerPoint != null && control.kilometerPointEnd != null) {
+    const start = formatNumber(control.kilometerPoint);
+    const end = formatNumber(control.kilometerPointEnd);
+    if (start && end) {
+      return name.replace(/\bkm\s*-?\d+(?:[.,]\d+)?(\s*[–—-]\s*)-?\d+(?:[.,]\d+)?/i, (_match, separator) => `km ${start}${separator}${end}`);
+    }
+  }
   const points = [control.kilometerPoint, control.kilometerPointEnd];
   let index = 0;
-  return (control.name ?? "").replace(/\bkm\s*(-?\d+(?:[.,]\d+)?)/gi, (match) => {
+  return name.replace(/\bkm\s*(-?\d+(?:[.,]\d+)?)/gi, (match) => {
     const point = points[index];
     index += 1;
     return formatKilometerPoint(point) ?? formatKilometerText(match);

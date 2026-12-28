@@ -35,6 +35,15 @@ describe("normalizeLiveSpeedControl", () => {
     const control = normalizeLiveSpeedControl(fixed("c1", { name: "A-2 · km 272,9", kilometerPoint: 272.95 }));
     expect(control.name).toBe("A-2 · km 273,0");
   });
+
+  it("uses both numeric endpoints as the rounding source in section names", () => {
+    const control = normalizeLiveSpeedControl(section("s1", {
+      name: "A-397 · tramo km 28,0–30,1",
+      kilometerPoint: 28.02,
+      kilometerPointEnd: 30.04,
+    }));
+    expect(control.name).toBe("A-397 · tramo km 28,0–30,0");
+  });
 });
 
 describe("detectPossibleSpeedControlDuplicates", () => {
