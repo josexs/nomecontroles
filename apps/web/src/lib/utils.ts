@@ -6,6 +6,12 @@ export function filterValuesEqual(a: string | null | undefined, b: string | null
   return canonicalRoadLabel((a ?? "").trim()).toLocaleLowerCase("es") === canonicalRoadLabel((b ?? "").trim()).toLocaleLowerCase("es");
 }
 
+/** Canonical option matching a possibly differently cased or spaced filter value. */
+export function matchingFilterOption(options: string[], value: string | null | undefined): string {
+  if (!value) return "";
+  return options.find((option) => filterValuesEqual(option, value)) ?? value;
+}
+
 function canonicalRoadLabel(value: string): string {
   const compact = value.trim().replace(/\s+/g, "");
   return /^[a-z]{1,3}-?\d+[a-z]?$/i.test(compact) ? compact.toLocaleUpperCase("es") : value.trim();

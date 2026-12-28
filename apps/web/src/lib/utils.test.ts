@@ -12,6 +12,7 @@ import {
   formatSourceName,
   humanizeIncidentDescription,
   filterValuesEqual,
+  matchingFilterOption,
 } from "./utils";
 
 describe("safeDecodePathParam", () => {
@@ -118,6 +119,12 @@ describe("filterValuesEqual", () => {
     expect(filterValuesEqual("N 340", "N340")).toBe(true);
     expect(filterValuesEqual("ma 20", "MA20")).toBe(true);
     expect(filterValuesEqual("N 340", "N341")).toBe(false);
+  });
+
+  it("maps a saved filter variant back to the canonical selector option", () => {
+    expect(matchingFilterOption(["A-6", "N340"], "n 340")).toBe("N340");
+    expect(matchingFilterOption(["Madrid", "Segovia"], "segovia")).toBe("Segovia");
+    expect(matchingFilterOption(["A-6"], "missing")).toBe("missing");
   });
 });
 

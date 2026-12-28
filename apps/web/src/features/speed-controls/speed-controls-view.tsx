@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Filter, Gauge, MapPin, AlertTriangle, ChevronRight, Info, ShieldCheck, Route, Clock } from "lucide-react";
 import { EmptyState } from "@/components/ui/panel";
 import { FreshnessLabel } from "@/components/ui/status";
-import { cn, filterValuesEqual, formatCameraDirection, formatKilometerPoint, formatKilometerText, formatSpeedLimit, uniqueFilterOptions } from "@/lib/utils";
+import { cn, filterValuesEqual, formatCameraDirection, formatKilometerPoint, formatKilometerText, formatSpeedLimit, matchingFilterOption, uniqueFilterOptions } from "@/lib/utils";
 import { formatSpeedControlKind, getRadarsSource, describeRadarsFreshness, buildSpeedControlsHref } from "@/lib/speed-controls";
 import { speedControlMatchesId } from "@/lib/traffic-dedupe";
 import { describeSourceFreshness, formatFreshnessDate } from "@/lib/freshness";
@@ -67,6 +67,8 @@ export function SpeedControlsView({ query, road, province, kind, selectedId, vis
   const lastCorrect = formatFreshnessDate(primarySource?.lastSuccessAt);
   const roads = uniqueFilterOptions(controls.map((c) => c.road), "road");
   const provinces = uniqueFilterOptions(controls.map((c) => c.province));
+  const selectedRoad = matchingFilterOption(roads, road);
+  const selectedProvince = matchingFilterOption(provinces, province);
 
   const filtered = controls.filter((control) => {
     if (!matchesQuery(control, query)) return false;
@@ -85,7 +87,7 @@ export function SpeedControlsView({ query, road, province, kind, selectedId, vis
   const visible = filtered.slice(0, listLimit);
 
   const buildHref = (overrides: Record<string, string | undefined>) =>
-    buildSpeedControlsHref({ q: query, road, province, kind, selectedId, mostrar: String(listLimit) }, overrides);
+    buildSpeedControlsHref({ q: query, road: selectedRoad, province: selectedProvince, kind, selectedId, mostrar: String(listLimit) }, overrides);
 
   return (
     <div className="mx-auto max-w-[1600px] space-y-6 px-4 py-5 sm:px-6 sm:py-6">
@@ -224,14 +226,14 @@ export function SpeedControlsView({ query, road, province, kind, selectedId, vis
                 <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-1">
                   <label className="block">
                     <span className="mb-1.5 block text-sm text-text-secondary">Carretera</span>
-                    <select name="carretera" defaultValue={road} className="h-10 w-full rounded-xl border border-white/[0.08] bg-black/20 px-3 text-sm text-text-primary focus:border-brand/50 focus:outline-none">
+                    <select name="carretera" defaultValue={selectedRoad} className="h-10 w-full rounded-xl border border-white/[0.08] bg-black/20 px-3 text-sm text-text-primary focus:border-brand/50 focus:outline-none">
                       <option value="">Todas las carreteras</option>
                       {roads.map((r) => <option key={r} value={r}>{r}</option>)}
                     </select>
                   </label>
                   <label className="block">
                     <span className="mb-1.5 block text-sm text-text-secondary">Provincia</span>
-                    <select name="provincia" defaultValue={province} className="h-10 w-full rounded-xl border border-white/[0.08] bg-black/20 px-3 text-sm text-text-primary focus:border-brand/50 focus:outline-none">
+                    <select name="provincia" defaultValue={selectedProvince} className="h-10 w-full rounded-xl border border-white/[0.08] bg-black/20 px-3 text-sm text-text-primary focus:border-brand/50 focus:outline-none">
                       <option value="">Todas las provincias</option>
                       {provinces.map((p) => <option key={p} value={p}>{p}</option>)}
                     </select>
