@@ -151,6 +151,17 @@ describe("GET /api/geocode", () => {
     expect(body.data.map((place: { name: string }) => place.name)).toEqual(["Barranquillo de Valencia"]);
   });
 
+  it("keeps distinct distant destinations that only share the visible label", async () => {
+    const first = feature("La Vega", [-15.62, 28.05], { osm_id: 10 });
+    const second = feature("La Vega", [-15.42, 28.05], { osm_id: 11 });
+    mockPhotonByBox([], [first, second]);
+
+    const response = await GET(new Request("https://nomecontroles.test/api/geocode?q=La%20Vega&limit=5"));
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(body.data).toHaveLength(2);
+  });
+
   it("serves a repeated query from cache without calling Photon again inside the TTL", async () => {
     mockPhotonByBox([feature("Móstoles", [-3.86, 40.32], { osm_id: 1 })]);
     const url = "https://nomecontroles.test/api/geocode?q=cache-mostoles&limit=5";

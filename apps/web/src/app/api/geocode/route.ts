@@ -65,6 +65,18 @@ function placePresentationKey(place: NonNullable<ReturnType<typeof toPlace>>): s
   return [place.kind, place.name, place.detail].map((part) => normalizeCountryText(part)).join("|");
 }
 
+function distanceMeters(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
+  const earthRadiusM = 6_371_000;
+  const dLat = (b.lat - a.lat) * Math.PI / 180;
+  const dLon = (b.lon - a.lon) * Math.PI / 180;
+  const lat1 = a.lat * Math.PI / 180;
+  const lat2 = b.lat * Math.PI / 180;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
+  return 2 * earthRadiusM * Math.asin(Math.sqrt(h));
+}
+
+const SAME_PRESENTATION_RADIUS_M = 1500;
+
 function isSpainFeature(feature: unknown): boolean {
   const props = (feature as PhotonFeature).properties;
   if (!props) return false;
@@ -181,14 +193,16 @@ export async function GET(request: Request): Promise<NextResponse> {
     return Array.from(places.values());
   });
   const places = new Map<string, NonNullable<ReturnType<typeof toPlace>>>();
-  const presentationKeys = new Set<string>();
+  const presentedPlaces = new Map<string, Array<NonNullable<ReturnType<typeof toPlace>>>>();
   for (let index = 0; places.size < limit && index < limit; index += 1) {
     for (const zonePlaces of placesByZone) {
       const place = zonePlaces[index];
       if (!place || places.has(place.id)) continue;
       const presentationKey = placePresentationKey(place);
-      if (presentationKeys.has(presentationKey)) continue;
-      presentationKeys.add(presentationKey);
+      const representatives = presentedPlaces.get(presentationKey) ?? [];
+      if (representatives.some((other) => distanceMeters(place, other) <= SAME_PRESENTATION_RADIUS_M)) continue;
+      representatives.push(place);
+      presentedPlaces.set(presentationKey, representatives);
       places.set(place.id, place);
     }
   }
