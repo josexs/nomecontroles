@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Filter, Gauge, MapPin, AlertTriangle, ChevronRight, Info, ShieldCheck, Route, Clock } from "lucide-react";
 import { EmptyState } from "@/components/ui/panel";
 import { FreshnessLabel } from "@/components/ui/status";
-import { cn, formatCameraDirection, formatKilometerPoint, formatKilometerText, formatSpeedLimit } from "@/lib/utils";
+import { cn, filterValuesEqual, formatCameraDirection, formatKilometerPoint, formatKilometerText, formatSpeedLimit, uniqueFilterOptions } from "@/lib/utils";
 import { formatSpeedControlKind, getRadarsSource, describeRadarsFreshness, buildSpeedControlsHref } from "@/lib/speed-controls";
 import { speedControlMatchesId } from "@/lib/traffic-dedupe";
 import { describeSourceFreshness, formatFreshnessDate } from "@/lib/freshness";
@@ -65,13 +65,13 @@ export function SpeedControlsView({ query, road, province, kind, selectedId, vis
   const radarsFreshness = describeRadarsFreshness(primarySource);
   const sourceFreshness = describeSourceFreshness(primarySource?.freshness);
   const lastCorrect = formatFreshnessDate(primarySource?.lastSuccessAt);
-  const roads = Array.from(new Set(controls.map((c) => c.road))).sort();
-  const provinces = Array.from(new Set(controls.map((c) => c.province).filter((p): p is string => !!p))).sort((a, b) => a.localeCompare(b, "es"));
+  const roads = uniqueFilterOptions(controls.map((c) => c.road), "road");
+  const provinces = uniqueFilterOptions(controls.map((c) => c.province));
 
   const filtered = controls.filter((control) => {
     if (!matchesQuery(control, query)) return false;
-    if (road && control.road !== road) return false;
-    if (province && control.province !== province) return false;
+    if (road && !filterValuesEqual(control.road, road)) return false;
+    if (province && !filterValuesEqual(control.province, province)) return false;
     if (kind && control.kind !== kind) return false;
     return true;
   });

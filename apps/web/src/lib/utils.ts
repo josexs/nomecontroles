@@ -3,7 +3,7 @@ export function cn(...values: Array<string | false | null | undefined>): string 
 }
 
 export function filterValuesEqual(a: string | null | undefined, b: string | null | undefined): boolean {
-  return (a ?? "").trim().toLocaleLowerCase("es") === (b ?? "").trim().toLocaleLowerCase("es");
+  return canonicalRoadLabel((a ?? "").trim()).toLocaleLowerCase("es") === canonicalRoadLabel((b ?? "").trim()).toLocaleLowerCase("es");
 }
 
 function canonicalRoadLabel(value: string): string {

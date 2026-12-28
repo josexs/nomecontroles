@@ -11,6 +11,7 @@ import {
   formatSpeedLimit,
   formatSourceName,
   humanizeIncidentDescription,
+  filterValuesEqual,
 } from "./utils";
 
 describe("safeDecodePathParam", () => {
@@ -109,6 +110,14 @@ describe("formatDgtCause / humanizeIncidentDescription", () => {
     const out = humanizeIncidentDescription("Incidencia por vehicleObstruction en calzada");
     expect(out).not.toContain("vehicleObstruction");
     expect(out).toContain("Obstáculo por vehículo");
+  });
+});
+
+describe("filterValuesEqual", () => {
+  it("matches canonical road identifiers when the published code contains spaces", () => {
+    expect(filterValuesEqual("N 340", "N340")).toBe(true);
+    expect(filterValuesEqual("ma 20", "MA20")).toBe(true);
+    expect(filterValuesEqual("N 340", "N341")).toBe(false);
   });
 });
 
