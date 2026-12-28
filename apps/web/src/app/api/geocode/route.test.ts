@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET } from "./route";
+import { resetGeocodeStateForTests } from "./state";
 
 const originalFetch = global.fetch;
 const originalUrl = process.env.ROUTING_PHOTON_URL;
@@ -11,35 +12,51 @@ function photonResponse(features: unknown[], status = 200): Response {
   });
 }
 
+function feature(name: string, coordinates: [number, number], overrides: Record<string, unknown> = {}) {
+  return {
+    properties: {
+      osm_type: "R",
+      osm_id: overrides.osm_id ?? name.length * 1000 + coordinates[0] * 10,
+      osm_key: "place",
+      osm_value: "city",
+      name,
+      city: name,
+      state: overrides.state ?? "España",
+      country: "España",
+      countrycode: "ES",
+      ...overrides,
+    },
+    geometry: { coordinates },
+  };
+}
+
+function mockPhotonByBox(peninsula: unknown[], canarias: unknown[] = []) {
+  global.fetch = vi.fn().mockImplementation((input: unknown) => {
+    const url = new URL(String(input));
+    return Promise.resolve(photonResponse(url.searchParams.get("bbox")?.startsWith("-9.5") ? peninsula : canarias));
+  }) as unknown as typeof fetch;
+}
+
 beforeEach(() => {
   process.env.ROUTING_PHOTON_URL = "https://photon.test";
+  resetGeocodeStateForTests();
 });
 
 afterEach(() => {
   global.fetch = originalFetch;
   process.env.ROUTING_PHOTON_URL = originalUrl;
+  resetGeocodeStateForTests();
   vi.restoreAllMocks();
 });
 
 describe("GET /api/geocode", () => {
   it("returns selectable suggestions for an arbitrary Spanish locality", async () => {
-    const feature = {
-      properties: {
-        osm_type: "R",
-        osm_id: 340288,
-        osm_key: "place",
-        osm_value: "city",
-        name: "Móstoles",
-        city: "Móstoles",
-        state: "Comunidad de Madrid",
-        country: "España",
-      },
-      geometry: { coordinates: [-3.8649214, 40.3238525] },
-    };
-    global.fetch = vi.fn().mockImplementation((input: unknown) => {
-      const url = new URL(String(input));
-      return Promise.resolve(photonResponse(url.searchParams.get("bbox")?.startsWith("-9.5") ? [feature] : []));
-    }) as unknown as typeof fetch;
+    const mostoles = feature("Móstoles", [-3.8649214, 40.3238525], {
+      osm_type: "R",
+      osm_id: 340288,
+      state: "Comunidad de Madrid",
+    });
+    mockPhotonByBox([mostoles]);
 
     const response = await GET(new Request("https://nomecontroles.test/api/geocode?q=M%C3%B3stoles&limit=5"));
     const body = await response.json();
@@ -54,19 +71,17 @@ describe("GET /api/geocode", () => {
       source: { name: "Photon (Komoot) geocoder", kind: "demo", url: "https://photon.komoot.io/" },
     }]);
     expect(body.meta.coverage).toBe("complete");
+    expect(response.headers.get("x-geocode-cache")).toBe("miss");
     expect(global.fetch).toHaveBeenCalledTimes(2);
   });
 
   it("keeps suggestions from a surviving region and reports partial coverage", async () => {
-    const feature = {
-      properties: { osm_type: "R", osm_id: 1, osm_key: "place", osm_value: "town", name: "Móstoles" },
-      geometry: { coordinates: [-3.86, 40.32] },
-    };
+    const mostoles = feature("Móstoles", [-3.86, 40.32], { osm_id: 1, osm_value: "town" });
     global.fetch = vi.fn().mockImplementation((input: unknown) => {
       const url = new URL(String(input));
       return Promise.resolve(url.searchParams.get("bbox")?.startsWith("-18.5")
         ? photonResponse([], 503)
-        : photonResponse([feature]));
+        : photonResponse([mostoles]));
     }) as unknown as typeof fetch;
 
     const response = await GET(new Request("https://nomecontroles.test/api/geocode?q=M%C3%B3stoles"));
@@ -74,6 +89,56 @@ describe("GET /api/geocode", () => {
     expect(response.status).toBe(200);
     expect(body.data[0].name).toBe("Móstoles");
     expect(body.meta).toEqual({ coverage: "partial", failedZones: ["canarias"] });
+  });
+
+  it("filters out Portuguese border localities instead of presenting them as Spanish", async () => {
+    mockPhotonByBox([
+      feature("Valença", [-8.645, 42.03], { country: "Portugal", countrycode: "PT", state: "Viana do Castelo" }),
+    ]);
+
+    const response = await GET(new Request("https://nomecontroles.test/api/geocode?q=Valen%C3%A7a"));
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(body.data).toEqual([]);
+  });
+
+  it("interleaves Canary results before applying the response limit", async () => {
+    mockPhotonByBox(
+      [feature("Madrid", [-3.7, 40.4], { osm_id: 1 }), feature("Alcalá de Henares", [-3.36, 40.48], { osm_id: 2 })],
+      [feature("Las Palmas de Gran Canaria", [-15.43, 28.12], { osm_id: 3 })],
+    );
+
+    const response = await GET(new Request("https://nomecontroles.test/api/geocode?q=a&limit=2"));
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(body.data.map((place: { name: string }) => place.name)).toEqual(["Madrid", "Las Palmas de Gran Canaria"]);
+  });
+
+  it("serves a repeated query from cache without calling Photon again inside the TTL", async () => {
+    mockPhotonByBox([feature("Móstoles", [-3.86, 40.32], { osm_id: 1 })]);
+    const url = "https://nomecontroles.test/api/geocode?q=cache-mostoles&limit=5";
+
+    const first = await GET(new Request(url));
+    const second = await GET(new Request(url));
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    expect(first.headers.get("x-geocode-cache")).toBe("miss");
+    expect(second.headers.get("x-geocode-cache")).toBe("hit");
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("applies a light per-IP rate limit without blocking normal autocomplete use", async () => {
+    mockPhotonByBox([feature("Móstoles", [-3.86, 40.32], { osm_id: 1 })]);
+    const url = "https://nomecontroles.test/api/geocode?q=rate-limit&limit=5";
+    const init = { headers: { "x-forwarded-for": "203.0.113.10" } };
+
+    for (let index = 0; index < 30; index += 1) {
+      const response = await GET(new Request(url, init));
+      expect(response.status).toBe(200);
+    }
+    const limited = await GET(new Request(url, init));
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get("Retry-After")).toBeTruthy();
   });
 
   it("returns a clear unavailable response when both provider regions fail", async () => {

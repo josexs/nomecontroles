@@ -87,7 +87,8 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
       : activeZoneDef?.kind === "conjunto"
         ? "Conjunto (puertos y accesos)"
         : null;
-  const { isFavorite, toggleFavorite } = useCameraFavorites();
+  const { isFavorite, toggleFavorite, hasLoaded: favoritesLoaded } = useCameraFavorites();
+  const favoritesLoading = favoritesOnly && !favoritesLoaded;
 
   const filtered = useMemo(() => cameras.filter((camera) => {
     if (!matchesQuery(camera, query)) return false;
@@ -95,9 +96,9 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
     if (province && !filterValuesEqual(camera.province, province)) return false;
     if (status && camera.status !== status) return false;
     if (activeZone && !cameraBelongsToZone((camera as { sourceId?: string }).sourceId, activeZone)) return false;
-    if (favoritesOnly && !isFavorite(camera)) return false;
+    if (favoritesOnly && (!favoritesLoaded || !isFavorite(camera))) return false;
     return true;
-  }), [cameras, query, road, province, status, activeZone, favoritesOnly, isFavorite]);
+  }), [cameras, query, road, province, status, activeZone, favoritesOnly, favoritesLoaded, isFavorite]);
 
   const selected = cameras.find((c) => c.id === selectedId) ?? filtered[0] ?? cameras[0];
   const isMosaic = view === "mosaic";
@@ -325,7 +326,7 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
             </div>
             <div className="rounded-2xl border border-white/[0.08] bg-black/20 p-4 backdrop-blur-sm">
               <p className="text-[10px] uppercase tracking-[0.16em] text-text-secondary">En vista</p>
-              <p className="mt-2 font-display text-3xl font-semibold tracking-tight text-information">{isDemo ? "—" : filtered.length}</p>
+              <p className="mt-2 font-display text-3xl font-semibold tracking-tight text-information">{isDemo || favoritesLoading ? "—" : filtered.length}</p>
               <p className="mt-1 text-[11px] text-text-secondary">{hasFilters ? "Con filtros aplicados" : "Resultado actual"}</p>
             </div>
             <div className="rounded-2xl border border-white/[0.08] bg-black/20 p-4 backdrop-blur-sm">
@@ -393,7 +394,7 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
               <p className="mt-1 text-sm text-text-secondary">Busca por carretera, provincia o nombre.</p>
             </div>
             <div className="p-5">
-              <form action="/camaras" method="get" className="space-y-4">
+              <form key={[query, road, province, status, activeZone, favoritesOnly ? "1" : "", view, selectedId].join("|")} action="/camaras" method="get" className="space-y-4">
                 {view && <input type="hidden" name="vista" value={view} />}
                 {selectedId && <input type="hidden" name="camara" value={selectedId} />}
                 <div>
@@ -466,10 +467,15 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
             <div className="border-b border-white/[0.06] px-5 py-4">
               <h2 className="font-display text-base font-semibold text-text-primary">Resultados</h2>
               <p className="mt-1 text-sm text-text-secondary">
-                {isDemo ? `${filtered.length} cámara${filtered.length === 1 ? "" : "s"} en la vista actual.` : `${filtered.length} en vista · ${total} en catálogo.`}
+                {favoritesLoading ? "Cargando favoritas guardadas en este navegador…" : isDemo ? `${filtered.length} cámara${filtered.length === 1 ? "" : "s"} en la vista actual.` : `${filtered.length} en vista · ${total} en catálogo.`}
               </p>
             </div>
-            {filtered.length === 0 ? (
+            {favoritesLoading ? (
+              <EmptyState
+                title="Cargando favoritas"
+                description="Comprobando las cámaras guardadas en este navegador."
+              />
+            ) : filtered.length === 0 ? (
               <EmptyState
                 title={isDemo ? "Cámaras no disponibles" : hasFilters ? "No hay cámaras con esos filtros" : "No hay cámaras para mostrar"}
                 description={isDemo ? "La fuente oficial no está disponible ahora mismo. No se muestran datos inventados." : hasFilters ? "Prueba a ampliar la búsqueda o limpia los filtros." : "No hay cámaras en el catálogo cargado en este momento."}
@@ -505,7 +511,8 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
                         <button
                           type="button"
                           onClick={() => toggleFavorite(camera)}
-                          className={cn("absolute right-3 top-3 inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors", fav ? "border-brand/30 bg-brand/10 text-brand" : "border-white/[0.08] bg-black/10 text-text-secondary hover:text-text-primary")}
+                          disabled={!favoritesLoaded}
+                          className={cn("absolute right-3 top-3 inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors disabled:cursor-not-allowed disabled:opacity-50", fav ? "border-brand/30 bg-brand/10 text-brand" : "border-white/[0.08] bg-black/10 text-text-secondary hover:text-text-primary")}
                           aria-label={fav ? `Quitar ${camera.name} de favoritas` : `Guardar ${camera.name} en favoritas`}
                           aria-pressed={fav}
                           title={fav ? "Quitar de favoritas" : "Guardar en favoritas"}
@@ -559,7 +566,8 @@ export function CamerasView({ query, road, province = "", status, zone = "", fav
                   <button
                     type="button"
                     onClick={() => toggleFavorite(selected)}
-                    className={cn("inline-flex h-9 items-center gap-2 rounded-xl border px-3 text-xs font-medium transition-colors", isFavorite(selected) ? "border-brand/30 bg-brand/10 text-brand" : "border-white/[0.10] bg-white/[0.03] text-text-secondary hover:bg-white/[0.06] hover:text-text-primary")}
+                    disabled={!favoritesLoaded}
+                    className={cn("inline-flex h-9 items-center gap-2 rounded-xl border px-3 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50", isFavorite(selected) ? "border-brand/30 bg-brand/10 text-brand" : "border-white/[0.10] bg-white/[0.03] text-text-secondary hover:bg-white/[0.06] hover:text-text-primary")}
                     aria-label={isFavorite(selected) ? `Quitar ${selected.name} de favoritas` : `Guardar ${selected.name} en favoritas`}
                     aria-pressed={isFavorite(selected)}
                     title={isFavorite(selected) ? "Quitar de favoritas" : "Guardar en favoritas"}

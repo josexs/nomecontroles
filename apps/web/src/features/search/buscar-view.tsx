@@ -301,7 +301,7 @@ export function BuscarView({ initialQuery }: { initialQuery: string }) {
               <p className="text-xs text-text-secondary" role="status">
                 {totalHits === 0
                   ? `Sin resultados para «${q}». Prueba con una carretera (A-6), una provincia o una palabra del título.`
-                  : `Mostrando ${totalHits} resultado${totalHits === 1 ? "" : "s"} en esta vista${totalFound > totalHits ? ` (de ${totalFound} encontrados en total)` : ""} para «${q}»${searching ? " (actualizando…)" : ""}. Los totales por categoría se indican en cada bloque.`}
+                  : `Mostrando ${totalHits} resultado${totalHits === 1 ? "" : "s"} en esta vista${totalFound > totalHits ? ` (de ${totalFound} encontrados en total)` : ""} para «${q}»${searching ? " (actualizando…)" : ""}. Los totales por categoría se indican en cada bloque; los registros indistinguibles de la fuente se agrupan al mostrarlos.`}
               </p>
 
               {results.incidents.mode === "live" && (

@@ -379,7 +379,7 @@ export function SpeedControlsView({ query, road, province, kind, selectedId, vis
       </div>
 
       <p className="pb-2 text-center text-xs text-text-secondary">
-        Localizaciones publicadas oficialmente por la DGT (radares fijos y tramos de velocidad media). No incluyen otros dispositivos ni controles operativos no publicados. Sigue siempre la señalización oficial.
+        Localizaciones publicadas oficialmente por la DGT (radares fijos y tramos de velocidad media). Los registros indistinguibles se muestran agrupados. No incluyen otros dispositivos ni controles operativos no publicados. Sigue siempre la señalización oficial.
       </p>
     </div>
   );
