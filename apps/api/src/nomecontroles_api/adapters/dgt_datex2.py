@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 import httpx
 from defusedxml import ElementTree as ET
 
-from nomecontroles_api.domain.models import Incident, SourceRef
+from nomecontroles_api.domain.models import Incident, KNOWN_INCIDENT_SUBTYPES, SourceRef
 
 logger = logging.getLogger(__name__)
 
@@ -108,6 +108,157 @@ def _map_status(validity_status: Optional[str]) -> str:
     if v in {"definedbyvaliditytimespec"}:
         return "active"
     return "unknown"
+
+
+# --- HU-011: deterministic subtype normalization (DGT DATEX2 v3.7) ---
+# Catalog is imported from domain.models (single source of truth, P3-1).
+
+_ROAD_CLOSURE_MGMT = {"roadclosed", "carriagewayclosures"}
+_LANE_CLOSURE_MGMT = {"laneclosures"}
+_ALTERNATING_MGMT = {"singlealternatelinetraffic"}
+_LANE_RESTRICTION_MGMT = {
+    "narrowlanes",
+    "lanesdeviated",
+    "donotusespecifiedlanesorcarriageways",
+    "useofspecifiedlanesorcarriagewaysallowed",
+}
+_TRAFFIC_RESTRICTION_MGMT = {"weightrestrictioninoperation", "intermittentshorttermclosures"}
+# Only values explicitly validated by HU-011 Fase 2 evidence.
+_SPEED_RESTRICTION_MGMT = {"speedrestrictioninoperation"}
+_ROADWORKS_MAINTENANCE_TYPES = {"roadworks"}
+
+_WEATHER_ENV_TYPES = {"snowfall", "frost", "fog", "rain", "strongwinds", "hail", "ice", "blackice", "crosswinds"}
+_OBSTRUCTION_DETAILED_KEYS = {
+    "obstructiontype",
+    "vehicleobstructiontype",
+    "infrastructuredamagetype",
+    "environmentalobstructiontype",
+}
+_ACCIDENT_DETAILED_KEYS = {"accidenttype"}
+
+
+def _norm_token(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    v = value.strip()
+    return v.lower() if v else None
+
+
+def _collect_management_types(record: ET.Element) -> tuple[Optional[str], Optional[str]]:
+    """Return (roadOrCarriagewayOrLaneManagementType, speedManagementType) raw values.
+
+    Uses the first non-empty match for each. Values are preserved as-is in raw;
+    normalization compares case-insensitively.
+    """
+    road_lane = None
+    for el in record.findall(".//sit:roadOrCarriagewayOrLaneManagementType", NS):
+        if el.text and el.text.strip():
+            road_lane = el.text.strip()
+            break
+    speed = None
+    for el in record.findall(".//sit:speedManagementType", NS):
+        if el.text and el.text.strip():
+            speed = el.text.strip()
+            break
+    return road_lane, speed
+
+
+def _detailed_values_lower(detailed: dict[str, Optional[str]]) -> dict[str, str]:
+    return {
+        k.lower(): (v.strip().lower())
+        for k, v in detailed.items()
+        if isinstance(v, str) and v.strip()
+    }
+
+
+def normalize_incident_subtype(
+    *,
+    record_type: Optional[str],
+    cause_type: Optional[str],
+    detailed_cause: dict[str, Optional[str]],
+    road_or_carriageway_or_lane_management_type: Optional[str],
+    speed_management_type: Optional[str],
+) -> Optional[str]:
+    """Deterministic DGT DATEX2 subtype (HU-011).
+
+    Precedence follows validated Fase 2 matrix:
+    explicit traffic-impact management wins over underlying cause, then
+    explicit cause/evidence. Returns None when evidence is insufficient or
+    ambiguous. Never returns "unknown".
+    """
+    rt = _norm_token(record_type) or ""
+    ct = _norm_token(cause_type) or ""
+    mgmt = _norm_token(road_or_carriageway_or_lane_management_type)
+    speed = _norm_token(speed_management_type)
+    detailed = _detailed_values_lower(detailed_cause or {})
+    detailed_vals = set(detailed.values())
+    detailed_keys = set(detailed.keys())
+
+    # 1. Explicit road/carriageway closure.
+    if mgmt in _ROAD_CLOSURE_MGMT:
+        return "road_closure"
+    # 2. Explicit lane closure.
+    if mgmt in _LANE_CLOSURE_MGMT:
+        return "lane_closure"
+    # 3. Explicit alternating traffic.
+    if mgmt in _ALTERNATING_MGMT:
+        return "alternating_traffic"
+    # 4. Explicit lane restriction/management (no closure).
+    if mgmt in _LANE_RESTRICTION_MGMT:
+        return "lane_restriction"
+    # 5. Explicit speed restriction.
+    # Only explicitly recognized/validated speedManagementType values classify.
+    # "other", unknown, or absent values are not evidence of a speed restriction.
+    if speed in _SPEED_RESTRICTION_MGMT:
+        return "speed_restriction"
+    # 6. Explicit generic traffic restriction.
+    if mgmt in _TRAFFIC_RESTRICTION_MGMT:
+        return "traffic_restriction"
+
+    # 7. Roadworks / maintenance (specific evidence only).
+    # Do NOT classify from causeType=roadMaintenance alone; require explicit
+    # validated maintenance-detail evidence or roadworks layout management.
+    road_maintenance_detail = detailed.get("roadmaintenancetype")
+    roadworks_evidence = (
+        mgmt == "newroadworkslayout"
+        or (road_maintenance_detail in _ROADWORKS_MAINTENANCE_TYPES)
+    )
+    if roadworks_evidence:
+        return "roadworks"
+
+    # 8. Accident.
+    if ct == "accident" or "accidenttype" in detailed_keys or "accident" in detailed_vals:
+        return "accident"
+
+    # 9. Congestion / abnormal traffic.
+    if ct == "abnormaltraffic" or "abnormaltraffictype" in detailed_keys or rt == "sit:abnormaltraffic":
+        # abnormalTrafficType=slowTraffic observed; treat explicit abnormal traffic as congestion.
+        return "congestion"
+
+    # 10. Obstruction / physical impediment.
+    obstruction_cause = ct in {
+        "obstruction",
+        "vehicleobstruction",
+        "infrastructuredamageobstruction",
+        "environmentalobstruction",
+    }
+    obstruction_detail = bool(detailed_keys & _OBSTRUCTION_DETAILED_KEYS)
+    if obstruction_cause or obstruction_detail or rt in {"sit:generalobstruction", "sit:vehicleobstruction"}:
+        # environmentalObstruction can be flooding/rockfalls/forestFire: map to obstruction in V1.
+        return "obstruction"
+
+    # 11. Weather / poor environment.
+    weather_detail = detailed.get("poorenvironmenttype")
+    if (
+        ct == "poorenvironment"
+        or rt in {"sit:poorenvironmentconditions", "sit:winterdrivingmanagement"}
+        or weather_detail in _WEATHER_ENV_TYPES
+        or "poorenvironmenttype" in detailed_keys
+    ):
+        return "weather"
+
+    # 12. No sufficient evidence / ambiguous.
+    return None
 
 
 def _category_from_cause(cause_type: Optional[str], detailed: dict[str, Optional[str]], record_type: str) -> str:
@@ -405,6 +556,14 @@ class DGTDatex2IncidentAdapter:
         cause_type = _txt(cause_el, "sit:causeType") if cause_el is not None else None
         detailed = _extract_detailed_cause(cause_el)
         category = _category_from_cause(cause_type, detailed, record_type)
+        mgmt_type, speed_mgmt_type = _collect_management_types(record)
+        subtype = normalize_incident_subtype(
+            record_type=record_type,
+            cause_type=cause_type,
+            detailed_cause=detailed,
+            road_or_carriageway_or_lane_management_type=mgmt_type,
+            speed_management_type=speed_mgmt_type,
+        )
 
         loc = _extract_location(record)
         road = _normalize_road(loc.get("road"))
@@ -449,6 +608,7 @@ class DGTDatex2IncidentAdapter:
             severity=severity,  # unknown unless explicit in source
             status=status,
             category=category,
+            subtype=subtype,
             reportedAt=creation_time or start_time,
             updatedAt=version_time or creation_time or publication_time or observed_at,
             startAt=start_time,
@@ -467,6 +627,8 @@ class DGTDatex2IncidentAdapter:
                 "validityStatus": validity_status,
                 "causeType": cause_type,
                 "detailedCause": detailed,
+                "managementTypeRaw": mgmt_type,
+                "speedManagementTypeRaw": speed_mgmt_type,
                 "publicationTime": publication_time.isoformat() if publication_time else None,
             },
         )

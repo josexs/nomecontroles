@@ -173,3 +173,317 @@ def test_unexpected_root_tag_is_logged_sanitized(caplog):
         message = rec.getMessage()
         assert "SECRET" not in message
         assert rec.exc_info is None
+
+
+# --- HU-011: subtype normalization ---
+
+def test_normalize_incident_subtype_v1_cases():
+    from nomecontroles_api.adapters.dgt_datex2 import normalize_incident_subtype
+
+    # 1 road closure
+    assert normalize_incident_subtype(
+        record_type='sit:RoadOrCarriagewayOrLaneManagement', cause_type='roadMaintenance',
+        detailed_cause={'roadMaintenanceType': 'roadworks'},
+        road_or_carriageway_or_lane_management_type='roadClosed', speed_management_type=None,
+    ) == 'road_closure'
+    assert normalize_incident_subtype(
+        record_type='sit:RoadOrCarriagewayOrLaneManagement', cause_type='environmentalObstruction',
+        detailed_cause={'environmentalObstructionType': 'rockfalls'},
+        road_or_carriageway_or_lane_management_type='carriagewayClosures', speed_management_type=None,
+    ) == 'road_closure'
+
+    # 2 lane closure
+    assert normalize_incident_subtype(
+        record_type='sit:RoadOrCarriagewayOrLaneManagement', cause_type='vehicleObstruction',
+        detailed_cause={'vehicleObstructionType': 'vehicleStuck'},
+        road_or_carriageway_or_lane_management_type='laneClosures', speed_management_type=None,
+    ) == 'lane_closure'
+
+    # 3 alternating traffic
+    assert normalize_incident_subtype(
+        record_type='sit:RoadOrCarriagewayOrLaneManagement', cause_type='roadMaintenance',
+        detailed_cause={'roadMaintenanceType': 'roadworks'},
+        road_or_carriageway_or_lane_management_type='singleAlternateLineTraffic', speed_management_type=None,
+    ) == 'alternating_traffic'
+
+    # 4 lane restriction
+    for mgmt in ['narrowLanes', 'lanesDeviated', 'doNotUseSpecifiedLanesOrCarriageways', 'useOfSpecifiedLanesOrCarriagewaysAllowed']:
+        assert normalize_incident_subtype(
+            record_type='sit:RoadOrCarriagewayOrLaneManagement', cause_type='roadMaintenance',
+            detailed_cause={'roadMaintenanceType': 'roadworks'},
+            road_or_carriageway_or_lane_management_type=mgmt, speed_management_type=None,
+        ) == 'lane_restriction'
+
+    # 5 speed restriction
+    assert normalize_incident_subtype(
+        record_type='sit:SpeedManagement', cause_type='roadMaintenance',
+        detailed_cause={'roadMaintenanceType': 'roadworks'},
+        road_or_carriageway_or_lane_management_type=None, speed_management_type='speedRestrictionInOperation',
+    ) == 'speed_restriction'
+
+    # 6 traffic restriction
+    assert normalize_incident_subtype(
+        record_type='sit:RoadOrCarriagewayOrLaneManagement', cause_type='roadMaintenance',
+        detailed_cause={'roadMaintenanceType': 'roadworks'},
+        road_or_carriageway_or_lane_management_type='weightRestrictionInOperation', speed_management_type=None,
+    ) == 'traffic_restriction'
+    assert normalize_incident_subtype(
+        record_type='sit:RoadOrCarriagewayOrLaneManagement', cause_type='roadMaintenance',
+        detailed_cause={'roadMaintenanceType': 'roadworks'},
+        road_or_carriageway_or_lane_management_type='intermittentShortTermClosures', speed_management_type=None,
+    ) == 'traffic_restriction'
+
+    # 7 roadworks (explicit evidence)
+    assert normalize_incident_subtype(
+        record_type='sit:RoadOrCarriagewayOrLaneManagement', cause_type='roadMaintenance',
+        detailed_cause={'roadMaintenanceType': 'roadworks'},
+        road_or_carriageway_or_lane_management_type='newRoadworksLayout', speed_management_type=None,
+    ) == 'roadworks'
+    assert normalize_incident_subtype(
+        record_type='sit:GeneralObstruction', cause_type='roadMaintenance',
+        detailed_cause={'roadMaintenanceType': 'roadworks'},
+        road_or_carriageway_or_lane_management_type=None, speed_management_type=None,
+    ) == 'roadworks'
+
+    # 8 accident
+    assert normalize_incident_subtype(
+        record_type='sit:GenericSituationRecord', cause_type='accident',
+        detailed_cause={'accidentType': 'accident'},
+        road_or_carriageway_or_lane_management_type=None, speed_management_type=None,
+    ) == 'accident'
+
+    # 9 congestion
+    assert normalize_incident_subtype(
+        record_type='sit:AbnormalTraffic', cause_type='abnormalTraffic',
+        detailed_cause={'abnormalTrafficType': 'slowTraffic'},
+        road_or_carriageway_or_lane_management_type=None, speed_management_type=None,
+    ) == 'congestion'
+
+    # 10 obstruction
+    assert normalize_incident_subtype(
+        record_type='sit:GenericSituationRecord', cause_type='obstruction',
+        detailed_cause={'obstructionType': 'objectOnTheRoad'},
+        road_or_carriageway_or_lane_management_type=None, speed_management_type=None,
+    ) == 'obstruction'
+    assert normalize_incident_subtype(
+        record_type='sit:GenericSituationRecord', cause_type='vehicleObstruction',
+        detailed_cause={'vehicleObstructionType': 'vehicleStuck'},
+        road_or_carriageway_or_lane_management_type=None, speed_management_type=None,
+    ) == 'obstruction'
+    assert normalize_incident_subtype(
+        record_type='sit:NonWeatherRelatedRoadConditions', cause_type='infrastructureDamageObstruction',
+        detailed_cause={'infrastructureDamageType': 'damagedRoadSurface'},
+        road_or_carriageway_or_lane_management_type=None, speed_management_type=None,
+    ) == 'obstruction'
+    assert normalize_incident_subtype(
+        record_type='sit:RoadOrCarriagewayOrLaneManagement', cause_type='environmentalObstruction',
+        detailed_cause={'environmentalObstructionType': 'rockfalls'},
+        road_or_carriageway_or_lane_management_type=None, speed_management_type=None,
+    ) == 'obstruction'
+
+    # 11 weather
+    assert normalize_incident_subtype(
+        record_type='sit:PoorEnvironmentConditions', cause_type='poorEnvironment',
+        detailed_cause={'poorEnvironmentType': 'fog'},
+        road_or_carriageway_or_lane_management_type=None, speed_management_type=None,
+    ) == 'weather'
+    assert normalize_incident_subtype(
+        record_type='sit:WinterDrivingManagement', cause_type='poorEnvironment',
+        detailed_cause={'poorEnvironmentType': 'snowfall'},
+        road_or_carriageway_or_lane_management_type=None, speed_management_type=None,
+    ) == 'weather'
+
+    # 12 null / ambiguous
+    assert normalize_incident_subtype(
+        record_type='sit:RoadOrCarriagewayOrLaneManagement', cause_type='roadOrCarriagewayOrLaneManagement',
+        detailed_cause={'roadOrCarriagewayOrLaneManagementType': 'other'},
+        road_or_carriageway_or_lane_management_type='other', speed_management_type=None,
+    ) is None
+    assert normalize_incident_subtype(
+        record_type='sit:GenericSituationRecord', cause_type=None,
+        detailed_cause={},
+        road_or_carriageway_or_lane_management_type=None, speed_management_type=None,
+    ) is None
+
+
+def test_normalize_subtype_conflict_precedence():
+    from nomecontroles_api.adapters.dgt_datex2 import normalize_incident_subtype
+
+    # closure beats roadworks cause
+    assert normalize_incident_subtype(
+        record_type='sit:RoadOrCarriagewayOrLaneManagement', cause_type='roadMaintenance',
+        detailed_cause={'roadMaintenanceType': 'roadworks'},
+        road_or_carriageway_or_lane_management_type='roadClosed', speed_management_type=None,
+    ) == 'road_closure'
+
+    # speed restriction beats roadMaintenance
+    assert normalize_incident_subtype(
+        record_type='sit:SpeedManagement', cause_type='roadMaintenance',
+        detailed_cause={'roadMaintenanceType': 'roadworks'},
+        road_or_carriageway_or_lane_management_type=None, speed_management_type='speedRestrictionInOperation',
+    ) == 'speed_restriction'
+
+    # lane restriction beats poorEnvironment
+    assert normalize_incident_subtype(
+        record_type='sit:RoadOrCarriagewayOrLaneManagement', cause_type='poorEnvironment',
+        detailed_cause={'poorEnvironmentType': 'snowfall'},
+        road_or_carriageway_or_lane_management_type='doNotUseSpecifiedLanesOrCarriageways', speed_management_type=None,
+    ) == 'lane_restriction'
+
+    # MaintenanceWorks record type alone without roadworks detail must NOT become roadworks
+    # when cause is obstruction with explicit detail (real ambiguous case from feed).
+    assert normalize_incident_subtype(
+        record_type='sit:MaintenanceWorks', cause_type='obstruction',
+        detailed_cause={'obstructionType': 'objectOnTheRoad'},
+        road_or_carriageway_or_lane_management_type=None, speed_management_type=None,
+    ) == 'obstruction'
+
+
+def test_parse_sample_incidents_include_subtype_and_raw_management_fields():
+    adapter = _adapter()
+    incidents = adapter.parse(_load_sample(), observed_at=datetime(2026, 12, 11, 20, 0, tzinfo=timezone.utc))
+
+    first = incidents[0]  # roadMaintenance/roadworks, no mgmt type
+    assert first.subtype == 'roadworks'
+    assert first.raw['managementTypeRaw'] is None
+    assert first.raw['speedManagementTypeRaw'] is None
+    assert first.raw['causeType'] == 'roadMaintenance'
+    assert first.raw['detailedCause'] == {'roadMaintenanceType': 'roadworks'}
+
+    second = incidents[1]  # poorEnvironment fog
+    assert second.subtype == 'weather'
+
+    third = incidents[2]  # no cause
+    assert third.subtype is None
+
+
+def test_parse_extracts_management_subtypes_from_xml():
+    # Synthetic fixture derived from observed DATEX2 structure (not a real capture).
+    adapter = _adapter()
+    xml = b"""<?xml version='1.0' encoding='UTF-8'?>
+    <d2:payload xmlns:d2='http://levelC/schema/3/d2Payload' xmlns:com='http://levelC/schema/3/common'
+      xmlns:loc='http://levelC/schema/3/locationReferencing' xmlns:sit='http://levelC/schema/3/situation'
+      xmlns:lse='http://levelC/schema/3/locationReferencingSpanishExtension'
+      xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance' xsi:type='sit:SituationPublication'>
+      <com:publicationTime>2026-12-11T20:36:50.000+01:00</com:publicationTime>
+      <sit:situation id='s1'>
+        <sit:situationRecord xsi:type='sit:RoadOrCarriagewayOrLaneManagement' id='r1' version='1'>
+          <sit:situationRecordCreationTime>2026-12-11T10:00:00.000+01:00</sit:situationRecordCreationTime>
+          <sit:validity><com:validityStatus>active</com:validityStatus></sit:validity>
+          <sit:roadOrCarriagewayOrLaneManagementType>laneClosures</sit:roadOrCarriagewayOrLaneManagementType>
+          <sit:cause><sit:causeType>roadMaintenance</sit:causeType>
+            <sit:detailedCauseType><sit:roadMaintenanceType>roadworks</sit:roadMaintenanceType></sit:detailedCauseType>
+          </sit:cause>
+          <sit:locationReference xsi:type='loc:PointLocation'>
+            <loc:supplementaryPositionalDescription><loc:roadInformation><loc:roadName>A-1</loc:roadName></loc:roadInformation></loc:supplementaryPositionalDescription>
+          </sit:locationReference>
+        </sit:situationRecord>
+        <sit:situationRecord xsi:type='sit:SpeedManagement' id='r2' version='1'>
+          <sit:situationRecordCreationTime>2026-12-11T10:00:00.000+01:00</sit:situationRecordCreationTime>
+          <sit:validity><com:validityStatus>active</com:validityStatus></sit:validity>
+          <sit:speedManagementType>speedRestrictionInOperation</sit:speedManagementType>
+          <sit:cause><sit:causeType>poorEnvironment</sit:causeType>
+            <sit:detailedCauseType><sit:poorEnvironmentType>snowfall</sit:poorEnvironmentType></sit:detailedCauseType>
+          </sit:cause>
+          <sit:locationReference xsi:type='loc:PointLocation'>
+            <loc:supplementaryPositionalDescription><loc:roadInformation><loc:roadName>AP-6</loc:roadName></loc:roadInformation></loc:supplementaryPositionalDescription>
+          </sit:locationReference>
+        </sit:situationRecord>
+      </sit:situation>
+    </d2:payload>"""
+    incidents = adapter.parse(xml, observed_at=datetime(2026, 12, 11, 20, 0, tzinfo=timezone.utc))
+    assert len(incidents) == 2
+    lane = incidents[0]
+    assert lane.subtype == 'lane_closure'
+    assert lane.raw['managementTypeRaw'] == 'laneClosures'
+    assert lane.raw['speedManagementTypeRaw'] is None
+    speed = incidents[1]
+    assert speed.subtype == 'speed_restriction'
+    assert speed.raw['speedManagementTypeRaw'] == 'speedRestrictionInOperation'
+    assert speed.raw['managementTypeRaw'] is None
+
+
+def test_normalize_subtype_roadmaintenance_ambiguous_without_detail_is_null():
+    # P1-1 (HU-011 review): roadMaintenance cause alone is not enough evidence.
+    from nomecontroles_api.adapters.dgt_datex2 import normalize_incident_subtype
+
+    assert normalize_incident_subtype(
+        record_type='sit:MaintenanceWorks',
+        cause_type='roadMaintenance',
+        detailed_cause={},
+        road_or_carriageway_or_lane_management_type=None,
+        speed_management_type=None,
+    ) is None
+
+    # Empty detail value is also insufficient.
+    assert normalize_incident_subtype(
+        record_type='sit:MaintenanceWorks',
+        cause_type='roadMaintenance',
+        detailed_cause={'roadMaintenanceType': ''},
+        road_or_carriageway_or_lane_management_type=None,
+        speed_management_type=None,
+    ) is None
+
+    # Positive control: explicit recognized detail is sufficient.
+    assert normalize_incident_subtype(
+        record_type='sit:MaintenanceWorks',
+        cause_type='roadMaintenance',
+        detailed_cause={'roadMaintenanceType': 'roadworks'},
+        road_or_carriageway_or_lane_management_type=None,
+        speed_management_type=None,
+    ) == 'roadworks'
+
+
+def test_normalize_subtype_unknown_values_are_conservative():
+    # P2-2 / P2-3: unknown management/detail values must not produce specific subtype.
+    from nomecontroles_api.adapters.dgt_datex2 import normalize_incident_subtype
+
+    # speedManagementType other/unknown => no speed_restriction (no evidence of restriction)
+    # (isolated: no other subtype evidence present)
+    assert normalize_incident_subtype(
+        record_type='sit:SpeedManagement',
+        cause_type=None,
+        detailed_cause={},
+        road_or_carriageway_or_lane_management_type=None,
+        speed_management_type='other',
+    ) is None
+    assert normalize_incident_subtype(
+        record_type='sit:SpeedManagement',
+        cause_type=None,
+        detailed_cause={},
+        road_or_carriageway_or_lane_management_type=None,
+        speed_management_type='someFutureSpeedType',
+    ) is None
+    # recognized speed restriction still classifies
+    assert normalize_incident_subtype(
+        record_type='sit:SpeedManagement',
+        cause_type='poorEnvironment',
+        detailed_cause={'poorEnvironmentType': 'snowfall'},
+        road_or_carriageway_or_lane_management_type=None,
+        speed_management_type='speedRestrictionInOperation',
+    ) == 'speed_restriction'
+
+    # roadMaintenanceType unknown => null (no invented roadworks)
+    assert normalize_incident_subtype(
+        record_type='sit:MaintenanceWorks',
+        cause_type='roadMaintenance',
+        detailed_cause={'roadMaintenanceType': 'someFutureMaintenanceType'},
+        road_or_carriageway_or_lane_management_type=None,
+        speed_management_type=None,
+    ) is None
+    # recognized roadworks detail => roadworks
+    assert normalize_incident_subtype(
+        record_type='sit:MaintenanceWorks',
+        cause_type='roadMaintenance',
+        detailed_cause={'roadMaintenanceType': 'roadworks'},
+        road_or_carriageway_or_lane_management_type=None,
+        speed_management_type=None,
+    ) == 'roadworks'
+    # newRoadworksLayout remains explicit evidence
+    assert normalize_incident_subtype(
+        record_type='sit:RoadOrCarriagewayOrLaneManagement',
+        cause_type='roadMaintenance',
+        detailed_cause={},
+        road_or_carriageway_or_lane_management_type='newRoadworksLayout',
+        speed_management_type=None,
+    ) == 'roadworks'
